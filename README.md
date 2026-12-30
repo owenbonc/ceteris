@@ -2,111 +2,253 @@
 
 # Ceteris
 
-Ceteris is a free desktop app for applied econometrics. It takes you from a dataset or a research question to a checked, defensible regression estimate, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check it, and only then look at the result. It is for economics students and for economists and analysts who need an estimate they can defend, including people who reason well about economics but don't code. It explains, tests and suggests, but it never picks the model for you. 
+Ceteris is a free desktop app for applied econometrics. It takes you from a dataset and a research question to a regression estimate you can defend, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check its assumptions, and only then look at the result.
 
-## What it does
+It is for economics students, and for economists and analysts who reason well about identification but would rather not write code for every model. Ceteris explains, tests and suggests. It never picks the model for you.
 
-A project holds datasets and estimands. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome.
+![Result step for the wage equation: the reading "+9.14% wage per one more educ", marked Pre-specified, above the full table and the hypothesis tests](docs/readme/result-after-lock.png)
 
-Each dataset has three steps:
+The return to a year of education on the bundled WAGE1 sample, after the model was locked: the reading in plain units, the expected and found sign, and the label saying the model was settled before the first look.
 
-- **Data:** load a CSV, XLSX, XLS or Stata `.dta` file from your device, or a bundled sample dataset.
-- **Clean:** a data health check lists missing values, likely missing codes, duplicate rows and constant columns. Each fix is a block you can turn off, move or delete, and the original data never changes.
-- **Summary:** summary statistics per column.
+## Contents
 
-Each estimand has its own page and steps:
+- [What you can do with it](#what-you-can-do-with-it)
+- [How a study runs](#how-a-study-runs)
+- [Look on purpose: the lock](#look-on-purpose-the-lock)
+- [Step by step](#step-by-step)
+- [Panel data](#panel-data)
+- [Instrumental variables](#instrumental-variables)
+- [What you take away](#what-you-take-away)
+- [What it estimates and tests](#what-it-estimates-and-tests)
+- [The rules it never breaks](#the-rules-it-never-breaks)
+- [How the numbers are checked](#how-the-numbers-are-checked)
+- [Sample datasets](#sample-datasets)
+- [Status and what comes next](#status-and-what-comes-next)
 
-- **Question:** write the question, pick the dataset, the outcome, the variable of interest, the reading and the expected sign.
-- **Model:** build the equation by dragging variables in or with the keyboard, and build new terms (logs, powers, dummies, interactions) as recipes.
-- **Check:** one card per assumption, each with a status, its tests and a plain-English reading. Assumptions the data can't test get guided reasoning instead of a fake test.
-- **Result:** the locked model's full result, with robust standard errors, confidence intervals and hypothesis tests about the estimand.
-- **Robustness:** other reasonable choices shown as rows under the main result, never replacing it, with a line saying how many keep its sign and significance.
-- **Report:** says whether the reported model was pre-specified or chosen after looking, lists every model tried, and exports as HTML, a Python script or a replication package.
+## What you can do with it
 
-## Screenshots
+- **Estimate** OLS on a cross-section; pooled OLS, fixed effects and random effects on a panel; and 2SLS with instruments.
+- **Check each assumption** on its own card (MLR.1 to MLR.6, and their fixed effects, random effects and 2SLS counterparts), with the test where one exists and guided reasoning where no test can.
+- **Keep yourself honest:** the estimate on your variable of interest stays hidden until you lock the model, every model you ran is logged, and the report says whether the one you report was settled before you looked.
+- **See whether the result holds up:** other standard errors, the sample without influential points, and other reasonable models, as rows under the main result.
+- **Leave with something reproducible:** a report, a Python script and a Stata do-file that rerun every model, and one project file that holds the data, the steps and the log.
+- **Work offline.** Your data never leaves your device.
 
-These show Wooldridge Example 7.6 on the bundled WAGE1 sample: the effect of education on wages.
+## How a study runs
 
-![Model step: the equation lwage = educ + exper + ... with the results table, where educ's estimate reads "shows at the lock"](docs/readme/model-equation-and-hidden-result.png)
+A project holds datasets and estimands. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome. Each dataset and each estimand has its own steps, and the sidebar keeps them in this order.
 
-Model: the equation is built from the variable tray, and educ's estimate stays hidden until the lock while its standard error shows.
-
-![Check step: assumption cards MLR.1 to MLR.6 and influential points, each with a status, and Lock and see result at the bottom right](docs/readme/check-assumption-cards.png)
-
-Check: one card per assumption with its status, and the smallest effect the model could detect beside Lock and see result.
-
-![Result step: the locked model's headline reading for educ, marked Pre-specified, with hypothesis tests and the full table](docs/readme/result-after-lock.png)
-
-Result: after the lock, the reading for educ, the expected and found sign, and the Pre-specified label.
-
-![Robustness step: the locked main result above rows for other standard errors and samples, with a line saying it holds in 6 of 6 alternatives](docs/readme/robustness-table.png)
-
-Robustness: other reasonable choices sit under the locked result and never replace it.
-
-## Principles
-
-- **Your data never leaves your device.** No request sends dataset rows anywhere. The app works offline once installed.
-- **Look on purpose.** The result on your variable of interest stays hidden until you lock the model with Lock and see result. Before that you see diagnostics, every other term, and the model's precision. You can always unlock, change the model and lock again, and the report says whether the model was settled before the first look.
-- **Every run is logged.** The history records every model you estimated and when each was first looked at, and the report and export include all of them.
-- **The model never changes silently.** Alternatives appear as robustness rows or as a separate estimand. The main result stays as you locked it.
-- **No deleting data to improve fit, and no data mining.** An observation's influence is shown by comparing estimates with and without it, never by deleting it from the main model. Nothing scans the data for relationships or searches specifications for significance.
-- **Robust standard errors by default.** HC1, the same as Stata's `, robust`. Below 250 observations an HC3 column is added beside every unclustered model, and the conclusion follows HC3.
-- **One file per project.** A project is a `.ctrs` file: a zip archive holding the data exactly as loaded, every change as a recipe, an append-only log, the results, and a short `analysis.py` that reproduces every run outside the app, with the app's own code beside it in `ceteris_replication.py`.
-
-## Status
-
-Phase 1 (guided OLS on cross-section data, no agents) is built. There is no release or installer yet. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases.
-
-Later phases, as named in [`SPEC.md`](SPEC.md) section 11:
-
-- Phase 2: panel data, IV and Stata export
-- Phase 3: agents on the user's own key
-- Phase 4: dataset agent
-- Later phases, to be specified when reached: deferred from Phase 1; shared foundations; difference-in-differences and event studies; industrial organization; competition workflows; A/B test workflow (tech); regression discontinuity; binary outcomes and time series; replication package export; causal diagram builder; agent autopilot; method-recommending agent; other (a web demo, integrations, a local model).
-
-## Run from source
-
-Prerequisites:
-
-- Node.js 24.2 or later (`engines` in `package.json`).
-- pnpm 9.15.9 (`packageManager` in `package.json`; `corepack enable` provides it).
-- [uv](https://docs.astral.sh/uv/) for the Python engine. `engine/pyproject.toml` pins Python 3.14.2 and the library versions Pyodide ships.
-
-Commands, from the repository root:
-
-```bash
-pnpm install                  # also downloads Electron's binary (its postinstall)
-pnpm dev                      # the Electron app, with the engine in a worker
-pnpm build                    # builds the app and writes the third-party notices
-pnpm test                     # TypeScript tests (vitest); run pnpm build first
-(cd engine && uv run pytest)  # Python engine tests against native statsmodels
-scripts/verify.sh             # every check; prints READY when all pass
+```mermaid
+flowchart TB
+  subgraph dataset["Each dataset"]
+    direction LR
+    data["<b>Data</b><br/>load a file"] --> clean["<b>Clean</b><br/>health check,<br/>fixes you can undo"] --> summary["<b>Summary</b><br/>statistics<br/>per column"]
+  end
+  subgraph estimand["Each estimand"]
+    direction LR
+    question["<b>Estimand</b><br/>the question, outcome,<br/>variable of interest,<br/>expected sign"] --> model["<b>Model</b><br/>build the<br/>equation"] --> check["<b>Check</b><br/>one card per<br/>assumption"] --> lock{{"Lock and<br/>see result"}} --> result["<b>Result</b>"] --> robustness["<b>Robustness</b>"] --> report["<b>Report</b>"]
+  end
+  dataset --> estimand
 ```
 
-First run: `pnpm dev` and `pnpm build` both start with `packages/engine-bridge/scripts/fetch-pyodide.mjs`. It copies Pyodide's core from the `pyodide` npm package and downloads the wheels pandas, statsmodels and python-calamine need from the jsDelivr CDN into `packages/engine-bridge/public/pyodide/`, checking each against the sha256 in `pyodide-lock.json`. Downloads are cached in `~/.cache/ceteris/pyodide-<version>` (set `CETERIS_PYODIDE_CACHE` to move it), so later runs work offline. `pnpm test` needs a build first, because the bridge's tests load Pyodide and the Help tests read the built notices.
+## Look on purpose: the lock
 
-`scripts/verify.sh` runs, in order: typecheck, lint, the engine's pytest and ruff checks, the build, the TypeScript tests, the end-to-end suite on the packaged app, and a scan of the git history for secrets. Given part names (`scripts/verify.sh typecheck lint`), it runs only those, which is how CI splits the parts across parallel jobs.
+Running a regression, glancing at the coefficient and then adjusting the model until it looks right is the easiest way to fool yourself. Ceteris separates specifying a model from looking at its answer.
 
-## Repository layout
+| | Before the lock | After the lock |
+| --- | --- | --- |
+| Your variable of interest: estimate, t, p value, confidence interval | Hidden | Shown |
+| Terms built from it (powers, logs, interactions) and joint tests that include them | Hidden | Shown |
+| R², adjusted R² and the overall F | Hidden, since comparing them across runs would give the answer away | Shown |
+| Every other coefficient | Shown | Shown |
+| Assumption checks and specification tests | Shown | Shown |
+| How precise the model is: the standard error and the smallest effect it could detect | Shown | Shown |
 
-| Path | What it holds |
+```mermaid
+flowchart LR
+  specify["Specify<br/>the model"] --> estimate["Estimate<br/>(answer hidden)"] --> check["Check the<br/>assumptions"]
+  check -- "change the model" --> specify
+  check --> lock{{"Lock and<br/>see result"}}
+  lock --> result["Result<br/>(the look is logged)"]
+  result -- "change the model<br/>after looking" --> specify
+  result --> report["Report: pre-specified,<br/>or chosen after looking"]
+```
+
+You can always unlock, change the model and lock again. Nothing is forbidden; it is recorded. The report lists every model that was estimated and when each was first looked at, and labels the reported one **Pre-specified** only if it was settled before the first look.
+
+## Step by step
+
+The pictures follow Wooldridge's wage equation on the bundled WAGE1 sample: the return to a year of education.
+
+### Clean
+
+A data health check lists missing values, likely missing codes, duplicate rows and constant columns. Each fix is a block in a pipeline that you can turn off, move or delete, and the data as loaded never changes.
+
+![Clean step on the MROZ sample: two findings, 325 missing values in wage and in lwage, each with a Drop missing button, above the pipeline of 753 rows](docs/readme/clean-health-check.png)
+
+Clean on the MROZ sample: the wage is missing for the 325 women who didn't work, and the rows behind a finding open beside it. Nothing is dropped until you add the block.
+
+### Estimand
+
+Write the question, then pick the dataset, the outcome, the variable of interest, the unit of observation, and the reading you want: a causal effect or a descriptive association. A causal reading asks more of the Check step. You also pick the sign you expect, before any estimate, and the result shows it beside the sign found.
+
+![Estimand step: the question "What is the return to a year of education?", outcome lwage, variable of interest educ, reading Causal effect, expected sign Positive](docs/readme/estimand.png)
+
+The outcome, the variable of interest, the reading and the expected sign are fixed at the first estimate.
+
+### Model
+
+Build the equation by dragging variables in or with the keyboard. New terms (logs, powers, interactions, dummy sets, rescaled variables) are built in place as recipes, so the report and the scripts can rebuild them. After Estimate, every coefficient shows except the one on your variable of interest.
+
+![Model step: the equation lwage = educ + exper + tenure + female above its results table, where educ's estimate reads "shows at the lock"](docs/readme/model-hidden-estimate.png)
+
+The controls' coefficients show. For educ only the standard error does, so you can judge precision without seeing the answer.
+
+### Check
+
+One card per assumption, each with a status, its tests and a reading in plain English. Assumptions the data can't test, such as zero conditional mean, get guided reasoning about omitted variables, measurement error and bad controls, never a fake test.
+
+![Check step: cards MLR.1 to MLR.6 and influential points with their statuses, the smallest detectable effect, and Lock and see result](docs/readme/check-assumption-cards.png)
+
+Here RESET rejects the functional form (MLR.1), 30 rows are influential, and zero conditional mean waits to be reasoned through. All of that is on the table before the result is. The bar at the bottom gives the smallest effect this model could detect.
+
+### Result
+
+After the lock: a one-line reading of the effect in plain units, the expected and found sign, the full table, and hypothesis tests about the estimand that you add from plain questions. A test can ask whether a coefficient differs from any value, whether two coefficients are equal, whether a combination of them equals a value, or whether several terms matter together.
+
+The picture at the top of this page is this step: educ's estimate of 0.087 with its standard error, t, p value and interval, the full table under it, and the tests to add on the right.
+
+### Robustness
+
+Other reasonable choices sit as rows under the locked result and never replace it. The standard rows are filled in for you, so nobody can keep only the rows that agree, and one line says how many keep the main result's sign and significance.
+
+![Robustness step: "Holds in 5 of 5 alternatives", with rows for classical, HC0, HC2 and HC3 standard errors and for the sample without 30 influential points, each with its interval plotted](docs/readme/robustness.png)
+
+## Panel data
+
+Declare which column names the unit and which the period, and Ceteris treats the dataset as a panel: standard errors cluster by unit from the first estimate, with a warning when there are few units, and the Model step offers pooled OLS, fixed effects and random effects.
+
+![Model step on the WAGEPAN panel: the estimator menu open on Pooled OLS, Fixed effects and Random effects, each with a line on what it assumes, and SEs clustered by nr](docs/readme/panel-model.png)
+
+The union wage premium on the bundled WAGEPAN sample, 545 men over 8 years. Each estimator says in a line what it compares and what it assumes.
+
+Fixed effects and random effects each have their own assumption cards. A Hausman card compares the two, with the textbook test and a robust one side by side. It informs your choice and never makes it: no action of the app changes the estimator. Ceteris also says what fixed effects can't estimate, such as the coefficient on anything that doesn't change within a unit.
+
+![The Fixed or random effects card: the robust test, F(3, 544) = 11.11, and the textbook Hausman test, chi-squared(3) = 37.01, both rejecting](docs/readme/panel-hausman.png)
+
+The card is open before the lock, and it shows test statistics only, never a signed estimate.
+
+![Result of the fixed effects model: "+8.33% wage for union = 1 against union = 0, for the same nr over time", with SEs clustered by nr](docs/readme/panel-result.png)
+
+The reading says what a fixed effects estimate compares: the same man over time. The fit reports the within R² and the t tests use units minus 1 degrees of freedom.
+
+## Instrumental variables
+
+When something you can't hold fixed drives both a regressor and the outcome, name instruments for that regressor on the Model step and the model becomes 2SLS. Check then asks the two questions an instrument has to answer:
+
+- **Relevance:** the first-stage F of the instruments, read against the rule of thumb of 10.
+- **Exclusion:** an overidentification test when there are more instruments than needed, and guided reasoning for each instrument, since no test can settle it.
+
+The result prints the first stage under the 2SLS estimates, and the report adds the reduced form. A further card tests whether OLS and 2SLS differ, which is whether the regressor needed instruments at all.
+
+![Result of a 2SLS model on MROZ: educ 0.061 with standard error 0.033, above the first stage with motheduc and fatheduc and its F of 49.53](docs/readme/iv-result.png)
+
+The return to education for the working women of the MROZ sample, with educ instrumented by the parents' education. The first stage sits under the 2SLS estimates with its F under both robust and classical standard errors.
+
+## What you take away
+
+| Export | What it is |
 | --- | --- |
-| `apps/desktop/` | Electron: main process (files, keychain, network, updates), preload, packaging |
-| `apps/desktop/renderer/` | React, TypeScript and Vite UI (a thin adapter over the engine) |
-| `packages/contracts/` | zod schemas and types: engine messages and the project model |
-| `packages/project/` | Domain logic over the project model and its log |
-| `packages/engine-bridge/` | Web Worker, bundled Pyodide boot, typed request and response client |
-| `engine/` | Python package `ceteris_engine`: reading, cleaning, summaries, terms, estimation, diagnostics, export |
-| `engine/tests/` | pytest, against published values and native statsmodels |
-| `scripts/verify.sh` | The definition of done |
+| **Report** | Says whether the reported model was pre-specified or chosen after looking, lists every model tried, and prints each with its tests. It saves as one HTML file that opens in any browser and prints to PDF. |
+| **Python script** | A short script that reads like the analysis and reruns every model and test outside the app, using pandas and statsmodels. The app's own estimation code comes with it as a second file. |
+| **Stata do-file** | Every run and test in Stata's own commands. |
+| **Replication package** | The data, both scripts, the report and the log in one zip archive, to hand to a referee or a teacher. |
+| **Project file** | One `.ctrs` file: the data exactly as loaded, every change as a recipe, the log, and the results. It is a zip archive, so anyone can open it without Ceteris. |
 
-## How it is built
+In the report, runs that differ only in their standard errors print as one block: the estimates once, then a column of standard errors per type.
 
-[`SPEC.md`](SPEC.md) is the source of truth for what the app does, and [`AGENTS.md`](AGENTS.md) holds the conventions for working in the repository. All statistics live in the Python engine (pandas and statsmodels), which the app runs in Pyodide and the tests run natively on the same library versions. Every statistic is checked against a published value or native statsmodels on a fixture, using synthetic data or public textbook data from the `wooldridge` package.
+![Report step: one block for Runs 1 to 5 of the wage equation, with one Estimate column and a standard error column each for HC1, HC0, HC2, HC3 and classical, then educ's t, p value and interval by SE type](docs/readme/report-grouped.png)
 
-## Third-party notices
+## What it estimates and tests
 
-`pnpm build` writes `THIRD-PARTY-NOTICES.txt` into `apps/desktop/out/web/`, listing every third-party component that ships in the app with its licence text (`apps/desktop/scripts/notices.mjs`). The packaged app carries the same file. In the app, Help (in Settings) shows them under Licences and Third-party notices.
+### Estimators and standard errors
+
+| Your data | Estimators | Standard errors |
+| --- | --- | --- |
+| A cross-section | OLS | HC1 by default; classical, HC0, HC2 and HC3; clustered by a grouping column you name |
+| A panel | Pooled OLS, fixed effects, random effects | Clustered by unit by default; classical alongside; clustered by a group the units are nested in, such as each county's state |
+| A regressor related to the error, with instruments | 2SLS, one instrumented regressor per model | HC1 by default; classical; clustered |
+
+Below 250 observations an HC3 column sits beside every unclustered OLS model and the conclusion follows HC3, the more cautious of the two. That is decided in advance, so there is nothing to pick after looking.
+
+### Assumptions and tests
+
+| Question | What Ceteris shows |
+| --- | --- |
+| Functional form | Ramsey's RESET test; residuals against fitted values |
+| Sample selection and missing rows | Rows lost to missing values, with guided reasoning about why they are missing |
+| Collinearity | Perfect collinearity stops the estimate and names the terms; VIFs and the most correlated pairs, as a matter of precision |
+| Zero conditional mean | Guided reasoning: omitted variables, measurement error, proxies, bad controls |
+| Heteroskedasticity | Breusch-Pagan and White's test |
+| Normality | Jarque-Bera, skewness and kurtosis, a Q-Q plot, and whether it matters at this sample size |
+| Influential points | Leverage and Cook's distance; the estimate with and without those rows, which stay in the main model |
+| Precision | The smallest effect the model could reliably detect, shown before the lock |
+| Fixed or random effects | The Hausman test, textbook and robust |
+| Instrument relevance | First-stage F |
+| Instrument exclusion | Sargan's test, or Wooldridge's robust score test under robust standard errors |
+| OLS or 2SLS | A regression-based test of endogeneity, the Wu-Hausman F under classical standard errors |
+| Hypotheses about the estimand | t tests against any value and on linear combinations; Wald F tests for joint restrictions |
+
+### Data it reads
+
+CSV, Excel (`.xlsx` and `.xls`) and Stata (`.dta`) files from your device, and ten bundled textbook samples.
+
+## The rules it never breaks
+
+- **Your data never leaves your device.** No request sends dataset rows anywhere, and the app works offline once installed.
+- **Look on purpose.** The result on your variable of interest stays hidden until you lock the model.
+- **Every run is logged.** The history records every model you estimated and when each was first looked at, and the report and the exports include all of them.
+- **The model never changes silently.** Alternatives appear as robustness rows or as a separate estimand. The main result stays as you locked it.
+- **No deleting data to improve fit, and no data mining.** Nothing scans the data for relationships or searches specifications for significance.
+- **Robust standard errors by default.** HC1, the same as Stata's `, robust`.
+- **No test chooses the model.** Tests inform; the choice of estimator, controls and instruments stays yours, with its reasons on the record.
+
+## How the numbers are checked
+
+Every statistic the app shows is computed by its Python engine, built on pandas and statsmodels, and each one is tested against a value published in a textbook or against statsmodels run directly on the same data. The examples come from Wooldridge's *Introductory Econometrics*.
+
+One check is still to come: the numbers the Stata do-file claims have been checked against the test suite's imitation of Stata's commands, and not yet in Stata itself.
+
+## Sample datasets
+
+Each ships with the app, under File, Open Sample Dataset. They are the public datasets of Wooldridge's textbook.
+
+| Sample | What it holds |
+| --- | --- |
+| WAGE1 | 526 workers, 1976: wages, education, experience, tenure |
+| WAGE2 | 935 men, 1980: monthly earnings, education, IQ |
+| GPA1 | 141 students, 1994: college GPA, high school GPA, ACT score |
+| HPRICE1 | 88 houses, 1990: price, lot size, floor area, bedrooms |
+| CEOSAL1 | 209 CEOs, 1990: salary, firm sales, return on equity |
+| 401KSUBS | 9,275 households, 1991: 401(k) eligibility, participation, income |
+| WAGEPAN | 545 men, 1980 to 1987: wages, education, experience, union membership (a panel) |
+| CRIME4 | 90 North Carolina counties, 1981 to 1987: crime rate, arrests, convictions, police (a panel) |
+| MROZ | 753 married women, 1975: work, wages, education, their parents' education (for instruments) |
+| CARD | 3,010 men, 1976: wages, education, whether they grew up near a college (for instruments) |
+
+## Status and what comes next
+
+**Built:** guided OLS on cross-sections, panel data (pooled OLS, fixed effects, random effects), instrumental variables (2SLS), the report, and the Python and Stata exports.
+
+**Not yet:** there is no release or installer. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases. Until then the app runs from source: see [Building Ceteris from source](docs/DEVELOPING.md).
+
+**Not covered yet:** binary outcomes (logit and probit), time series methods, difference-in-differences and event studies, and regression discontinuity. Models with more than one instrumented regressor are not covered either.
+
+**Planned,** as named in [`SPEC.md`](SPEC.md) section 11:
+
+- Agents that explain and suggest, running on your own API key, and never choosing the model.
+- A dataset agent.
+- Later, each specified when reached: difference-in-differences and event studies, regression discontinuity, binary outcomes and time series, industrial organization and competition workflows, an A/B test workflow, and a causal diagram builder.
 
 ## Licence
 
