@@ -390,8 +390,8 @@ test('Delete takes a blank estimand out at once and a written one after asking, 
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).hover();
   await menus.click();
   await expect(sidebar().locator('.qsk')).toHaveCSS('background-image', /gradient/);
-  await shot('remove');
-  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await shot('delete');
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(menus).toHaveCount(0);
   // It lands on the furthest step of the estimand left.
   await expect(page.locator('.crumb')).toHaveText(kept);
