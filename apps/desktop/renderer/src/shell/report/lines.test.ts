@@ -8,7 +8,7 @@ test('tests named as the list of models shows them', () => {
   expect(testName({ kind: 'breuschPagan' }, run)).toBe('Breusch-Pagan');
   expect(testName({ kind: 'joint', terms: ['exper', 'expersq'] }, run)).toBe('joint: exper, expersq');
   expect(testName({ kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0.1 }, run)).toBe('Is educ different from 0.1?');
-  const against = { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
+  const against = { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
   expect(testName({ kind: 'nested', against }, run)).toBe('difference from Run 1');
 });
 

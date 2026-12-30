@@ -40,6 +40,10 @@
   display: flex;
   flex-direction: column;
 }
+/* The step is no control, so it takes focus without a ring. */
+.work:focus {
+  outline: none;
+}
 
 /* ---------- sidebar ---------- */
 .side-wrap {
@@ -506,7 +510,7 @@ h2.hf {
     scale var(--dur-press) var(--ease-out);
 }
 .stg:hover,
-.hover-row:hover > .stg {
+.hover-row:hover > .stg:not(.cur) {
   background: var(--hover);
 }
 .stg:active,
@@ -593,6 +597,16 @@ h2.hf {
 .qe {
   align-items: flex-start;
   font-weight: 500;
+}
+/* Its dots sit on the question's first line, and their slot stays free at rest, so a question never wraps anew on hover. */
+.sessrow > .qe {
+  flex: 1;
+  min-width: 0;
+  padding-right: 34px;
+}
+.sessrow:has(> .qe) > .hv {
+  top: 2px;
+  margin-top: 0;
 }
 .qt {
   flex: 1;

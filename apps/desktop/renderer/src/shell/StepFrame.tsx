@@ -1,6 +1,6 @@
 // The frame every step sits in: a top bar with only navigation and the Explanations coin (section 10), the warnings the
 // project opened with, then the step itself.
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { actions, useSession, type Route, type Session } from '../state';
 import { Button, Tip } from '../ui/buttons';
 import { Notice } from '../ui/card';
@@ -53,6 +53,11 @@ function step(route: StepRoute) {
 
 export function StepFrame({ route }: { route: StepRoute }) {
   const session = useSession();
+  const work = useRef<HTMLDivElement>(null);
+  // The press that led here went with the step it was on, and keyboard focus with it: this step takes it (section 10).
+  useEffect(() => {
+    if (document.activeElement === document.body) work.current?.focus({ preventScroll: true });
+  }, [route.step]);
   if (!session) return null;
   const { title, place } = heading(session, route);
   const { warnings } = session;
@@ -72,7 +77,9 @@ export function StepFrame({ route }: { route: StepRoute }) {
           </Notice>
         </div>
       )}
-      <div className="work">{step(route)}</div>
+      <div ref={work} className="work" role="group" aria-label={STEP_NAMES[route.step]} tabIndex={-1}>
+        {step(route)}
+      </div>
     </>
   );
 }

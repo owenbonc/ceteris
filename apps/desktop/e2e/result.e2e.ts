@@ -3,7 +3,7 @@
 // opened as a double-click on its file would; the app's engine refits both runs. Then read Result, add a hypothesis
 // test, see the standard robustness rows fill in, add a run from History through the real menu, and unlock.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -40,7 +40,7 @@ const marital: TermRecipe = {
     base: [0, 0],
   },
 };
-const earlier: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], se: 'HC1' };
+const earlier: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const example76: ModelSpec = { ...earlier, regressors: [...earlier.regressors, 'marrmale', 'marrfem', 'singfem'] };
 
 /** One request to a second copy of the app's engine worker, for the hashes and row counts the seed needs. */
@@ -74,11 +74,11 @@ async function startEngine() {
 async function seed(): Promise<string> {
   const { meta, bytes } = await ask<{ meta: DatasetMeta; bytes: string }>('loadSample', { name: 'wage1' });
   const columns = meta.columns.map((c): ColumnMeta => (c.name === 'lwage' ? { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : c));
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [marital] });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, csv: meta.reading.csv, clean: [], terms: [marital] });
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
   const created = createProject({ id: 'result-e2e', name: question, track: 'data-first', now: at(0) });
   const added = addDataset(created, {
-    dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] },
+    dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: meta.hash, now: at(2) });
@@ -107,6 +107,8 @@ async function seed(): Promise<string> {
       spec,
       pipelineHash: built.pipelineHash,
       recipeHash: built.recipeHash,
+      panel: null,
+      columnRecipes: recipesOf(columns),
       tests: [],
     };
     const recorded = recordRun(project, { run, clean: [], terms: [marital], n, now: at(4 + i) });
@@ -131,8 +133,8 @@ async function seed(): Promise<string> {
   const { versions } = await ask<{ versions: ChannelInput<'project:save'>['versions'] }>('init', {});
   const file = path.join(dir, 'wage1.ctrs');
   await support.saveTo(ceteris, file);
-  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return file;
 }
 

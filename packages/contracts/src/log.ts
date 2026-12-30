@@ -1,6 +1,6 @@
 // log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
 import { z } from 'zod';
-import { cleanBlock, firstRow, isoTime, modelSpec, overlap, renamed, sha256, variableRef } from './model';
+import { cleanBlock, firstRow, isoTime, modelSpec, overlap, panel, renamed, sha256, variableRef } from './model';
 
 const id = z.string().min(1);
 const at = { at: isoTime };
@@ -12,6 +12,8 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('datasetReread'), ...read }),
   // from: the estimand Ask on another dataset copied.
   z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
+  // An estimand nothing was done under left the project (5.4).
+  z.strictObject({ ...at, type: z.literal('estimandRemoved'), threadId: id }),
   // The outcome or the variable of interest as changed on the estimand's page (null: none), with whether its question is
   // written; also logged when the page's question goes from blank to written or back. Its marking reads when they were set (5.4).
   z.strictObject({ ...at, type: z.literal('estimandDefined'), threadId: id, question: z.boolean(), outcome: variableRef.nullable(), focus: variableRef.nullable() }),
@@ -25,10 +27,15 @@ export const logEntry = z.discriminatedUnion('type', [
     spec: modelSpec,
     pipelineHash: sha256,
     recipeHash: sha256,
+    // The run's own (P2.2); the user estimating it again on a panel declared since logs it with that one.
+    panel: panel.nullable(),
     parentId: id.optional(),
     // standard: the app made the run for a standard robustness row (5.8). The user estimating it later logs it again
     // without the flag, and from then it is theirs, which the 5.10 label counts.
     standard: z.literal(true).optional(),
+    // debatable: the app made the run for a row without a debatable control (5.8), which the label counts; its panel is no
+    // choice of pooled OLS (P2.2) until the user estimates it, logged again as a standard one is.
+    debatable: z.literal(true).optional(),
     // Its estimate switched the estimand's small-sample rule on (rule 10), so a project reopens under it whatever was saved.
     smallSample: z.literal(true).optional(),
   }),
@@ -51,6 +58,8 @@ export const logEntry = z.discriminatedUnion('type', [
     change: z.enum(['added', 'removed', 'edited', 'enabled', 'disabled', 'moved']),
     block: cleanBlock,
   }),
+  // A dataset's panel declared or changed, in loaded-file names, or removed (null) (P2.2).
+  z.strictObject({ ...at, type: z.literal('panelChange'), dataset: sha256, panel: panel.nullable() }),
 ]);
 export type LogEntry = z.infer<typeof logEntry>;
 export type LookEntry = Extract<LogEntry, { type: 'look' }>;

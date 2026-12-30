@@ -1,7 +1,7 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { type Channel, channels, type HelperRequest, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -15,6 +15,8 @@ const columns = [
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'female', kind: 'binary' },
+  { name: 'nr', kind: 'numeric' },
+  { name: 'year', kind: 'numeric' },
 ];
 
 /**
@@ -47,6 +49,9 @@ const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
 
 // The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
+
+/** A 2SLS model's reduced form, which rule 5 hides whole; written so it can be searched for. */
+export const REDUCED = { estimate: 0.7171, f: 81.81 };
 
 type NoSes = { own?: string; hc3?: string; classical?: string };
 type Column = { se: number; t: number; p: number; ci: number[] };
@@ -104,6 +109,17 @@ export const state = {
   noSe: (_spec: ModelSpec): NoSes => ({}),
   /** Why the data can't give any test asked for; null: the engine answers them. */
   noTest: null as string | null,
+  /** A 2SLS model's first-stage F of the instruments, its classical one beside it, or why the data can't give it. */
+  firstF: 49.53 as number | string,
+  /** The units or clusters the engine counts under clustered SEs, and how many identify a test's 0/1 terms. */
+  clusters: 545,
+  identifyingUnits: null as number | null,
+  /** What fixed effects can't hold of an equation on the panel (P2.2); a string: why neither panel estimator can use it, null: no answer. */
+  unheld: { neverChange: [], collinear: [] } as FixedEffectsTerms | string | null,
+  /** Holds the answer on what fixed effects can't hold until it settles. */
+  weighing: Promise.resolve() as Promise<unknown>,
+  /** The rows that repeat a unit and period. */
+  repeats: 0,
   /** What opening a project file answers. */
   opens: null as OpenedProject | null,
 };
@@ -142,7 +158,8 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
     case 'estimate': {
       const spec = payload.spec as ModelSpec;
       if (state.refuses(spec)) throw new Error('The engine refuses this model.');
-      const small = payload.smallSample === true && spec.se !== 'cluster';
+      const iv = spec.estimator.kind === '2sls' ? spec.estimator : null;
+      const small = payload.smallSample === true && spec.se !== 'cluster' && !iv;
       const educ = educOf(spec);
       const coef = (term: string) =>
         term === state.focus
@@ -174,15 +191,43 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
             };
       const coefs = [...spec.regressors, 'const'].map((term) => without(coef(term), term === state.focus ? state.noSe(spec) : {}));
       const n = state.n - (spec.excludeRows?.length ?? 0);
+      if (iv) {
+        const stage = (estimate: number) =>
+          ['const', ...spec.regressors.filter((term) => term !== iv.endogenous), ...iv.instruments].map((term) => ({ ...without(coef(term), {}), estimate: iv.instruments.includes(term) ? estimate : 0.0444 }));
+        const df = [iv.instruments.length, n - coefs.length - iv.instruments.length + 1];
+        const F = (stat: number) => ({ stat, p: 0.00001, df, classical: { statistic: 55.41, df, p: 0.00001 } });
+        return {
+          estimator: '2sls',
+          n,
+          df: n - coefs.length,
+          rowsLost: {},
+          coefs,
+          binary: [],
+          f: { stat: 65.43, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
+          seType: spec.se,
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: state.clusters }),
+          mde: { value: 0.0207, se: 0.0074, unit: 'level' },
+          firstStage: {
+            coefs: stage(0.2681),
+            f: typeof state.firstF === 'number' ? F(state.firstF) : { kind: 'too-few-clusters', unavailable: state.firstF },
+            partialR2: 0.2076,
+            ...(typeof state.firstF === 'number' && { weak: state.firstF < 10 }),
+          },
+          reducedForm: { coefs: stage(REDUCED.estimate), f: F(REDUCED.f) },
+        };
+      }
+      const { kind } = spec.estimator;
       return {
+        estimator: kind,
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, unitShare: 0.4711 } }),
         n,
         df: n - coefs.length,
         rowsLost: {},
         coefs,
-        binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
+        binary: state.zeroOne.filter((name) => spec.regressors.includes(name) || name in state.averages),
         ...(state.gap && { gap: state.gap }),
         r2: 0.6543,
-        adjR2: 0.6432,
+        ...(kind === 'ols' && { adjR2: 0.6432 }),
         f: {
           stat: 65.43,
           p: 0.00001,
@@ -190,14 +235,21 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           robust: true,
         },
         seType: spec.se,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: state.clusters }),
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
+    case 'panelShape':
+      return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: state.repeats, rows: [] }, noTime: { count: 0, rows: [] } } };
+    case 'fixedEffectsTerms':
+      if (state.unheld === null) throw new Error('The engine stopped.');
+      return state.unheld;
     case 'builtFromFocus':
       return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
+      if (test.kind === 'hausman')
+        return { test: 'hausman', statistic: 9.96, df: [2, 544], p: 0.00002, reading: 'The fixed and random effects estimates differ.', terms: ['exper', 'tenure'], textbook: { statistic: 28.12, df: 2, p: 0.000003 }, conclusion: { significant: true, borderline: false } };
       return {
         test: test.kind,
         statistic: 3.456,
@@ -205,6 +257,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         reading: 'The data reject educ = 0.1 at the 5 percent level.',
         terms: ['educ'],
         classical: { statistic: 3.5, df: [522], p: 0.0005 },
+        ...((payload.spec as ModelSpec).se === 'cluster' && { identifyingUnits: state.identifyingUnits }),
         conclusion: { significant: true, borderline: false },
       };
     }
@@ -244,7 +297,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'exportPython':
-      return { script: '# analysis\n' };
+      return { script: '# analysis\n', helper: '# helper\n' };
     default:
       throw new Error(`not implemented: ${type}`);
   }
@@ -305,9 +358,10 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
-              if (type === 'helper') resolve(state.helping(payload.helper as HelperRequest).then(() => engine(type, payload)));
-              else if (type === 'estimate') resolve(state.fitting(payload.spec as ModelSpec).then(() => engine(type, payload)));
-              else resolve(engine(type, payload));
+              if (type === 'fixedEffectsTerms' && typeof state.unheld === 'string') throw new bridge.EngineError({ kind: 'bad-request', message: state.unheld });
+              const waited =
+                type === 'fixedEffectsTerms' ? state.weighing : type === 'helper' ? state.helping(payload.helper as HelperRequest) : type === 'estimate' ? state.fitting(payload.spec as ModelSpec) : null;
+              resolve(waited ? waited.then(() => engine(type, payload)) : engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -348,7 +402,13 @@ export async function setUp(): Promise<Kit> {
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),
+    firstF: 49.53,
+    clusters: 545,
+    identifyingUnits: null,
     noTest: null,
+    unheld: { neverChange: [], collinear: [] },
+    weighing: Promise.resolve(),
+    repeats: 0,
     opens: null,
   });
   vi.stubGlobal('ceteris', fakeMain());
@@ -360,6 +420,8 @@ export async function setUp(): Promise<Kit> {
       disconnect() {}
     },
   );
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -376,6 +438,7 @@ export async function setUp(): Promise<Kit> {
 export const MAIN: ModelSpec = {
   outcome: 'lwage',
   regressors: ['educ', 'exper', 'tenure'],
+  estimator: { kind: 'ols' },
   se: 'HC1',
 };
 

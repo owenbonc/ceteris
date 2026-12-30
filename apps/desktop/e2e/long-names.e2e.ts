@@ -2,7 +2,7 @@
 // alike up to their last word, with a one-letter, two capitalised and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -69,8 +69,8 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
-/** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's. */
-async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }, sets: TermRecipe[] = []): Promise<string> {
+/** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's; instruments: for schooling, which makes both 2SLS. */
+async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }, sets: TermRecipe[] = [], instruments: string[] = []): Promise<string> {
   const named = (column: string) => (sets.length > 0 ? column : (NAMES[column] ?? column));
   const [Y, X] = [named('lwage'), named('educ')];
   const [head = '', ...body] = (await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'), 'utf8')).trim().split(/\r?\n/);
@@ -90,21 +90,21 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     if (outcome) Object.assign(outcome, { kind: 'log', recipe: { kind: 'log', inputs: [named('wage')], params: {} } });
   }
   const focus = product?.focus ?? X;
-  const regressors = [focus, ...[X, ...(sets.length > 0 ? ['exper', ...dummies] : CONTROLS), ...(product ? [product.name] : [])].filter((term) => term !== focus)];
+  const regressors = [focus, ...[X, ...(sets.length > 0 ? ['exper', ...dummies] : CONTROLS), ...(product ? [product.name] : [])].filter((term) => term !== focus && !instruments.includes(term))];
   const created = createProject({ id: `long-names-${name}`, name: question, track: 'data-first', now: at(0) });
   const entries: LogEntry[] = [];
   const step = (change: { project: Project; entries: LogEntry[] }): Project => {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, reading: READING, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, reading: READING, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 't1',
     estimand: { text: question, outcome: { column: Y }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
     now: at(0),
   }).project;
-  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
+  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: instruments.length > 0 ? { kind: '2sls', endogenous: X, instruments } : { kind: 'ols' }, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), panel: null, columnRecipes: recipesOf(columns), tests: [] });
   project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: sets, n: rows, now: at(4) }));
   project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: sets, n: rows, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
@@ -118,8 +118,8 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
   await support.invoke(page, 'project:write', { project });
   const file = path.join(dir, `${name}.ctrs`);
   await support.saveTo(ceteris, file);
-  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return file;
 }
 
@@ -342,14 +342,14 @@ for (const [name, lines, shown, product] of [
     }
   });
 
-/** What runs past the side of the card it is in (a picker's hidden input aside), and the parts of a pipeline row that lie on one another; a grid scrolls. */
+/** What runs past the side of the card it is in (a picker's hidden input and the names within a line that ends in an ellipsis aside), and the parts of a pipeline row that lie on one another; a grid scrolls. */
 const crowded = () =>
   page.evaluate<string[]>(`(() => {
     const box = (el) => el.getBoundingClientRect();
     const drawn = (el) => box(el).width > 0;
     const parts = (row) => [...row.children].filter(drawn);
     const past = [...document.querySelectorAll('.card')].flatMap((card) =>
-      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, input[aria-hidden]') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
+      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, .result-spec > .nm > *, input[aria-hidden], .eq-measure-box') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
     const covered = [...document.querySelectorAll('.cl-row')].flatMap((row) =>
       [...row.querySelectorAll('.cl-row-text, .cl-row-text *')].filter((el) => !el.closest('.cut') && parts(row).some((part) => !part.contains(el) && box(el).left < box(part).right - 1 && box(el).right > box(part).left + 1)));
     return [...new Set([...past, ...covered])].map((el) => el.tagName + '.' + el.getAttribute('class') + ' ' + el.textContent.slice(0, 40));
@@ -414,6 +414,8 @@ test('Clean and the Estimand page keep long names inside their cards, no two rea
     await expectTellable('.est-built-list > li', 2);
     for (const reason of await read('.est-built-list .muted')) expect.soft(reason).toMatch(/^built from the_.*main_job$/);
     expect.soft((await read('.est-pick'))[1]).toMatch(/main_job/);
+    expect.soft(await support.sentenceFaults(page, '.est-sign, .est-built-title')).toEqual({ cut: [], offLine: [] });
+    expect.soft((await support.sentenceFaults(page, '.est-built-why')).offLine).toEqual([]);
   });
   await page.getByRole('button', { name: /^Variable of interest: / }).click();
   await atEach('estimand-menu', () => expectTellable('.est-menu-list [role="menuitem"]', 3));
@@ -440,6 +442,38 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
     await expectTellable('.card-note-name', await leave.count());
     expect.soft(Math.max(...(await leave.evaluateAll((all: { offsetWidth: number }[]) => all.map((el) => el.offsetWidth))))).toBeLessThan(400);
   });
+});
+
+test('instruments with long names stay inside the row, the first stage, 2SLS.4 and Robustness, and read apart', async () => {
+  const instruments = [named('construc'), named('trcommpu')];
+  await openResult(await seed('iv', 'HC1', 526, undefined, [], instruments));
+  const fits = async () => {
+    expect.soft(await sideways()).toEqual([]);
+    expect.soft(await crowded()).toEqual([]);
+  };
+  // The first stage and the reduced form each hold the instruments, the controls and the constant.
+  await expect(page.locator('.stage')).toHaveCount(2);
+  await atEach('iv-result', async () => {
+    await fits();
+    for (const stage of await page.locator('.stage').all()) await expect.soft(stage.locator(rows)).toHaveCount(CONTROLS.length + 1);
+    await expectTellable(`section:nth-child(1 of .stage) ${rows}`, CONTROLS.length + 1);
+  });
+  await page.getByText('Partial R-squared').scrollIntoViewIfNeeded();
+  await atEach('iv-stage', fits);
+  await step('Check').click();
+  await page.locator('.check-item').filter({ hasText: '2SLS.4' }).click();
+  await expect(page.locator('.check-peek .iv-ask')).toHaveCount(2, { timeout: 60_000 });
+  await atEach('iv-exclusion', fits);
+  await page.keyboard.press('Escape');
+  await step('Model').click();
+  await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+  await atEach('iv-model', async () => {
+    await fits();
+    await expectTellable('.iv-chip .nm', 2);
+  });
+  await step('Robustness').click();
+  await expect(page.locator('.rob-table tbody tr')).toHaveCount(3, { timeout: 60_000 });
+  await atEach('iv-robustness', fits);
 });
 
 /** Of each table in Check's panel, or in its expanded card, its rows shown whole and its rows cut. */
@@ -684,7 +718,7 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
   expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'Data’s variables').toBeLessThanOrEqual(0);
   expect.soft((await page.getByRole('textbox', { name: /^Where is this data from/ }).boundingBox())?.width, 'the source').toBeGreaterThan(250);
-  const description = page.getByRole('group', { name: 'Variables', exact: true }).getByRole('textbox', { name: /^Description of/ }).first();
+  const description = page.getByRole('grid', { name: 'Variables' }).getByRole('textbox', { name: /^Description of/ }).first();
   await description.scrollIntoViewIfNeeded();
   await expect.soft(description).toBeInViewport({ ratio: 1 });
 

@@ -8,12 +8,12 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 import pytest
-from exact import _integers, _solve, designs
+from exact import _exactly, _integers, _solve, designs
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
 from ceteris_engine.regression.estimate import collinear_error, estimate
-from ceteris_engine.regression.wald import orthonormal
+from ceteris_engine.regression.least_squares import orthonormal
 
 # The condition number of the regressors, centered and scaled, below which a design of full rank always estimates.
 SOUND = 1e11
@@ -33,7 +33,7 @@ def vif_tolerance(condition: float) -> float:
 def cross_products(x: np.ndarray) -> np.ndarray:
     """Of the constant and each column times a power of two, in whole numbers, counting repeated rows once."""
     rows, counts = np.unique(x, axis=0, return_counts=True)
-    whole, _ = _integers(np.column_stack([np.ones(len(rows)), rows]))
+    whole, _ = _integers(_exactly(np.column_stack([np.ones(len(rows)), rows])))
     return whole.T @ (whole * np.array([int(c) for c in counts], dtype=object)[:, None])
 
 
@@ -82,7 +82,7 @@ def refusal(x: np.ndarray, *, check: bool = False) -> EngineError | None:
         if check:
             diagnose(frame, model)
         else:
-            estimate(frame, model, focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, model, focus="x0", small_sample=False, built={})
     except EngineError as error:
         assert error.kind == "collinear", error.message
         return error

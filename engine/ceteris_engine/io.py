@@ -5,7 +5,6 @@ import json
 import math
 import re
 import warnings
-from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
@@ -15,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .contracts import ColumnKind, ColumnMeta, ColumnRecipe, FileFormat, RowsResult, SampleName, Table
+from .contracts import ColumnKind, FileFormat, RowsResult, SampleName, Table
 
 SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "xls": "an .xls workbook", "dta": "a Stata .dta file"}
@@ -31,20 +30,10 @@ _EMPTY = {
 TOO_LONG = re.compile(r"(Expected \d+ fields in line )(\d+)(, saw (\d+))")
 # What can separate a CSV's columns, and what a refusal calls each (5.1).
 SEPARATORS = "\t;|,"
+ENCODINGS = ("utf-8-sig", "utf-16", "cp1252")
 _CALLED = {"\t": "tabs", ";": "semicolons", "|": "vertical bars", ",": "commas"}
-_FEW_CATEGORIES = 50
+FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
-# shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
-# the user names it (5.1); rule 5's own check (built_from) reads every row. Screen more rows if real files miss one.
-_SCREEN_ROWS = 256
-# shortcut: the Data step's labels seek products among the first 60 number columns only (1,770 pairs, about 0.2 s in
-# Pyodide), so a wider file's later products are named by hand (5.1); rule 5's own check (built_from) reads every
-# column. Raise it if wide files load well inside P0.3's limits.
-_PRODUCT_INPUTS = 60
-# A first pass on this many of the screened rows, which rules out most forms at a fraction of the cost.
-_QUICK_ROWS = 16
-# Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
-_SINGLE = 2.0**-22
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
 BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
@@ -62,21 +51,32 @@ PADDED = re.compile(r"\s*[+-]?0[0-9]")
 PADDED_CELL = re.compile(rb"\n([+-]?0[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)(?=[\n\0]|\Z)")
 
 
-def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
+def read_file(
+    data: bytes,
+    fmt: FileFormat,
+    name: str = "This file",
+    first_row: int | None = None,
+    chosen: dict[str, str] | None = None,
+) -> Table:
     """Reads CSV, XLSX and XLS (python-calamine, first sheet), or .dta; only empty cells are missing (P0.3).
 
-    first_row: the first data row the user set, None for the row under the first that isn't empty (5.1).
+    first_row: the first data row the user set, None for the row under the first that isn't empty (5.1). chosen: the
+    separator and encoding a CSV file was loaded with, None to choose them now.
     Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format, or it has no rows;
     name is the file's in that message.
     """
     descriptions: dict[str, str] = {}
-    reading = {"firstRow": None, "renamed": [], "textNumbers": []}
+    reading = {"csv": None, "firstRow": None, "renamed": [], "textNumbers": []}
     empty, header = _EMPTY[fmt]
     try:
         if fmt == "dta":
             frame, descriptions = _read_dta(data)
+        elif chosen:
+            frame, read = read_separated(data, chosen["encoding"], chosen["separator"], first_row)
+            reading |= read | {"csv": chosen}
         else:
-            frame, reading = (read_csv if fmt == "csv" else read_excel)(data, first_row)
+            frame, read = (read_csv if fmt == "csv" else read_excel)(data, first_row)
+            reading |= read
         reading |= {"textAbove": [], "keptText": [], "suggested": []}
     except MemoryError:
         raise
@@ -174,88 +174,8 @@ def _like_numbers(values: pd.Series) -> bool:
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
         separator, start = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, start)
-        names, renamed = named(above)
-        reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
-        if not any(map(filled, rows)):
-            return pd.DataFrame(columns=names), reading
-
-        def cells(**options: Any) -> Any:
-            # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
-            # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
-            # text in another; index_col would read values under the next column's name where rows are longer than the
-            # names.
-            stream, _, _ = opened(data, encoding, separator, start)
-            # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
-            # row, or take memory without end.
-            if re.search(rb"\r(?!\n)", data):
-                text = without_returns(stream.read(), separator).encode()
-                stream = TextIOWrapper(BytesIO(text), "utf-8", newline="")
-            return pd.read_csv(
-                stream,
-                sep=separator,
-                header=None,
-                names=names,
-                index_col=False,
-                keep_default_na=False,
-                na_values=[""],
-                float_precision="round_trip",
-                low_memory=False,
-                **options,
-            )
-
-        def as_written(columns: list[str], **options: Any) -> Any:
-            # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
-            alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
-            return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", pd.errors.ParserWarning)
-            try:
-                frame = cells()
-            except pd.errors.ParserError as error:
-                # pandas counts the lines from the first data row, and the message names the file's own row.
-                longer = TOO_LONG.search(str(error))
-                if longer is None:
-                    raise
-                message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
-                raise pd.errors.ParserError(message) from error
-            numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
-            # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
-            # unsigned, with 0 for an empty cell, or as if text.
-            suspects = [
-                name
-                for name in names
-                if frame[name].dtype == "uint64"
-                or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
-            ]
-            written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
-            # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
-            # and rounds one of 2**63 or more with a space after it.
-            least = str(2**63).encode() in written
-            for name in (name for name in numeric if name not in suspects):
-                if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
-                    suspects.append(name)
-            # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
-            for _ in cells(dtype=str, chunksize=50_000) if least else ():
-                pass
-            # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
-            if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
-                coded = [
-                    name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()
-                ]
-                # In pieces, since a cell of text takes several times the memory of a number.
-                for piece in as_written(coded, chunksize=50_000) if coded else ():
-                    suspects += [name for name in coded if name not in suspects and padded(piece[name])]
-            text = as_written(suspects) if suspects else frame
-            for name in suspects:
-                present = text[name].dropna()
-                if why_text(text[name]):
-                    frame[name] = text[name]
-                elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
-                    frame[name] = present.map(int).reindex(frame.index)
-        return frame, reading
+        frame, reading = read_separated(data, encoding, separator, start)
+        return frame, reading | {"csv": {"separator": separator, "encoding": encoding}}
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return read("utf-16")
@@ -264,6 +184,91 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
     except UnicodeDecodeError:
         # Excel on Windows saves CSV in its own code page, which cp1252 reads.
         return read("cp1252")
+
+
+def read_separated(
+    data: bytes, encoding: str, separator: str, first_row: int | None
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    _, rows, above = opened(data, encoding, separator, first_row)
+    names, renamed = named(above)
+    reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
+    if not any(map(filled, rows)):
+        return pd.DataFrame(columns=names), reading
+
+    def cells(**options: Any) -> Any:
+        # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
+        # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
+        # text in another; index_col would read values under the next column's name where rows are longer than the
+        # names.
+        stream, _, _ = opened(data, encoding, separator, first_row)
+        # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
+        # row, or take memory without end.
+        if re.search(rb"\r(?!\n)", data):
+            text = without_returns(stream.read(), separator).encode()
+            stream = TextIOWrapper(BytesIO(text), "utf-8", newline="")
+        return pd.read_csv(
+            stream,
+            sep=separator,
+            header=None,
+            names=names,
+            index_col=False,
+            keep_default_na=False,
+            na_values=[""],
+            float_precision="round_trip",
+            low_memory=False,
+            **options,
+        )
+
+    def as_written(columns: list[str], **options: Any) -> Any:
+        # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
+        alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
+        return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.ParserWarning)
+        try:
+            frame = cells()
+        except pd.errors.ParserError as error:
+            # pandas counts the lines from the first data row, and the message names the file's own row.
+            longer = TOO_LONG.search(str(error))
+            if longer is None:
+                raise
+            message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
+            raise pd.errors.ParserError(message) from error
+        numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
+        # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
+        # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
+        # unsigned, with 0 for an empty cell, or as if text.
+        suspects = [
+            name
+            for name in names
+            if frame[name].dtype == "uint64"
+            or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
+        ]
+        written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
+        # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
+        # and rounds one of 2**63 or more with a space after it.
+        least = str(2**63).encode() in written
+        for name in (name for name in numeric if name not in suspects):
+            if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
+                suspects.append(name)
+        # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
+        for _ in cells(dtype=str, chunksize=50_000) if least else ():
+            pass
+        # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
+        if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
+            coded = [name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()]
+            # In pieces, since a cell of text takes several times the memory of a number.
+            for piece in as_written(coded, chunksize=50_000) if coded else ():
+                suspects += [name for name in coded if name not in suspects and padded(piece[name])]
+        text = as_written(suspects) if suspects else frame
+        for name in suspects:
+            present = text[name].dropna()
+            if why_text(text[name]):
+                frame[name] = text[name]
+            elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                frame[name] = present.map(int).reindex(frame.index)
+    return frame, reading
 
 
 def without_returns(text: str, separator: str) -> str:
@@ -538,323 +543,7 @@ def read_sample(name: SampleName) -> tuple[bytes, Table]:
     return data, read_file(data, "csv")._replace(descriptions=descriptions)
 
 
-def column_meta(table: Table) -> list[ColumnMeta]:
-    """Each column's inferred kind, the recipe it equals row by row (5.1) and its description, in the frame's column
-    order. A column whose recipe is a log has the kind log."""
-    kinds = {name: _kind(table.frame[name]) for name in table.frame.columns}
-    recipes = _recipes(table.frame, kinds)
-    meta = []
-    for name in table.frame.columns:
-        column: ColumnMeta = {"name": name, "kind": kinds[name]}
-        if name in recipes:
-            column |= {"kind": "log"} if recipes[name]["kind"] == "log" else {}
-            column["recipe"] = recipes[name]
-        if name in table.descriptions:
-            column["description"] = table.descriptions[name]
-        meta.append(column)
-    return meta
-
-
-def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, ColumnRecipe]:
-    """The recipe each column equals row by row, comparing columns only and never with an outcome (rule 4): a numeric
-    column's log, power, rescale or product of others, a binary column's dummy for a category or a combination of two.
-    Rows where an input is missing don't count; a constant column, or one only equal to another, gets none."""
-    distinct = {name: _distinct(frame[name]) for name, kind in kinds.items() if kind not in ("date", "text")}
-    numeric = [name for name, kind in kinds.items() if kind == "numeric" and distinct[name] > 1]
-    binary = [name for name, kind in kinds.items() if kind == "binary" and distinct[name] > 1]
-    found: dict[str, ColumnRecipe] = {
-        y: {"kind": "log", "inputs": [x], "params": {}} for y, x in _logs(frame[numeric]).items()
-    }
-    found |= _arithmetic(frame, [name for name in numeric if name not in found], numeric + binary)
-    return found | _dummies(frame, kinds, distinct, binary)
-
-
-def _distinct(values: pd.Series) -> int:
-    """How many different values a column holds, or only its first rows when that is past _FEW_CATEGORIES."""
-    first = values.head(1000).nunique()
-    return first if first > _FEW_CATEGORIES else values.nunique()
-
-
-def _logs(numeric: pd.DataFrame) -> dict[str, str]:
-    values = numeric.to_numpy(dtype=float, na_value=np.nan)
-    screen = values[_screen(len(values))]
-    places = _decimal_places(screen)
-    found: dict[str, str] = {}
-    for x in range(values.shape[1]):
-        fits, evidence = _log_fits(screen, places, screen[:, [x]], places[[x]])
-        for y in np.flatnonzero(fits & evidence):
-            if numeric.columns[y] not in found and _is_log_of(values[:, [y]], values[:, [x]]):
-                found[numeric.columns[y]] = numeric.columns[x]
-    return found
-
-
-def _is_log_of(y: np.ndarray, x: np.ndarray) -> bool:
-    fits, _ = _log_fits(y, _decimal_places(y), x, _decimal_places(x))
-    both = np.isfinite(y) & (x > 0)
-    return bool(fits[0]) and np.unique(x[both]).size > 1
-
-
-def _log_fits(
-    y: np.ndarray, y_places: np.ndarray, x: np.ndarray, x_places: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    with np.errstate(divide="ignore", invalid="ignore"):
-        log_x = np.log(np.where(x > 0, x, np.nan))
-        # log(x) moves most, by -log(1 - h/x), when x was rounded up by its half unit h.
-        tolerance = (
-            _half_unit(y_places, whole=0.0) - np.log1p(-_half_unit(x_places, whole=0.5) / x) + _SINGLE * (np.abs(y) + 1)
-        )
-    both = np.isfinite(y) & np.isfinite(log_x)
-    return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
-
-
-def _dummies(
-    frame: pd.DataFrame, kinds: dict[str, ColumnKind], distinct: dict[str, int], targets: list[str]
-) -> dict[str, ColumnRecipe]:
-    """Each binary target that is 1 exactly where one column takes one category, or two categorical or binary columns
-    one combination, among the rows where they and it are present. One column may also be a numeric one with few
-    values, such as a code."""
-    sources = [name for name, count in distinct.items() if 1 < count <= _FEW_CATEGORIES]
-    if not sources:
-        return {}
-    codes = {name: pd.factorize(frame[name]) for name in sources}
-    position = {name: i for i, name in enumerate(sources)}
-    matrix = np.column_stack([codes[name][0] for name in sources])
-    found: dict[str, ColumnRecipe] = {}
-    for target in targets:
-        y = frame[target].to_numpy(dtype=float, na_value=np.nan)
-        # The category each source takes on every row where the target is 1, when it takes only one there.
-        on = matrix[y == 1]
-        low = on.min(axis=0, where=on >= 0, initial=np.iinfo(on.dtype).max)
-        high = on.max(axis=0, where=on >= 0, initial=-1)
-        held = {
-            name: high[i] for i, name in enumerate(sources) if name != target and high[i] >= 0 and low[i] == high[i]
-        }
-        if not held:
-            continue
-        names = list(held)
-        zeros = np.flatnonzero(y == 0)
-        rows = zeros[_screen(zeros.size)]
-        hits = (matrix[np.ix_(rows, [position[name] for name in names])] == [held[name] for name in names]).astype(
-            np.float32
-        )
-        never_together = hits.T @ hits == 0
-        index = {name: i for i, name in enumerate(names)}
-        # A binary column's own 1 would make the target equal to it, which is no recipe (5.1).
-        singles = [
-            (name,)
-            for name in held
-            if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1)
-            and never_together[index[name], index[name]]
-        ]
-        paired = [index[name] for name in held if kinds[name] != "numeric"]
-        pairs = [
-            (names[paired[i]], names[paired[j]])
-            for i, j in np.argwhere(np.triu(never_together[np.ix_(paired, paired)], 1))
-        ]
-        for chosen in [*singles, *pairs]:
-            if _only_where(y, [(codes[name][0], held[name]) for name in chosen]):
-                values = [_plain(codes[name][1][held[name]]) for name in chosen]
-                found[target] = {"kind": "dummies", "inputs": list(chosen), "params": {"values": values}}
-                break
-    return found
-
-
-def _only_where(y: np.ndarray, categories: list[tuple[np.ndarray, int]]) -> bool:
-    """Whether y is 0 on every row where the inputs are present and outside the combination, and there is such a row."""
-    present = np.isfinite(y) & np.all([codes >= 0 for codes, _ in categories], axis=0)
-    inside = np.all([codes == code for codes, code in categories], axis=0)
-    return (present & inside).any() and not (present & inside & (y == 0)).any() and (present & ~inside).any()
-
-
-def _plain(value: Any) -> Any:
-    return value.item() if isinstance(value, np.generic) else value
-
-
-def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> dict[str, ColumnRecipe]:
-    """Each target equal row by row to a square, cube, product or constant multiple of inputs, preferred in that
-    order and then in file order, but for a form of its own multiple, which comes last: tried on a handful of rows,
-    then on the screened rows, then on every row. None is built from itself through a power."""
-    values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
-    rows = _screen(len(values))
-    screen, places = values[rows], _decimal_places(values[rows])
-    quick = screen[:: max(1, -(-len(rows) // _QUICK_ROWS))]
-    columns = np.array([inputs.index(name) for name in targets], dtype=int)
-    width = min(len(inputs), _PRODUCT_INPUTS)
-    forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
-    forms += [(2, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
-    forms += [(3, (j,), "rescale") for j in range(len(inputs))]
-    candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
-    for rank, used, kind in forms:
-        fits = _fitting(quick, places, columns, kind, used, evidence=False)
-        if fits.size:
-            for t in fits[_fitting(screen, places, columns[fits], kind, used)]:
-                candidates[t].append((rank, used, kind))
-
-    full = np.full(len(inputs), np.nan)
-
-    def fitted(column: int, ranked: list[tuple[int, tuple[int, ...], str]]) -> Iterator[ColumnRecipe]:
-        multiples = {used[0] for _, used, kind in ranked if kind == "rescale"}
-        # A column of two values equals its multiple's square too, and the multiple is what holds for any others.
-        for _, used, kind in sorted(ranked, key=lambda f: (f[2] != "rescale" and not multiples.isdisjoint(f[1]), f)):
-            needed = [column, *used]
-            full[needed] = _decimal_places(values[:, needed])
-            present = np.isfinite(values[:, needed]).all(axis=1)
-            # Each input takes two values where all are present, so the data can tell the recipe apart.
-            if (
-                all(np.unique(values[present, i]).size > 1 for i in used)
-                and _fitting(values, full, [column], kind, used, distinct=True).size
-            ):
-                yield _recipe(
-                    kind, [inputs[i] for i in used], values[:, column], values[:, used[0]], full[[column, used[0]]]
-                )
-
-    found: dict[str, ColumnRecipe] = {}
-    # Products last: a column equals its square times its reciprocal, and only the square says how it was made.
-    for products in (False, True):
-        for target, column, ranked in zip(targets, columns, candidates, strict=True):
-            if target in found:
-                continue
-            for recipe in fitted(column, ranked):
-                if recipe["kind"] == "interaction" and not products:
-                    break
-                if not _from_its_power(target, recipe, found):
-                    found[target] = recipe
-                    break
-    return found
-
-
-def _from_its_power(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
-    """Whether recipe builds target, through found's, from a power that is itself built from target."""
-    left, reached = [(name, False) for name in recipe["inputs"]], set()
-    while left:
-        name, power = step = left.pop()
-        if step == (target, True):
-            return True
-        if name in found and step not in reached:
-            reached.add(step)
-            left += [(source, power or found[name]["kind"] == "power") for source in found[name]["inputs"]]
-    return False
-
-
-def _fitting(
-    sample: np.ndarray,
-    places: np.ndarray,
-    columns,
-    kind: str,
-    used: tuple[int, ...],
-    *,
-    evidence: bool = True,
-    distinct: bool = False,
-) -> np.ndarray:
-    """The positions among columns whose values equal the recipe of the inputs on every row of the sample where both
-    are present, within their rounding: on one at least, given evidence; and, when distinct, equal to none of the
-    inputs, which only every row can show (a column equal to another is no recipe, 5.1)."""
-    y, y_places = sample[:, columns], places[columns]
-    xs, xs_places = [sample[:, i] for i in used], [places[i] for i in used]
-    if kind == "rescale":
-        f, spread, multiple = _rescale(y, y_places, xs[0], xs_places[0])
-        fits = _matches(y, y_places, f, spread, evidence=evidence) & multiple
-    elif kind == "product":
-        fits = _matches(y, y_places, *_product(xs[0], xs_places[0], xs[1], xs_places[1]), evidence=evidence)
-    else:
-        fits = _matches(y, y_places, *_power(xs[0], xs_places[0], int(kind.removeprefix("power"))), evidence=evidence)
-    for x, p in zip(xs, xs_places, strict=True) if distinct else ():
-        fits &= ~_matches(y, y_places, x[:, None], _error(x, p)[:, None])
-    return np.flatnonzero(fits)
-
-
-def _recipe(kind: str, names: list[str], y: np.ndarray, x: np.ndarray, places: np.ndarray) -> ColumnRecipe:
-    if kind == "rescale":
-        c, dc, _ = _multiple(y[:, None], places[:1], x, places[1])
-        return {"kind": "rescale", "inputs": names, "params": {"factor": _simplest(c[0], dc[0])}}
-    if kind == "product":
-        return {"kind": "interaction", "inputs": names, "params": {}}
-    return {"kind": "power", "inputs": names, "params": {"power": int(kind.removeprefix("power"))}}
-
-
-def _screen(rows: int) -> np.ndarray:
-    return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
-
-
-def _error(x: np.ndarray, places: float) -> np.ndarray:
-    """How far each stored value can be from the one computed: half its last decimal place, and float32 storage."""
-    return _half_unit(np.asarray(places), whole=0.0) + _SINGLE * np.abs(x)
-
-
-def _matches(
-    y: np.ndarray, y_places: np.ndarray, f: np.ndarray, spread: np.ndarray, *, evidence: bool = True
-) -> np.ndarray:
-    """Per column of y, whether it is f to within both roundings on every row where both are present, and, given
-    evidence, on one at least. Without it only a real mismatch fails, so a check on some rows rejects nothing true."""
-    with np.errstate(invalid="ignore"):
-        close = np.abs(y - f) <= _half_unit(y_places, whole=0.0) + _SINGLE * np.abs(y) + spread
-    both = np.isfinite(y) & np.isfinite(f)
-    fits = (close | ~both).all(axis=0)
-    return fits & both.any(axis=0) if evidence else fits
-
-
-def _power(x: np.ndarray, places: float, power: int) -> tuple[np.ndarray, np.ndarray]:
-    size, error = np.abs(x), _error(x, places)
-    return (x**power)[:, None], ((size + error) ** power - size**power)[:, None]
-
-
-def _product(a: np.ndarray, a_places: float, b: np.ndarray, b_places: float) -> tuple[np.ndarray, np.ndarray]:
-    size_a, size_b = np.abs(a), np.abs(b)
-    spread = (size_a + _error(a, a_places)) * (size_b + _error(b, b_places)) - size_a * size_b
-    return (a * b)[:, None], spread[:, None]
-
-
-def _multiple(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
-    """Per column of y, the multiple c of x read where |x| is largest, how far off rounding can make it, and whether
-    the two are present together on some row."""
-    both = np.isfinite(y) & (np.isfinite(x) & (x != 0))[:, None]
-    row = np.where(both, np.abs(x)[:, None], -1).argmax(axis=0)
-    xr, yr = x[row], y[row, np.arange(y.shape[1])]
-    error = _error(xr, places)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        c = yr / xr
-        dc = (_half_unit(y_places, whole=0.0) + _SINGLE * (np.abs(yr) + 1) + np.abs(c) * error) / (np.abs(xr) - error)
-    return c, dc, both.any(axis=0)
-
-
-def _rescale(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
-    """Per column of y, c times x, the spread c's error allows, and, where the two are present together, whether c is
-    a multiple other than 0 and 1."""
-    c, dc, together = _multiple(y, y_places, x, places)
-    dx = _error(x, places)[:, None]
-    with np.errstate(invalid="ignore"):
-        spread = np.abs(c) * dx + (np.abs(x)[:, None] + dx) * dc
-        return c * x[:, None], spread, ~together | ((np.abs(c) > dc) & (np.abs(c - 1) > dc))
-
-
-def _simplest(value: float, within: float) -> float:
-    """value to the fewest significant figures that stay within its error, so 12 reads 12, not 11.9999998."""
-    if not np.isfinite(value) or not np.isfinite(within):
-        return float(value)
-    for figures in range(1, 17):
-        rounded = float(f"{value:.{figures}g}")
-        if abs(rounded - value) <= within:
-            return rounded
-    return float(value)
-
-
-def _decimal_places(values: np.ndarray) -> np.ndarray:
-    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't."""
-    places = np.full(values.shape[1], np.inf)
-    with np.errstate(invalid="ignore"):
-        for p in range(9, -1, -1):
-            scaled = values * 10.0**p
-            off = np.abs(scaled - np.round(scaled))
-            stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
-            places = np.where(stored, p, places)
-    return places
-
-
-def _half_unit(places: np.ndarray, *, whole: float) -> np.ndarray:
-    return np.where(places > 0, 0.5 * 10.0**-places, whole)
-
-
-def _kind(column: pd.Series) -> ColumnKind:
+def inferred_kind(column: pd.Series) -> ColumnKind:
     if pd.api.types.is_datetime64_any_dtype(column):
         return "date"
     values = column.dropna()
@@ -864,12 +553,17 @@ def _kind(column: pd.Series) -> ColumnKind:
     sample = pd.Series(distinct[:100]).astype(str)
     if len(distinct) and iso_dates(sample).notna().all():
         return "date"
-    return "categorical" if len(distinct) <= max(_FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
+    return "categorical" if len(distinct) <= max(FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
 
 
 def iso_dates(values: Any) -> Any:
     """A column or one text as dates, year first; NaT for what isn't one."""
-    return pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+    dates = pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+    # pandas reads these two words as the moment it is asked.
+    words = ["now", "today"]
+    if isinstance(values, str):
+        return pd.NaT if values in words else dates
+    return dates if pd.api.types.is_datetime64_any_dtype(values) else dates.where(~values.isin(words))
 
 
 def dates_of(column: pd.Series) -> pd.Series | None:

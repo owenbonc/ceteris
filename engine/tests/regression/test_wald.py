@@ -1,9 +1,10 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py). TOLERANCE and the envelopes say what holds on those designs, run natively: they are
-measured, not proved."""
+on seeded designs (exact.py), of OLS, fixed effects and random effects. TOLERANCE and the envelopes say what holds on
+those designs, run natively: they are measured, not proved."""
 
 from collections import Counter
 from collections.abc import Callable
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
@@ -20,13 +21,20 @@ from exact import (
     framed,
     leaning_designs,
     mixed_designs,
+    mixed_panels,
+    panel_designs,
     still_designs,
 )
+from reference import PLAIN
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.estimate import estimate, ols, sample, wald
-from ceteris_engine.regression.refine import restriction_test
-from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, wald_f
+from ceteris_engine.regression import panel
+from ceteris_engine.regression.estimate import estimate, sample, wald
+from ceteris_engine.regression.inference import combined, wald_f
+from ceteris_engine.regression.least_squares import Ols, ols, orthonormal
+from ceteris_engine.regression.panel_ols import lost_within, panel_ols, shares_kept, unit_averages, within_units
+from ceteris_engine.regression.reasons import no_f
+from ceteris_engine.regression.refine import run_test
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
@@ -43,6 +51,9 @@ REFUSED_FROM = 2e9
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Inside ENVELOPE one of theirs that exists
 # may be left out once Leaning.leans passes this.
 LEANING_ENVELOPE = 9e9
+# Random effects under clustered SEs promise less: this bound, and only while every row keeps this share of its unit's
+# average. Beside a group whose outcome never changes, their SEs shrink with the square of that share.
+CLUSTERED_RE_ENVELOPE, CLUSTERED_RE_KEEP = 1e5, 0.01
 EACH = 60  # designs a family
 
 
@@ -50,29 +61,57 @@ class Judged(NamedTuple):
     design: Design
     se: str
     exact: float | None
-    difficulty: float  # what ENVELOPE bounds
+    difficulty: float  # what the envelope bounds
     spare: float  # 1 less the largest leverage: at 0, HC2 and HC3 divide zero by zero
+
+    @property
+    def few(self) -> bool:
+        """Whether one cluster alone identifies a tested effect, or a few as many of them as they are, or more."""
+        d = self.design
+        lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any()
+        return self.se == "cluster" and (d.few or bool(lone))
+
+    @property
+    def inside(self) -> bool:
+        """Whether the rule promises to give the F when there is one."""
+        keep = self.design.keep
+        if self.se == "cluster" and keep is not None and keep.any():
+            return self.difficulty < CLUSTERED_RE_ENVELOPE and keep.min() >= CLUSTERED_RE_KEEP
+        return self.difficulty < ENVELOPE
+
+
+type Answer = float | str  # the F, or the reason there is none
 
 
 @pytest.fixture(scope="module")
 def judged() -> list[Judged]:
     cases = []
-    for design in designs(EACH):
+    for design in [*designs(EACH), *panel_designs(EACH)]:
         exact = Exact(design)
         spare = min(int(v) / exact.det for v in exact.spare)
-        cases += [Judged(design, se, exact.f(se), design.difficulty, spare) for se in SE_TYPES]
+        types = SE_TYPES if design.keep is None else ["classical", "cluster"]
+        cases += [Judged(design, se, exact.f(se), design.difficulty, spare) for se in types]
     return cases
 
 
-def engine_f(case: Judged) -> float | None:
-    d = case.design
+def engine_f(case: Judged) -> Answer:
     try:
-        return wald(ols(d.y, _exog(d), case.se, d.groups), d.restrictions, d.values)["statistic"]
+        return wald(*_fitted(case, {"ols": ols, "panel_ols": panel_ols}), case.design.values)["statistic"]
     except EngineError as refused:
         assert refused.kind == "no-test"
-        return None
+        return refused.message
     except np.linalg.LinAlgError:
         return np.nan  # a rule that breaks on infinite scores gave an undefined F
+
+
+def _fitted(case: Judged, given: dict) -> tuple[Ols, np.ndarray]:
+    """The model as given's functions fit it, and the restrictions, without the constant fixed effects doesn't have."""
+    d = case.design
+    if d.keep is None:
+        return given["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions
+    own = slice(None) if d.keep.any() else slice(1, None)
+    fit = given["panel_ols"](d.y, _exog(d)[:, own], d.groups, d.keep)
+    return fit._replace(se=case.se), d.restrictions[:, own]
 
 
 def _exog(design: Design) -> np.ndarray:
@@ -80,28 +119,32 @@ def _exog(design: Design) -> np.ndarray:
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
-def answers(request, judged) -> list[tuple[Judged, float | None]]:
+def f_of(request) -> Callable[[Judged], Answer]:
     if request.param == "engine":
-        return [(case, engine_f(case)) for case in judged]
+        return engine_f
     script = request.getfixturevalue("script")
 
-    def script_f(case: Judged) -> float | None:
-        d = case.design
+    def script_f(case: Judged) -> Answer:
         try:
-            result = script["wald_if_any"](script["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions, d.values)
+            result = script["wald_or_why"](*_fitted(case, script), case.design.values)
         except np.linalg.LinAlgError:
             return np.nan
-        return result and result["statistic"]
+        return result["unavailable"] if "unavailable" in result else result["statistic"]
 
-    return [(case, script_f(case)) for case in judged]
+    return script_f
 
 
-def _named(cases: list[tuple[Judged, float | None]]) -> list[tuple]:
+@pytest.fixture(scope="module")
+def answers(f_of, judged) -> list[tuple[Judged, Answer]]:
+    return [(case, f_of(case)) for case in judged]
+
+
+def _named(cases: list[tuple[Judged, Answer]]) -> list[tuple]:
     return [(case.design.family, case.se, case.exact, f, case.difficulty) for case, f in cases]
 
 
 def test_every_f_given_is_the_exact_one(answers):
-    given = [(case, f) for case, f in answers if f is not None and case.exact is not None]
+    given = [(case, f) for case, f in answers if not isinstance(f, str) and case.exact is not None]
     assert len(given) > len(answers) / 2
     wrong = [(case, f) for case, f in given if abs(f - case.exact) > TOLERANCE * max(case.exact, 1)]
     assert not wrong, _named(wrong)
@@ -109,16 +152,28 @@ def test_every_f_given_is_the_exact_one(answers):
 
 def test_no_f_is_given_when_the_exact_covariance_is_singular_or_undefined(answers):
     none = [(case, f) for case, f in answers if case.exact is None]
-    assert {case.design.family for case, _ in none} >= {"fixed groups", "0/1 outcome", "leverage"}
-    assert not _named([(case, f) for case, f in none if f is not None])
+    families = {"fixed groups", "0/1 outcome", "leverage"}
+    families |= {f"{kind} {family}" for kind in ("fe", "re") for family in ("groups", "0/1 outcome", "same units")}
+    assert {case.design.family for case, _ in none} >= families
+    assert not _named([(case, f) for case, f in none if not isinstance(f, str)])
 
 
 def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
-    sound = [(case, f) for case, f in answers if case.exact is not None and case.difficulty < ENVELOPE]
+    sound = [(case, f) for case, f in answers if case.exact is not None and case.inside]
     # A leverage within 1e-8 of 1 is 1, within rounding.
     sound = [(case, f) for case, f in sound if case.se not in ("HC2", "HC3") or case.spare > 1e-8]
+    # Effects no more clusters than they are identify have an F, but one made of the other coefficients' variance.
+    sound = [(case, f) for case, f in sound if not case.few]
     assert len(sound) > len(answers) / 2
-    assert not _named([(case, f) for case, f in sound if f is None])
+    assert not _named([(case, f) for case, f in sound if isinstance(f, str)])
+
+
+def test_clusters_are_too_few_exactly_when_the_tested_effects_are_as_many(answers):
+    # Whether a row far out on a regressor decides its slope alone is a matter of rounding.
+    sound = [(case, f) for case, f in answers if case.exact is not None and not 0 < case.spare < 2e-8]
+    said = [(case, isinstance(f, str) and "too few of the clusters" in f) for case, f in sound]
+    assert {case.design.family for case, few in said if few} >= {"same clusters", "fe same units", "re same units"}
+    assert not _named([(case, few) for case, few in said if few != case.few])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -147,20 +202,28 @@ def together(request) -> Callable[..., float | str]:
 
     def typed(design: Design, se: str, places: int = 1) -> float | str:
         frame, regressors = framed(design)
-        names, cluster = ["const", *regressors], "firm" if se == "cluster" else None
+        names, cluster = ["const", *regressors], {"cluster": "firm"} if se == "cluster" else {}
+        effects = design.family if design.keep is not None else None
         rows = [
             ([(name, float(w / places)) for name, w in zip(names, weights, strict=True) if w], float(value / places))
             for weights, value in zip(design.restrictions, design.values, strict=True)
         ]
         try:
             if script:
-                run = script["fit"](frame, "y", regressors, se, cluster=cluster)
+                if effects:
+                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se, **cluster)
+                else:
+                    run = script["fit"](frame, "y", regressors, se, **cluster)
                 found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
                 return found.get("statistic", found.get("unavailable"))
-            spec = {"outcome": "y", "regressors": regressors, "se": se, "clusterBy": cluster}
+            spec = {"outcome": "y", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se}
+            if cluster:
+                spec["clusterBy"] = "firm"
             test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
             asked = {"kind": "restrictions", "restrictions": test}
-            return restriction_test(frame, spec, asked, small_sample=False)["statistic"]
+            if effects:
+                spec |= {"estimator": {"kind": effects, "unit": "firm"}}
+            return run_test(frame, spec, asked, small_sample=False, **PLAIN)["statistic"]
         except EngineError as refused:
             return refused.message
         except Exception as error:
@@ -183,6 +246,26 @@ def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(togethe
     assert not wrong, (len(wrong), wrong[:3])
 
 
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_restrictions_that_mix_a_panels_regressors_of_any_scales_have_the_exact_f(together, kind):
+    wrong, apart, given = [], 0, 0
+    for design in mixed_panels(100, kind):
+        frame, regressors = framed(design)
+        if kind == "re":
+            spec = {"outcome": "y", "regressors": regressors, "se": "classical"}
+            model = panel.fitted(frame, spec | {"estimator": {"kind": "re", "unit": "firm"}})
+            design = design._replace(keep=shares_kept(design.groups, model.spread))
+        sds = design.x.std(axis=0)
+        apart += sds.max() > 1e12 * sds.min()
+        for se in ("classical", "cluster"):
+            f, exact_f = together(design, se), Exact(design).f(se)
+            given += 1
+            if isinstance(f, str) or abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+                wrong.append((se, f, exact_f, sds, design.restrictions, design.values))
+    assert apart > 40 and given > 150, (apart, given)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
 REPEATS = "one repeats or contradicts another"
 
 
@@ -202,6 +285,15 @@ def test_restrictions_typed_as_decimals_have_the_f_of_the_same_ones_in_whole_num
             wrong.append((f, places, design.family, design.x.std(axis=0), design.restrictions, design.values))
     assert min(seen.values()) > 300, seen
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_panels_repeated_restrictions_typed_as_decimals_are_refused(together, kind):
+    """Seven times the first is the second as typed, but not in doubles."""
+    design = next(d for d in mixed_panels(100, kind) if d.x.shape[1] == 2)
+    twice = design._replace(restrictions=np.array([[0, 23, 27], [0, 161, 189]]), values=np.zeros(2))
+    f = together(twice, "cluster", 10)
+    assert isinstance(f, str) and REPEATS in f
 
 
 def test_the_exact_f_of_restrictions_in_decimals_is_that_of_the_same_ones_in_whole_numbers():
@@ -362,7 +454,7 @@ def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script,
 
 
 def test_no_f_is_ever_infinite_or_undefined(answers):
-    assert not _named([(case, f) for case, f in answers if f is not None and not np.isfinite(f)])
+    assert not _named([(case, f) for case, f in answers if not isinstance(f, str) and not np.isfinite(f)])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -435,7 +527,7 @@ def test_a_model_with_a_row_of_leverage_1_never_estimates_and_any_other_does(jud
         frame = pd.DataFrame(d.x, columns=[f"x{i}" for i in range(d.x.shape[1])]).assign(y=d.y, firm=d.groups)
         spec = {"outcome": "y", "regressors": [c for c in frame if c.startswith("x")], "se": se, "clusterBy": "firm"}
         try:
-            estimate(frame, spec, focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec, focus="x0", small_sample=False, built={})
             refused = False
         except EngineError as error:
             assert "exactly (leverage 1)" in error.message
@@ -481,7 +573,7 @@ CODE = ", or one row holds a typo or a missing-value code such as 999999"
     ("se", "name", "far", "example", "code"),
     [
         ("classical", "classical", "", "", ""),
-        ("cluster", "clustered", "", "several dummies are 1 for the same few clusters only, or ", ""),
+        ("cluster", "clustered", "", DUMMIES, ""),
         ("HC1", "HC1", "", DUMMIES, ""),
         ("HC2", "HC2", FAR.format("HC2"), DUMMIES, CODE),
         ("HC3", "HC3", FAR.format("HC3"), DUMMIES, CODE),
@@ -496,7 +588,7 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
         wald(ols(a + rng.normal(size=60), x, se, np.arange(60) // 3), np.eye(3)[1:])
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
-        f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}one term is "
+        f"These terms or the outcome vary too little for {name} SEs to test them{far}, as when {example}one term is "
         f"almost an exact combination of others{code}."
     )
 
@@ -507,7 +599,7 @@ def _no_f_of_every_slope(name: str, script: dict, fit: Ols) -> list[str]:
     given = script if name == "script" else {"wald": wald, "no_f": no_f}
     with pytest.raises((EngineError, script["NoTest"])) as raised:
         given["wald"](fit, slopes)
-    return [str(raised.value), given["no_f"]("overall", fit.se)]
+    return [str(raised.value), given["no_f"]("overall", fit)]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -527,3 +619,58 @@ def test_a_missing_hc3_f_names_a_row_too_far_out_and_groups_that_never_vary(wool
         assert FAR.format("HC3") in why and CODE in why
     for why in _no_f_of_every_slope(name, script, still):
         assert DUMMIES in why
+
+
+def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_beside_a_group_that_never_changes(f_of):
+    """Outside their envelope: dummies for the last row of each of three groups' units, the third's outcome always 0."""
+    units, last = np.repeat(np.arange(12), 3), np.tile([0, 0, 1], 12)
+    x = np.column_stack([(units % 3 == group) * last * 1.0 for group in range(3)])
+    rng, given, left_out = np.random.default_rng(0), 0, 0
+    for keep in np.repeat(10.0 ** np.arange(-6, -2), 25):
+        y = np.where(units % 3 < 2, rng.normal(size=36), 0)
+        design = Design("fixed group", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0, np.full(36, keep))
+        exact = Exact(design)
+        f = f_of(Judged(design, "cluster", exact.f("cluster"), 1.0, 1.0))
+        if isinstance(f, str):
+            assert f.startswith("These terms or the outcome vary too little for clustered SEs to test them")
+            left_out += 1
+        else:
+            assert np.isfinite(f)
+            assert abs(f - exact.f("cluster")) <= TOLERANCE * max(f, 1)
+            given += 1
+    assert given and left_out
+
+
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+@pytest.mark.parametrize("share", [0, 0.3])
+def test_a_panel_f_is_the_exact_one_beside_levels_1e12_times_the_changes(f_of, share, se):
+    rng = np.random.default_rng(5)
+    units = np.repeat(np.arange(12), np.tile([2, 3, 5], 4))
+    x = rng.normal(size=(len(units), 2))
+    y = 1e12 + x[:, 0] + rng.normal(size=len(units))
+    # A share that differs by unit, as random effects' does with the rows per unit.
+    keep = share / np.sqrt(np.bincount(units))[units]
+    design = Design("levels", y, 1e12 + x, units, np.eye(3)[1:], np.zeros(2), 1.0, keep)
+    exact = Exact(design)
+    f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0))
+    assert f == pytest.approx(exact.f(se), rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("sizes", [[1], [1, 1, 1], [2, 1, 7, 64], [500, 3]], ids=str)
+def test_what_rounding_takes_out_of_a_panels_columns_is_exact(sizes):
+    """The averages and the transform, each with what it lost, are the exact ones to another double's precision."""
+    rng = np.random.default_rng(len(sizes))
+    units = rng.permutation(np.repeat(np.arange(len(sizes)), sizes))
+    columns = rng.normal(size=(len(units), 3)) * [1, 1e-6, 1e8] + [0.1, 2024.3, 1e12]
+    averages, lost = unit_averages(columns, units)
+    keep, levels = rng.random(len(sizes))[units], columns.mean(axis=0)
+    within = within_units(columns, units, keep, levels)
+    off = lost_within(columns, units, keep, levels, within)
+    for j, level in enumerate(levels):
+        finest = Fraction(1e-31 * max(abs(columns[:, j])))
+        for i in range(len(sizes)):
+            exact = sum(map(Fraction, columns[units == i, j])) / sizes[i]
+            assert abs(averages[i, j] + Fraction(lost[i, j]) - exact) <= finest
+            for row in np.flatnonzero(units == i):
+                kept = Fraction(columns[row, j]) - exact + Fraction(keep[row]) * (exact - Fraction(level))
+                assert abs(Fraction(within[row, j]) + Fraction(off[row, j]) - kept) <= 10 * finest

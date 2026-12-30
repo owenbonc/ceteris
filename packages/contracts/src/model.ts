@@ -12,7 +12,7 @@ export type Cell = z.infer<typeof cell>;
 export const fileFormat = z.enum(['csv', 'xlsx', 'xls', 'dta']);
 export type FileFormat = z.infer<typeof fileFormat>;
 
-export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);
+export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs', 'wagepan', 'crime4', 'mroz', 'card']);
 export type SampleName = z.infer<typeof sampleName>;
 
 /** Each bundled sample's label and the line saying what it holds, shared by the File menu and the start screen (5.1). */
@@ -23,6 +23,10 @@ export const SAMPLES: Record<SampleName, { label: string; holds: string }> = {
   hprice1: { label: 'HPRICE1', holds: '88 houses, 1990: price, lot size, floor area, bedrooms' },
   ceosal1: { label: 'CEOSAL1', holds: '209 CEOs, 1990: salary, firm sales, return on equity' },
   '401ksubs': { label: '401KSUBS', holds: '9,275 households, 1991: 401(k) eligibility, participation, income' },
+  wagepan: { label: 'WAGEPAN', holds: '545 men, 1980 to 1987: wages, education, experience, union membership' },
+  crime4: { label: 'CRIME4', holds: '90 North Carolina counties, 1981 to 1987: crime rate, arrests, convictions, police' },
+  mroz: { label: 'MROZ', holds: '753 married women, 1975: work, wages, education, their parents’ education' },
+  card: { label: 'CARD', holds: '3,010 men, 1976: wages, education, whether they grew up near a college' },
 };
 
 export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
@@ -60,8 +64,12 @@ export const firstRow = z.int().min(2).nullable();
 /** A column whose name the app changed, with the name the file gives, blank for none (5.1). */
 export const renamed = z.strictObject({ column: name, was: z.string() });
 
+/** How a CSV file was split and decoded, by Python's name for the encoding; null for any other format. */
+export const csvReading = z.strictObject({ separator: z.enum([',', ';', '\t', '|']), encoding: z.enum(['utf-8-sig', 'utf-16', 'cp1252']) }).nullable();
+
 /** What reading the file decided (5.1), by loaded-file names. */
 export const reading = z.strictObject({
+  csv: csvReading,
   firstRow,
   textAbove: z.array(name),
   renamed: z.array(renamed),
@@ -79,7 +87,7 @@ export const datasetMeta = z.strictObject({
   columns: z.array(columnMeta),
   reading,
   source: z.string().optional(),
-});
+}).refine((meta) => ['csv', 'sample'].includes(meta.format) === (meta.reading.csv !== null), 'a separator and an encoding for a CSV file and no other');
 export type DatasetMeta = z.infer<typeof datasetMeta>;
 
 const block = { id: name, enabled: z.boolean() };
@@ -145,16 +153,42 @@ export type TermRecipe = z.infer<typeof termRecipe>;
 export const seType = z.enum(['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster']);
 export type SeType = z.infer<typeof seType>;
 
+export const estimatorKind = z.enum(['ols', 'fe', 're', '2sls']);
+/**
+ * A model's estimator: OLS; fixed or random effects (P2.2), unit being the frame's name of the unit column the run is
+ * estimated with; or 2SLS (P2.3), endogenous being the regressor the instruments, frame names too, stand in for.
+ */
+export const estimator = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: estimatorKind.extract(['ols']) }),
+  z.strictObject({ kind: estimatorKind.extract(['fe', 're']), unit: name }),
+  z.strictObject({ kind: estimatorKind.extract(['2sls']), endogenous: name, instruments: columns }),
+]);
+export type Estimator = z.infer<typeof estimator>;
+
+/** What each estimator takes. se: its SE types, HC3 for OLS alone (rule 10); byUnit: whether it stands on a panel's unit, as fixed and random effects do (P2.2). */
+export const ESTIMATORS: Record<Estimator['kind'], { se: readonly SeType[]; byUnit: boolean }> = {
+  ols: { se: seType.options, byUnit: false },
+  fe: { se: ['classical', 'cluster'], byUnit: true },
+  re: { se: ['classical', 'cluster'], byUnit: true },
+  '2sls': { se: ['classical', 'HC1', 'cluster'], byUnit: false },
+};
+
 const spec = {
   outcome: name,
   regressors: columns,
+  estimator,
   // Row positions in the original file, so Clean changes can't shift them.
   excludeRows: z.array(z.int().nonnegative()).optional(),
 };
-export const modelSpec = z.discriminatedUnion('se', [
-  z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
-  z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
-]);
+export const modelSpec = z
+  .discriminatedUnion('se', [
+    z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
+    z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
+  ])
+  // The engine refuses a panel model's clusterBy that changes within the unit, which only the data can show.
+  .refine((s) => ESTIMATORS[s.estimator.kind].se.includes(s.se), 'an SE type the estimator takes')
+  // An instrument that can't be one is the engine's to refuse, with the reason the user reads (P2.3).
+  .refine((s) => s.estimator.kind !== '2sls' || s.regressors.includes(s.estimator.endogenous), 'the endogenous regressor is one of the regressors');
 export type ModelSpec = z.infer<typeof modelSpec>;
 
 /** Which slice of a dataset a request works on: the dataset as loaded, with a Clean pipeline and term recipes applied. */
@@ -165,11 +199,11 @@ const combination = z.array(z.strictObject({ term: name, weight: z.number() })).
 const restriction = z.strictObject({ combination, value: z.number() });
 const direction = z.enum(['+', '-']);
 
-export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested']);
+export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested', 'hausman', 'overid', 'endogeneity']);
 export type TestKind = z.infer<typeof testKind>;
-const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested } = testKind.enum;
+const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested, hausman, overid, endogeneity } = testKind.enum;
 
-/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, and the nested comparison of two runs. */
+/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, the nested comparison of two runs, the Hausman test, and 2SLS's two. */
 export const testRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal(reset) }),
   z.strictObject({ kind: z.literal(breuschPagan) }),
@@ -182,11 +216,18 @@ export const testRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal(linear), ...restriction.shape, direction: direction.optional() }),
   // Wald F: several restrictions together.
   z.strictObject({ kind: z.literal(restrictions), restrictions: z.array(restriction).min(1) }),
-  // F test of this run's extra terms against a run it nests, on this run's sample.
+  // F test of this run's extra terms against a run it nests, on this run's sample. spec: the nested run's, as this run
+  // names its variables; renamed: those the nested run's own frame calls otherwise, absent when there are none.
   z.strictObject({
     kind: z.literal(nested),
-    against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256 }),
+    against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256, renamed: z.array(z.strictObject({ name, was: name })).min(1).optional() }),
   }),
+  // Whether the fixed and random effects estimates differ, on either one's model (P2.2). time: the frame's name of the
+  // panel's time column, whose period dummies the comparison leaves out; absent when none is declared.
+  z.strictObject({ kind: z.literal(hausman), time: name.optional() }),
+  // Whether 2SLS's instruments agree with one another, and whether OLS and 2SLS differ (P2.3).
+  z.strictObject({ kind: z.literal(overid) }),
+  z.strictObject({ kind: z.literal(endogeneity) }),
 ]);
 export type TestRequest = z.infer<typeof testRequest>;
 
@@ -252,9 +293,14 @@ const share = z.number().min(0).max(1).nullable();
 export const overlap = z.strictObject({ with: sha256, share, reverse: share });
 export type Overlap = z.infer<typeof overlap>;
 
+/** The same units over time (P2.2): the unit column and, when one is named, the time column. */
+export const panel = z.strictObject({ unit: name, time: name.nullable() }).refine((p) => p.time !== p.unit, 'the unit and the time are two columns');
+export type Panel = z.infer<typeof panel>;
+
 /**
  * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. recipeHistory: the
- * recipes each column had before its current one, in loaded-file names, kept for good (rule 5, 5.1).
+ * recipes each column had before its current one, in loaded-file names, kept for good (rule 5, 5.1). panel: in
+ * loaded-file names; null: one row per unit.
  */
 export const dataset = z.strictObject({
   meta: datasetMeta,
@@ -262,6 +308,7 @@ export const dataset = z.strictObject({
   terms: z.array(termRecipe),
   overlap: z.array(overlap),
   recipeHistory: z.array(z.strictObject({ column: name, recipe: columnRecipe })),
+  panel: panel.nullable(),
 });
 export type Dataset = z.infer<typeof dataset>;
 
@@ -284,7 +331,11 @@ export const thread = z.strictObject({
 });
 export type Thread = z.infer<typeof thread>;
 
-/** A run as the UI holds it: its results live in the bridge and the project file, never in UI state (rule 5). */
+/**
+ * A run as the UI holds it: its results live in the bridge and the project file, never in UI state (rule 5). panel: the
+ * declaration it was asked for under, in its spec's names, or null (P2.2). columnRecipes: the recipes the loaded columns
+ * had then, in loaded-file names (5.1).
+ */
 export const run = z.strictObject({
   id: name,
   threadId: name,
@@ -293,6 +344,8 @@ export const run = z.strictObject({
   spec: modelSpec,
   pipelineHash: sha256,
   recipeHash: sha256,
+  panel: panel.nullable(),
+  columnRecipes: z.record(name, columnRecipe),
   tests: z.array(testRequest),
   lookedAt: isoTime.optional(),
   note: z.string().optional(),
@@ -311,7 +364,7 @@ export const project = z.strictObject({
   name,
   createdAt: isoTime,
   track: z.enum(['data-first', 'question-first']),
-  workflow: z.literal('regression-cross-section'),
+  workflow: z.literal('regression'),
   datasets: z.array(dataset),
   pipelines: z.record(sha256, z.array(cleanBlock)),
   recipes: z.record(sha256, z.array(termRecipe)),

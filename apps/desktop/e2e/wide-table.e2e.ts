@@ -21,7 +21,7 @@ const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: 
 const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const empty = createHash('sha256').update('[]').digest('hex');
 const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
-const spec: ModelSpec = { outcome: 'revenue', regressors: ['stores', 'staff'], se: 'HC1' };
+const spec: ModelSpec = { outcome: 'revenue', regressors: ['stores', 'staff'], estimator: { kind: 'ols' }, se: 'HC1' };
 const question = 'What is the effect of stores on revenue?';
 
 /** 200 rows whose constant, slopes and standard errors all run to nine digits. */
@@ -49,17 +49,17 @@ async function seed(): Promise<string> {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'revenue.csv', format: 'csv', rows: 200, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'revenue.csv', format: 'csv', rows: 200, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const estimand = { text: question, outcome: { column: 'revenue' }, focus: { column: 'stores' }, unit: 'firm', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
   // Earlier runs, enough that History is longer than the room it is given under the table.
-  const earlier: ModelSpec[] = (['classical', 'HC1', 'HC3'] as const).flatMap((se) => [['stores'], ['staff'], ['stores', 'staff']].map((regressors) => ({ outcome: 'revenue', regressors, se }))).filter((older) => older.se !== spec.se || older.regressors.length < 2);
+  const earlier: ModelSpec[] = (['classical', 'HC1', 'HC3'] as const).flatMap((se) => [['stores'], ['staff'], ['stores', 'staff']].map((regressors) => ({ outcome: 'revenue', regressors, estimator: { kind: 'ols' as const }, se }))).filter((older) => older.se !== spec.se || older.regressors.length < 2);
   for (const [i, older] of earlier.entries()) {
-    const past: Run = { id: `P${String(i)}`, threadId: 't1', createdAt: at(4), spec: older, pipelineHash: empty, recipeHash: empty, tests: [] };
+    const past: Run = { id: `P${String(i)}`, threadId: 't1', createdAt: at(4), spec: older, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
     project = step(recordRun(project, { run: past, clean: [], terms: [], n: 200, now: at(4) }));
   }
-  const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
+  const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
   project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null, entries: [] });
@@ -68,8 +68,8 @@ async function seed(): Promise<string> {
   await invoke('project:write', { project });
   const file = path.join(dir, 'wide.ctrs');
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: created.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: created.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return file;
 }
 

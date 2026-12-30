@@ -7,15 +7,21 @@ from itertools import product
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import protocol
 from ceteris_engine.regression import estimate
+from ceteris_engine.regression.estimators import SE_TYPES
 
 X = ["a", "b", "copy", "year", "d"]
+OLS = {"estimator": {"kind": "ols"}}
 KINDS = [
     {"type": "diagnose", "se": "HC1"},  # first, as it alone names each row
-    *({"type": "estimate", "se": se} for se in protocol.SE_TYPES),
-    *({"type": "runTest", "se": "HC1", "test": {"kind": kind}} for kind in protocol.DIAGNOSTICS),
+    *({"type": "estimate", "se": se} for se in SE_TYPES),
+    *(
+        {"type": "runTest", "se": "HC1", "test": {"kind": kind}}
+        for kind in ("reset", "breuschPagan", "white", "jarqueBera")
+    ),
     {"type": "runTest", "se": "cluster", "test": {"kind": "reset"}},
     {"type": "runTest", "se": "HC3", "test": {"kind": "joint", "terms": ["a", "year"]}},
     {"type": "helper", "se": "HC2", "helper": {"kind": "quadratic", "term": "a", "square": "power"}},
@@ -41,7 +47,9 @@ def design(seed: int, near: float) -> pd.DataFrame:
 
 
 def applied(dataset: str, clean: list = (), terms: list = ()) -> str:
-    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": list(clean), "terms": list(terms)})
+    return ask(
+        "applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": list(clean), "terms": list(terms)}
+    )
 
 
 def loaded(frame: pd.DataFrame, clean: list = (), power: int = 2) -> dict:
@@ -62,7 +70,7 @@ def models(frame: pd.DataFrame) -> list[tuple[dict, dict]]:
         return other
 
     dropped = {"id": "f", "enabled": True, "kind": "filter", "params": {"column": "b", "op": "<", "value": 1e3}}
-    key, every = loaded(frame), {"outcome": "y", "regressors": [*X, "power"]}
+    key, every = loaded(frame), OLS | {"outcome": "y", "regressors": [*X, "power"]}
     return [
         (key, every),
         (loaded(nudged("a")), every),
@@ -85,10 +93,10 @@ def request(model: tuple[dict, dict], kind: dict) -> str:
     payload = {"key": key, "spec": spec | {"se": se} | ({"clusterBy": "g"} if se == "cluster" else {}), **kind}
     if type_ != "diagnose":
         payload |= {"smallSample": True}
-    if type_ in ("estimate", "helper"):
+    if type_ in ("estimate", "helper", "runTest"):
         payload |= {"recipes": {}}
     if type_ == "estimate":
-        payload |= {"focus": "a"}
+        payload |= {"focus": "a", "recorded": []}
     return ask(type_, payload)
 
 
@@ -135,7 +143,7 @@ def test_models_that_share_a_fit_read_the_effect_at_the_means_of_their_own_rows(
     built = json.loads(applied(dataset, terms=[product]))["result"]
     key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     for kind in (KINDS[1], {"type": "helper", "se": "HC1", "helper": {"kind": "average", "term": "a"}}):
-        rows = [(key, {"outcome": "y", "regressors": ["a", "b", "aw"], "excludeRows": [row]}) for row in (0, 1)]
+        rows = [(key, OLS | {"outcome": "y", "regressors": ["a", "b", "aw"], "excludeRows": [row]}) for row in (0, 1)]
         fresh = [(estimate.forget(), request(row, kind))[1] for row in rows]
         assert fresh[0] != fresh[1]
         assert all('"ok":true' in answer for answer in fresh)
@@ -172,7 +180,7 @@ def test_a_held_frame_sent_again_as_a_step_opens_keeps_the_fit():
     dataset = loaded(design(1, 1.0))["dataset"]
     built = json.loads(applied(dataset))["result"]
     key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
-    request((key, {"outcome": "y", "regressors": X}), KINDS[1])
+    request((key, OLS | {"outcome": "y", "regressors": X}), KINDS[1])
     assert '"ok":true' in applied(dataset)
     assert estimate._kept
 
@@ -184,3 +192,50 @@ def test_nothing_can_change_the_kept_fit_in_place():
     for part in (y, *(part for part in fit if isinstance(part, np.ndarray))):
         with pytest.raises(ValueError, match="read-only"):
             part[0] = 0
+
+
+def test_a_panel_or_2sls_answer_after_any_other_model_is_the_fresh_one_to_the_last_bit():
+    """OLS on the instruments has the very numbers of a 2SLS model's first stage or reduced form, and lone is 1 in one
+    row, which each refuses in its own words."""
+    frame = design(1, 1.0)
+    frame["lone"] = (frame.index == 5).astype(int)
+    key, base = loaded(frame), {"outcome": "y", "regressors": ["a", "power", "b"]}
+
+    def on_instruments(outcome: str, *instruments: str) -> dict:
+        return OLS | {"outcome": outcome, "regressors": ["a", "power", *instruments]}
+
+    def two_stage(*instruments: str) -> dict:
+        return base | {"estimator": {"kind": "2sls", "endogenous": "b", "instruments": list(instruments)}}
+
+    every = [
+        {"type": "diagnose", "se": "classical"},
+        *({"type": "estimate", "se": se} for se in ("classical", "cluster")),
+    ]
+    every += [{"type": "helper", "se": "cluster", "helper": {"kind": "quadratic", "term": "a", "square": "power"}}]
+    every += [{"type": "runTest", "se": "cluster", "test": {"kind": "joint", "terms": ["a", "power"]}}]
+    test = {"type": "runTest", "se": "classical"}
+    hausman, iv = [test | {"test": {"kind": "hausman"}}], [{"kind": "overid"}, {"kind": "endogeneity"}]
+    robust = [{"type": "estimate", "se": "HC1"}]
+    instrumented = [*robust, *(test | {"test": kind} for kind in iv)]
+    asked = [
+        (spec, kind)
+        for spec, own in [
+            (OLS | base, robust),
+            (base | {"estimator": {"kind": "fe", "unit": "g"}}, hausman),
+            (base | {"estimator": {"kind": "re", "unit": "g"}}, hausman),
+            (two_stage("copy", "year"), instrumented),
+            (on_instruments("b", "copy", "year"), robust),
+            (on_instruments("y", "copy", "year"), robust),
+            (two_stage("copy", "lone"), []),
+            (on_instruments("b", "copy", "lone"), []),
+        ]
+        for kind in [*every, *own]
+    ]
+    fresh = [(estimate.forget(), request((key, spec), kind))[1] for spec, kind in asked]
+    ok = ['"ok":true' in answer for answer in fresh]
+    assert all(ok[:-10])
+    assert not any(ok[-10:])
+    before = {str(spec): (spec, kind) for spec, kind in asked}  # each model's last answer
+    for (earlier, first), ((spec, kind), answer) in product(before.values(), zip(asked, fresh, strict=True)):
+        request((key, earlier), first)
+        assert request((key, spec), kind) == answer, (earlier, first, spec, kind)

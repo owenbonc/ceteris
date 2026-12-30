@@ -2,10 +2,11 @@
 // Result over the real store and bridge, the engine faked: rule 5 on the page (criterion 7), the expected sign beside
 // the result (criterion 5), the reading under rule 10, and hypothesis tests limited to the estimand.
 import type { HelperRequest } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake.test-util';
+import { MAIN, REDUCED, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -26,7 +27,7 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 async function locked(): Promise<{ threadId: string; runId: string }> {
   const threadId = await ready(kit);
-  const { run } = await kit.store.actions.estimate(threadId, MAIN);
+  const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
   await kit.store.actions.lock(threadId, run.id, []);
   return { threadId, runId: run.id };
 }
@@ -34,7 +35,7 @@ async function locked(): Promise<{ threadId: string; runId: string }> {
 describe('Result', () => {
   test('criterion 7: with no locked run the page holds no hidden number; after the lock they show', async () => {
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const before = showResult(threadId);
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
@@ -52,7 +53,7 @@ describe('Result', () => {
 
   test('mounted while a lock is in flight, nothing is locked until its look is logged, then the result shows without reopening', async () => {
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const { promise, resolve: logged } = Promise.withResolvers();
     state.looking = promise;
     showResult(threadId);
@@ -76,10 +77,10 @@ describe('Result', () => {
     });
     // A new model estimated while the first stays locked: Result keeps the locked run, and the new one's numbers never show.
     const { run } = await act(() =>
-      kit.store.actions.estimate(threadId, {
+      kit.store.actions.estimate(threadId, draftOf({
         ...MAIN,
         regressors: ['educ', 'exper'],
-      }),
+      })),
     );
     await settle();
     expect(page()).toContain('0.432');
@@ -100,7 +101,7 @@ describe('Result', () => {
     });
     expect(page()).not.toContain('HC3');
     state.n = 187;
-    await act(() => kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] }));
+    await act(() => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] })));
     await waitFor(() => {
       expect(page()).toContain('HC3');
     });
@@ -124,6 +125,93 @@ describe('Result', () => {
     expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
   });
 
+  test('5.1: the reading keeps the recipes the columns had when the run was asked for, and the page says its data changed once one is named again', async () => {
+    const { threadId } = await locked();
+    const CHANGED = 'Data changed since Run 1. Showing Run 1.Estimate on Model';
+    const read = async () => {
+      showResult(threadId);
+      await waitFor(() => { expect(page()).toContain('54.05'); });
+      const text = document.querySelector('.result-reading')?.textContent ?? '';
+      cleanup();
+      return text;
+    };
+    const first = await read();
+    await kit.store.actions.setColumnRecipe(hash, 'lwage', null);
+    const again = await read();
+    expect(first).not.toContain(CHANGED);
+    expect(again).toContain(CHANGED);
+    expect(again.replace(CHANGED, '')).toBe(first);
+  });
+
+  test('P2.2: on a declared panel the line that names the model has its estimator’s chip, before the SE type’s, pooled only once it is asked for there; a cross-section has none', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('54.05');
+    });
+    const chips = () => [...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent);
+    const before = chips();
+    await act(() => kit.store.actions.setPanel(hash, { unit: 'female', time: null }));
+    expect(before.join()).not.toContain('OLS');
+    expect(chips()).toEqual(['OLS', ...before]);
+    await act(() => kit.store.actions.estimate(threadId, draftOf(MAIN)));
+    expect(chips()).toEqual(['Pooled OLS', ...before]);
+    await act(() => kit.store.actions.setPanel(hash, null));
+    expect(chips()).toEqual(['Pooled OLS', ...before]);
+  });
+
+  test('a locked fixed effects model keeps its chip once the panel is no longer declared', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: { kind: 'fe' }, se: { se: 'classical' } });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await kit.store.actions.setPanel(hash, null);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-spec .chip')?.textContent).toBe('Fixed effects');
+    });
+  });
+
+  test('under 40 units the reading and the table warn, each in its own words; at 40, or with no p value to doubt, the reading doesn’t (P2-6)', async () => {
+    const WARNING = 'Only 25 units: clustered SEs tend to be too small with under 40.';
+    const READING = 'Few units: with only 25, the clustered SEs tend to be too small, so the p value and interval may look surer than they are';
+    const open = async () => {
+      const threadId = await ready(kit);
+      await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+      const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: { kind: 'fe' }, se: { se: 'cluster', clusterBy: 'female' } });
+      await kit.store.actions.lock(threadId, run.id, []);
+      showResult(threadId);
+      await waitFor(() => { expect(document.querySelector('.result-headline')).not.toBeNull(); });
+    };
+    const warned = () => [...document.querySelectorAll('.result-warn, .res-few')].map((e) => e.textContent.trim());
+    state.clusters = 25;
+    await open();
+    expect(warned()).toEqual([READING, WARNING]);
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Full table' }));
+    expect(warned()).toEqual([READING, WARNING, WARNING]);
+    cleanup();
+    state.clusters = 40;
+    await open();
+    expect(warned()).toEqual([]);
+    cleanup();
+    state.clusters = 25;
+    state.identifyingUnits = 4;
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }));
+    await kit.store.actions.runTest(run.id, { kind: 'joint', terms: ['educ'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent).toContain('Only 4 clusters identify this term'); });
+    await waitFor(() => { expect(warned()).toEqual([READING.replace('units', 'clusters'), WARNING.replace('units', 'clusters')]); });
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Full table' }));
+    expect(warned().at(-1)).toBe(WARNING.replace('units', 'clusters'));
+    cleanup();
+    state.noSe = () => ({ own: 'The data can’t give it.' });
+    state.helps = () => ({ kind: 'logs', form: 'log-level', effect: { estimate: 43.21, unavailable: 'The data can’t give it.' } });
+    await open();
+    expect(warned()).toEqual([WARNING]);
+  });
+
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
     const { threadId } = await locked();
     showResult(threadId);
@@ -140,7 +228,7 @@ describe('Result', () => {
   ])('5.5: with %s of the variable of interest, the size, its verdict and its row are the effect at the averages, never the coefficient at 0', async (_, powers) => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, ...powers] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: [...MAIN.regressors, ...powers] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -163,7 +251,7 @@ describe('Result', () => {
       term === 'educ'
         ? { kind: 'interaction', form: 'level', effects: [effect(0, 0.0912, [0.0001, 0.0002], { significant: true, borderline: false }), effect(1, 0.0401, [0.0461, 0.0533], { significant: false, borderline: true })] }
         : undefined;
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'female', 'educ_female'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'female', 'educ_female'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -176,6 +264,21 @@ describe('Result', () => {
     expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
   });
 
+  test('the few-units flag stays when only one of the effects read has a p value to doubt (P2-6)', async () => {
+    state.clusters = 25;
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} }]);
+    state.helps = ({ term }) =>
+      term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [{ at: 0, estimate: 0.0912, se: 0.02, t: 4.56, p: 0.0001, ci: [0.05, 0.13], conclusion: { significant: true, borderline: false } }, { at: 1, estimate: 0.0401, unavailable: 'The data can’t give it.' }] }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'female', 'educ_female'], se: 'cluster', clusterBy: 'numdep' }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => { expect(document.querySelector('.result-warn')?.textContent).toContain('Few clusters: with only 25'); });
+    expect(page()).toContain('The data can’t give it.');
+  });
+
   test('5.7: a value typed for the effect is read there, and the last one typed though the one before it is answered first', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
@@ -183,7 +286,7 @@ describe('Result', () => {
       request.kind === 'quadratic'
         ? { kind: 'quadratic', form: 'level', at: request.at ?? 12.56, marginal: { estimate: 0.31, se: 0.01, t: 31, p: 0.001, ci: [0.29, 0.33], ownSignificant: true, conclusion: { significant: true, borderline: false } }, turningPoint: { estimate: 12, se: 1.1, ci: [10.1, 14.5] }, sharePast: 0.4 }
         : undefined;
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'educ2', 'exper'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'educ2', 'exper'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     const field = () => screen.findByRole('textbox', { name: /^Value of educ to read the effect at/ });
@@ -208,7 +311,7 @@ describe('Result', () => {
     const threadId = await ready(kit);
     const square = { id: 's', name: 'educ_exper', kind: 'interaction' as const, inputs: ['educ', 'exper'] as [string, string], params: {} };
     await kit.store.actions.changeTerms(hash, () => [square, { ...square, id: 't', name: 'educ_exper_2', inputs: ['educ_exper', 'exper'] }]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper', 'educ_exper', 'educ_exper_2'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'educ_exper', 'educ_exper_2'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -221,7 +324,7 @@ describe('Result', () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
     state.focus = 'عمر';
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['عمر', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['عمر', 'exper', 'tenure'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -238,7 +341,7 @@ describe('Result', () => {
       { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
       { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
     ]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     expect(await screen.findByTitle('lwage on educ, \u2068خبرة\u2069, \u2068عمر\u2069')).toBeTruthy();
@@ -254,7 +357,7 @@ describe('Result', () => {
     const product = (by: string) => ({ id: by, name: `educ_${by}`, kind: 'interaction' as const, inputs: ['educ', by] as [string, string], params: {} });
     await kit.store.actions.changeTerms(hash, () => [product(long), product('عمر')]);
     state.averages = { [long]: 5.1, عمر: 17.02 };
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', `educ_${long}`, 'educ_عمر'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', `educ_${long}`, 'educ_عمر'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -347,7 +450,7 @@ describe('Result', () => {
   test('5.7: a 0/1 variable of interest reads as its two groups compared, other things equal; before the lock none of it shows', async () => {
     state.focus = 'female';
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     const before = showResult(threadId);
     await settle();
     for (const secret of secrets) expect(page()).not.toContain(secret);
@@ -365,7 +468,7 @@ describe('Result', () => {
     state.focus = 'female';
     state.explanations = 'detailed';
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));
     await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'female', weight: 1 }], value: 0 });
     showResult(threadId);
@@ -377,7 +480,7 @@ describe('Result', () => {
     Object.assign(state, { explanations: 'detailed', focus: 'عمر' });
     const threadId = await ready(kit);
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['عمر'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['عمر'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));
     await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: 0 });
     showResult(threadId);
@@ -391,7 +494,7 @@ describe('Result', () => {
     state.focus = 'female';
     state.zeroOne = [];
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));
     showResult(threadId);
     await waitFor(() => {
@@ -410,6 +513,7 @@ describe('Result', () => {
     await waitFor(() => {
       expect(page()).toContain('· p = 0.030 (HC3)');
     });
+    expect(page()).toContain('HC3 · under 250 rows');
     expect(page()).not.toContain('Borderline');
     cleanup();
 
@@ -430,7 +534,7 @@ describe('Result', () => {
   ] as const)('rule 10: the HC3 note names the %s model’s own SE type beside HC3, never an HC1 it doesn’t have', async (se, sentence) => {
     Object.assign(state, { n: 187, explanations: 'detailed' });
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, se });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
@@ -443,13 +547,44 @@ describe('Result', () => {
   test('rule 10: on an HC3 model the HC3 note says nothing of two SE types disagreeing', async () => {
     Object.assign(state, { n: 187, explanations: 'detailed' });
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, se: 'HC3' });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC3' }));
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
       expect(page()).toContain('HC3 decides');
     });
     expect(page()).not.toContain('disagree');
+  });
+
+  test('New test is off until the result shows, takes focus, and its tooltip and name say what it waits for (5.7)', async () => {
+    const { threadId } = await locked();
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    showResult(threadId);
+    const user = userEvent.setup();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    const add = screen.getByRole('button', { name: 'New test, once the result on educ shows' });
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    act(() => { add.focus(); });
+    expect(document.activeElement).toBe(add);
+    expect((await screen.findAllByText('New test, once the result on educ shows')).some((tip) => tip.closest('.tip'))).toBe(true);
+    await user.keyboard('{Enter}');
+    await user.click(add);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(retry);
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    expect(screen.getByRole('dialog', { name: 'New test' })).toBeTruthy();
+  });
+
+  test('the button for the classical SEs waits for results that got no answer (5.5, section 8)', async () => {
+    const { threadId } = await locked();
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    showResult(threadId);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('button', { name: /classical SEs/ })).toBeNull();
+    await userEvent.setup().click(retry);
+    expect(await screen.findByRole('button', { name: 'Show classical SEs for comparison' })).toBeTruthy();
   });
 
   test('a test about the variable of interest with no answer has the reason and its own Retry there, the others show, and one of the other terms stays on Model (5.7, section 8)', async () => {
@@ -585,5 +720,89 @@ describe('Result', () => {
       await userEvent.setup().click(screen.getByRole('button', { name: 'Show classical SEs for comparison' }));
       expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
     });
+  });
+});
+
+describe('a 2SLS model (P2.3)', () => {
+  async function lockedOn(instruments: string[]) {
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments } });
+    const before = showResult(threadId);
+    await settle();
+    // Rule 5: nothing of the reduced form before the lock.
+    expect(page()).not.toMatch(/0\.717|81\.81|Reduced form/);
+    expect((await kit.store.actions.runView(run.id)).reducedForm).toBeUndefined();
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    before.unmount();
+    showResult(threadId);
+    await screen.findByRole('region', { name: /^First stage/ });
+  }
+  const card = (name: RegExp) => screen.getByRole('region', { name });
+  const terms = (name: RegExp) => within(within(card(name)).getAllByRole('table')[0] as HTMLElement).getAllByRole('rowheader').map((th) => th.textContent);
+
+  test('the line that names the model names its instruments and 2SLS; the first stage and the reduced form follow the table, the instruments first', async () => {
+    await lockedOn(['tenure', 'female']);
+    expect(screen.getByTitle('lwage on educ, exper · instruments: tenure, female')).toBeTruthy();
+    expect([...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent).slice(0, 2)).toEqual(['2SLS', 'HC1']);
+    expect(screen.getAllByRole('region').map((r) => r.querySelector('h3')?.textContent).filter((t) => t?.includes(' · F'))).toEqual(['First stage · F = 49.53', `Reduced form · F(2, 522) = ${String(REDUCED.f)}`]);
+    for (const name of [/^First stage/, /^Reduced form/]) {
+      expect(terms(name)).toEqual(['tenure', 'female', 'exper', 'constant']);
+      expect(within(card(name)).getAllByRole('columnheader').map((th) => th.textContent).slice(0, 6)).toEqual(['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]']);
+    }
+    const first = card(/^First stage/).textContent;
+    expect(first).toContain('Do the instruments move educ? tenure, female together');
+    expect(first).toContain('HC1F(2, 522) = 49.53');
+    expect(first).toContain('classicalF(2, 522) = 55.41');
+    expect(first).toContain('Partial R-squared0.2076');
+    expect(page()).not.toContain('With one instrument');
+    expect(page()).not.toContain('Weak instruments');
+  });
+
+  test('with one instrument a line gives the division, in the numbers the cards show', async () => {
+    await lockedOn(['tenure']);
+    expect(page()).toContain('With one instrument, 2SLS is the reduced form divided by the first stage: 0.717 ÷ 0.268 = −0.123');
+    expect(card(/^First stage/).textContent).toContain('Does the instrument move educ? tenure');
+  });
+
+  test('each card starts open and folds from its header by keyboard, its F still in it', async () => {
+    await lockedOn(['tenure', 'female']);
+    const fold = within(card(/^Reduced form/)).getByRole('button', { name: /^Hide Reduced form/ });
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    fold.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => { expect(within(card(/^Reduced form/)).queryByRole('table')).toBeNull(); });
+    expect(card(/^Reduced form/).textContent).toBe('Reduced form · F(2, 522) = 81.81');
+    await userEvent.keyboard(' ');
+    expect(within(card(/^Reduced form/)).getByRole('table')).toBeTruthy();
+  });
+
+  test('under an F of 10 the reading opens with the warning; an F the data can’t give has its reason, and no warning', async () => {
+    state.firstF = 4.95;
+    await lockedOn(['tenure']);
+    await waitFor(() => { expect(document.querySelector('.result-read')).not.toBeNull(); });
+    expect(document.querySelector('.result-read')?.textContent).toMatch(/^Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s/);
+    cleanup();
+    state.firstF = 'The F can’t be given here.';
+    await lockedOn(['tenure']);
+    await waitFor(() => { expect(document.querySelector('.result-read')).not.toBeNull(); });
+    expect(document.querySelector('.result-read')?.textContent).not.toContain('Weak');
+    expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage · F can’t be given');
+    expect(within(card(/^First stage/)).getByText('The F can’t be given here.')).toBeTruthy();
+  });
+
+  test('rule 10: in a small-sample estimand the reading says the sample is small, with no HC3 to follow', async () => {
+    await lockedOn(['tenure']);
+    expect(page()).not.toContain('Small sample');
+    cleanup();
+    state.n = 150;
+    await lockedOn(['tenure']);
+    await waitFor(() => { expect(document.querySelector('.result-read')?.textContent).toContain('Small sample: a model here has under 250 rows, so read this 2SLS model’s p value and interval with more care'); });
+    expect(page()).not.toContain('HC3 · under 250 rows');
+  });
+
+  test('Detailed says whose effect it is', async () => {
+    state.explanations = 'detailed';
+    await lockedOn(['tenure']);
+    await waitFor(() => { expect(page()).toContain('With instruments, the effect is the one for the units whose educ the instruments move.'); });
   });
 });

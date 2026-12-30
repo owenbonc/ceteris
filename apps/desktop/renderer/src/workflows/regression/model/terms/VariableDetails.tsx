@@ -3,7 +3,7 @@
 // Escape closes it. Summary statistics come from the engine's summarize; nothing from a run is shown here (rule 5).
 import type { ColumnSummary, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
-import { recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
+import { panelNow, recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -11,8 +11,10 @@ import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { attempt } from '../../../../ui/failure';
 import { columnFormats, formatCount, formatFull, formatValue } from '../../../../ui/format';
 import { InfoLink } from '../../../../ui/help';
+import { isEnter } from '../../../../ui/keys';
 import { ExpandView } from '../../../../ui/overlays';
 import { BuildForm } from './BuildForm';
+import { Name } from '../../../../ui/name';
 import { summaryOf } from './frame';
 import { nameProblem, recipeText, takenNames, variableHint, variablesOf, type Variable } from './recipes';
 
@@ -24,6 +26,8 @@ export type VariableDetailsProps = {
   onClose: () => void;
   /** Whether Model's equation, saved or not, holds it: deleting it or changing its recipe takes it out. */
   inEquation?: boolean;
+  /** What Model adds at the card's end: instruments for one of the equation's regressors (P2.3). */
+  children?: ReactNode;
 };
 
 /** How long the pointer must rest on a variable before its card opens, and may wander off before it closes. */
@@ -71,7 +75,7 @@ export function useVariableDetails() {
 
 const withoutNote = ({ note: _note, ...recipe }: TermRecipe): TermRecipe => recipe;
 
-export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEquation = false }: VariableDetailsProps): React.ReactNode {
+export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEquation = false, children }: VariableDetailsProps): React.ReactNode {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const found = dataset && variablesOf(dataset).find((v) => sameRef(v.ref, variable));
@@ -113,7 +117,8 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
             className="vcard"
             aria-label={`${found.name}, details`}
             initialFocus={focusIn}
-            finalFocus={anchor instanceof HTMLElement ? { current: anchor } : true}
+            // A variable that has left the tray meanwhile leaves the focus to the tray's Tab stop.
+            finalFocus={() => (anchor instanceof HTMLElement && anchor.isConnected ? anchor : (document.querySelector<HTMLElement>('.tray .var[tabindex="0"]') ?? true))}
             onPointerDown={() => { pinned.current = true; }}
             onFocus={() => { pinned.current = true; }}
             onPointerEnter={() => { window.clearTimeout(leave.current); }}
@@ -123,7 +128,9 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
               leave.current = window.setTimeout(onClose, CLOSE_DELAY);
             }}
           >
-            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} inEquation={inEquation} onClose={onClose} />
+            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} inEquation={inEquation} onClose={onClose}>
+              {children}
+            </Details>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -131,7 +138,7 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
   );
 }
 
-function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset; variable: Variable; inEquation: boolean; onClose: () => void }) {
+function Details({ dataset, variable, inEquation, onClose, children }: { dataset: Dataset; variable: Variable; inEquation: boolean; onClose: () => void; children: ReactNode }) {
   const session = useSession();
   const [name, setName] = useState(variable.name);
   const [description, setDescription] = useState(variable.description ?? '');
@@ -139,6 +146,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
   const [expanded, setExpanded] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const summary = useSummary(dataset, variable);
+  const unit = panelNow(dataset)?.unit;
   if (!session) return null;
   const { project } = session;
   const hash = dataset.meta.hash;
@@ -192,7 +200,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
           aria-invalid={problem ? true : undefined}
           onChange={(event) => { setName(event.target.value.trim()); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && renaming && !problem) act(rename);
+            if (isEnter(event) && renaming && !problem) act(rename);
           }}
         />
       </label>
@@ -233,7 +241,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
           onChange={(event) => { setDescription(event.target.value); }}
           onBlur={(event: FocusEvent<HTMLInputElement>) => { describe(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') describe(event.currentTarget.value);
+            if (isEnter(event)) describe(event.currentTarget.value);
           }}
         />
       </label>
@@ -273,6 +281,11 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
         </div>
       )}
       <Stats summary={summary} />
+      {unit !== undefined && unit !== variable.name && summary !== 'loading' && summary?.unitConstant && (
+        <p className="small">
+          Never changes within <Name>{unit}</Name>, so fixed effects can’t estimate it
+        </p>
+      )}
       {recipe && used && !editing && !fixed && <p className="vcard-actions vcard-apart small muted">Can’t be deleted: {used}</p>}
       {recipe && !used && !editing && (
         <div className="vcard-actions vcard-apart">
@@ -289,6 +302,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
         </div>
       )}
       {failure && <Notice>{failure}</Notice>}
+      {children}
       {numbers && (
         <ExpandView open={expanded} onOpenChange={setExpanded} title={variable.name}>
           <dl className="vstats vstats-full tn">
@@ -346,7 +360,7 @@ function Stats({ summary }: { summary: ColumnSummary | 'loading' | null }) {
 function useSummary(dataset: Dataset, variable: Variable): ColumnSummary | 'loading' | null {
   const [found, setFound] = useState<{ key: string; summary: ColumnSummary | null } | null>(null);
   const kind = variable.kind === 'built' ? (variable.dummy ? 'binary' : 'numeric') : variable.kind;
-  const key = JSON.stringify([dataset.meta.hash, dataset.clean, dataset.terms, variable.name, kind]);
+  const key = JSON.stringify([dataset.meta.hash, dataset.clean, dataset.terms, dataset.panel, variable.name, kind]);
   useEffect(() => {
     let live = true;
     summaryOf(dataset, variable.name, kind).then(

@@ -3,7 +3,7 @@
 // with the domain's own functions and opened as a double-click on its file would.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -70,7 +70,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, {
@@ -95,7 +95,7 @@ async function seed(): Promise<string> {
     dataset: hash,
     now: at(4),
   });
-  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: recipesOf(columns), tests: [] };
   const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } }, now: at(0) }).project, {
     run,
     clean: [],
@@ -122,12 +122,12 @@ async function seed(): Promise<string> {
   await invoke('project:save', {
     projectId: created.id,
     as: false,
-    analysis: '',
+    analysis: { python: '', helper: '', stata: '' },
     versions,
   });
   await invoke('project:close', {
     projectId: created.id,
-    file: { analysis: '', versions },
+    file: { analysis: { python: '', helper: '', stata: '' }, versions },
     place: null,
   });
   return file;
@@ -222,6 +222,17 @@ test('Example 7.6: build by keyboard and drag, estimate, test a control, change 
   await expect(page.locator('.res-foot')).not.toContainText('R-squared');
   await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible();
   await shoot('estimated');
+
+  // A new test's builder shows whole over a results card shorter than it, its button in view (5.5).
+  for (const [width, height] of [[1280, 800], [1024, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole('button', { name: 'New test', exact: true }).click();
+    const whole = page.getByRole('dialog', { name: 'New test' });
+    await expect(whole.getByRole('button', { name: 'Run test' })).toBeInViewport({ ratio: 1 });
+    expect(await whole.locator('.tb-body').evaluate((body: { scrollHeight: number; clientHeight: number }) => body.scrollHeight - body.clientHeight)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // A specification test offers no term built from educ.
   await page.getByRole('button', { name: /Do several terms matter together/ }).click();

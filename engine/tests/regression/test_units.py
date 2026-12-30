@@ -15,9 +15,10 @@ from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
-from ceteris_engine.regression.estimate import estimate, mde_form
-from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import raised
+from ceteris_engine.regression.estimate import estimate
+from ceteris_engine.regression.inference import raised
+from ceteris_engine.regression.reading import built_by_name, mde_form
+from ceteris_engine.regression.refine import helper, run_test
 from ceteris_engine.terms import build_terms
 
 TESTS = ("reset", "breuschPagan", "white", "jarqueBera")
@@ -75,10 +76,13 @@ def diagnostics(name: str, script: dict, design: Design, se: str) -> dict:
 
 
 def numbers(value: Any, at: str = "") -> dict[str, float]:
-    """Every number of an answer by its place in it."""
+    """Every number of an answer by its place in it, but for the units counted for its 0/1 terms: in other units a term
+    is no longer 0/1."""
     if isinstance(value, dict | list | tuple):
         items = value.items() if isinstance(value, dict) else enumerate(value)
-        return {k: v for key, item in items for k, v in numbers(item, f"{at}.{key}").items()}
+        return {
+            k: v for key, item in items if key != "identifyingUnits" for k, v in numbers(item, f"{at}.{key}").items()
+        }
     return {at: value} if isinstance(value, int | float) else {}
 
 
@@ -161,8 +165,12 @@ def test_in_any_decimal_units_every_statistic_is_the_exact_one(script, name, y, 
         r2, spare = exact.r2(), Fraction(exact.n - 1, exact.n - exact.k)
         assert (result["r2"], result["adjR2"]) == pytest.approx((float(r2), float(1 - (1 - r2) * spare)), rel=TOLERANCE)
         slopes = Exact(design._replace(restrictions=np.eye(exact.k)[1:], values=np.zeros(exact.k - 1)))
-        for shown, kind in ((result["f"], se), (result["f"].get("classical", result["f"]), "classical")):
-            assert shown.get("stat", shown.get("statistic")) == pytest.approx(slopes.f(kind), rel=TOLERANCE)
+        # Clusters too few for the dummies that share them test nothing, though exact arithmetic finds an F.
+        if design.few and se == "cluster":
+            assert result["f"]["kind"] == "too-few-clusters"
+        else:
+            for shown, kind in ((result["f"], se), (result["f"]["classical"], "classical")):
+                assert shown.get("stat", shown.get("statistic")) == pytest.approx(slopes.f(kind), rel=TOLERANCE)
         estimates, variances = exact.estimates(), exact.variances(se)
         for coef, estimated, variance in zip([*result["coefs"], linear], estimates, variances, strict=True):
             t = coef.get("t", coef.get("statistic"))
@@ -232,7 +240,7 @@ def test_regressors_whose_squares_pass_a_doubles_range_are_never_called_collinea
     for power in (-300, -160, 0, 154, 160, 300):
         frame = pd.DataFrame(x * 10.0**power, columns=["x0", "x1"]).assign(y=x.sum(axis=1) + rng.normal(size=40))
         try:
-            estimate(frame, model, focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, model, focus="x0", small_sample=False, built={})
         except EngineError as refused:
             said[power] = refused.message
     assert said == {}
@@ -259,11 +267,11 @@ def test_regressors_that_are_collinear_are_refused_in_any_units_and_named_the_sa
     for powers in ([0, 0, 0, 0], [900, 900, 900, 0], [-900, 900, 0, 900], [-960, -960, -960, -960], [960, 0, -960, 5]):
         frame = pd.DataFrame(np.ldexp(x, powers), columns=["a", "b", "both", "other"]).assign(y=y)
         with pytest.raises(EngineError) as refused:
-            estimate(frame, spec(list(frame.columns[:4]), "HC1"), focus="a", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec(list(frame.columns[:4]), "HC1"), focus="a", small_sample=False, built={})
         assert (refused.value.kind, refused.value.body()["terms"]) == ("collinear", ["a", "b", "both"])
         frame["level"] = 1e200
         with pytest.raises(EngineError) as refused:
-            estimate(frame, spec(["a", "level"], "HC1"), focus="a", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec(["a", "level"], "HC1"), focus="a", small_sample=False, built={})
         assert (refused.value.kind, refused.value.body()["terms"]) == ("collinear", ["const", "level"])
 
 
@@ -280,13 +288,19 @@ def test_restrictions_and_readings_are_the_same_in_any_units():
         weigh = [{"term": t, "weight": 2.0 ** power[t] * w} for t, w in (("x", 1), ("z", -2))]
         alone = {"combination": [{"term": "square", "weight": 1}], "value": 0}
         both = {"kind": "restrictions", "restrictions": [{"combination": weigh, "value": 1}, alone]}
-        found = [restriction_test(here, model, both, small_sample=True)]
+        found = [run_test(here, model, both, small_sample=True, built={})]
         found.append(
-            restriction_test(here, model, {"kind": "linear", "combination": weigh, "value": 1}, small_sample=True)
+            run_test(
+                here,
+                model,
+                {"kind": "linear", "combination": weigh, "value": 1},
+                small_sample=True,
+                built={},
+            )
         )
         if power["square"] == 2 * powers.get("x", 0) - powers.get("y", 0):
             ask = {"kind": "quadratic", "term": "x", "square": "square"}
-            turning = helper(here, model, ask, recipes=[], columns={}, small_sample=True)["turningPoint"]
+            turning = helper(here, model, ask, built={}, small_sample=True)["turningPoint"]
             found.append({k: np.ldexp(v, -powers.get("x", 0)).tolist() for k, v in turning.items() if k != "hc3"})
         return [numbers(answer) for answer in found]
 
@@ -316,7 +330,7 @@ def test_two_restrictions_that_one_coefficient_dominates_have_the_same_f_in_any_
         weighs = [[("a", unit), ("c", 1e12)], [("b", unit), ("c", 7e12)]]
         rows = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": 0} for row in weighs]
         test = {"kind": "restrictions", "restrictions": rows}
-        found.append(restriction_test(there, spec(["c", "a", "b"], "HC1"), test, small_sample=False)["statistic"])
+        found.append(run_test(there, spec(["c", "a", "b"], "HC1"), test, small_sample=False, built={})["statistic"])
     assert found == pytest.approx([found[0]] * 3, rel=1e-9)
 
 
@@ -326,7 +340,7 @@ def test_a_turning_point_whose_squares_coefficient_no_double_holds_is_never_give
     y = x - x**2 + np.random.default_rng(2).normal(size=24)
     frame = pd.DataFrame({"x": np.ldexp(x, -510), "square": np.ldexp(x**2, -1020), "y": np.ldexp(y, 20)})
     ask = {"kind": "quadratic", "term": "x", "square": "square"}
-    result = helper(frame, spec(["x", "square"], "HC1"), ask, recipes=[], columns={}, small_sample=False)
+    result = helper(frame, spec(["x", "square"], "HC1"), ask, built={}, small_sample=False)
     assert not np.isfinite(result["turningPoint"]["estimate"])
 
 
@@ -335,7 +349,7 @@ def test_a_turning_point_beside_a_squares_coefficient_near_the_largest_double_is
     y = 1.5 * (x - x**2) + np.random.default_rng(2).normal(size=24) / 1000
     frame = pd.DataFrame({"x": np.ldexp(x, -510), "square": np.ldexp(x**2, -1020), "y": np.ldexp(y, 3)})
     ask = {"kind": "quadratic", "term": "x", "square": "square"}
-    result = helper(frame, spec(["x", "square"], "HC1"), ask, recipes=[], columns={}, small_sample=False)
+    result = helper(frame, spec(["x", "square"], "HC1"), ask, built={}, small_sample=False)
     assert np.ldexp(result["turningPoint"]["estimate"], 510) == pytest.approx(0.5, rel=1e-3)
 
 
@@ -353,7 +367,7 @@ def test_a_detectable_effect_at_the_means_is_the_same_in_any_units(script, name)
             built = {"xz": ("interaction", ["x", "z"], {}), "both": ("power", ["xz"], {"power": 2})}
             columns = {k: {"kind": kind, "inputs": inputs, "params": p} for k, (kind, inputs, p) in built.items()}
             model = spec(["x", "both", "z"], "HC1")
-            result = estimate(frame, model, focus="x", small_sample=False, recipes=[], columns=columns)
+            result = estimate(frame, model, focus="x", small_sample=False, built=columns)
         else:
             run = script["fit"](frame, "y", ["x", "both", "z"], "HC1", small_sample=False)
             result = script["estimate"](run, "x", "level", held)
@@ -373,9 +387,9 @@ def test_a_detectable_effect_is_the_same_whatever_factor_rescales_a_power_of_its
         recipes, model = [rescale, powered], spec(["x", "power"], "HC1")
         frame, _ = build_terms(pd.DataFrame({"x": x / factor, "y": x + x**power + error}), recipes)
         if name == "engine":
-            result = estimate(frame, model, focus="x", small_sample=False, recipes=recipes, columns={})
+            result = estimate(frame, model, focus="x", small_sample=False, built=built_by_name(recipes, {}))
         else:
-            _, held = mde_form(model, "x", recipes=recipes, columns={})
+            _, held = mde_form(model, "x", built=built_by_name(recipes, {}))
             run = script["fit"](frame, "y", ["x", "power"], "HC1", small_sample=False)
             result = script["estimate"](run, "x", "level", [tuple(h) for h in held])
         found.append(result["mde"]["value"] / factor)
@@ -399,7 +413,7 @@ def test_a_term_rescaled_on_both_sides_of_a_product_is_held_with_both_factors():
 
     recipes = [recipe("half", "rescale", ["x"], factor=0.5), recipe("tens", "rescale", ["z"], factor=10)]
     recipes.append(recipe("both", "interaction", ["half", "tens"]))
-    _, held = mde_form(spec(["x", "both"], "HC1"), "x", recipes=recipes, columns={})
+    _, held = mde_form(spec(["x", "both"], "HC1"), "x", built=built_by_name(recipes, {}))
     assert held == [("both", [1, 0.5, 10], {"z": 1})]
 
 
@@ -413,9 +427,9 @@ def test_a_detectable_effect_that_rests_on_a_weight_no_double_holds_in_full_is_n
     model = spec(["x", "both", "z"], "HC1")
     frame["both"] = frame["x"] * 1e-160 * frame["z"]
     if name == "engine":
-        result = estimate(frame, model, focus="x", small_sample=False, recipes=[], columns=columns)
+        result = estimate(frame, model, focus="x", small_sample=False, built=columns)
     else:
-        _, held = mde_form(model, "x", recipes=[], columns=columns)
+        _, held = mde_form(model, "x", built=columns)
         run = script["fit"](frame, "y", ["x", "both", "z"], "HC1", small_sample=False)
         result = script["estimate"](run, "x", "level", [tuple(h) for h in held])
     assert np.isnan(result["mde"].get("value", 0))
@@ -448,7 +462,7 @@ def test_the_regressor_farthest_out_in_a_row_that_alone_fixes_its_slope_is_named
     for powers in ((0, 0), (900, -900), (-900, 900)):
         there = frame.assign(x=np.ldexp(frame["x"], powers[0]), far=np.ldexp(frame["far"], powers[1]))
         with pytest.raises(EngineError) as refused:
-            estimate(there, spec(["x", "far"], "HC3"), focus="x", small_sample=False, recipes=[], columns={})
+            estimate(there, spec(["x", "far"], "HC3"), focus="x", small_sample=False, built={})
         said.append(refused.value.message)
     assert said == [said[0]] * 3 and "exactly (leverage 1): far can't be" in said[0]
 
@@ -466,7 +480,20 @@ def test_a_column_that_isnt_the_square_or_the_product_is_refused_in_any_units():
             {"kind": "interaction", "term": "x", "by": "z", "interaction": "other"},
         ):
             try:
-                said.append(helper(frame, model, ask, recipes=[], columns={}, small_sample=False)["kind"])
+                said.append(helper(frame, model, ask, built={}, small_sample=False)["kind"])
             except EngineError as refused:
                 said.append(refused.message.split(",")[0])
         assert said == ["other isn't the square of x", "other isn't x times z"], power
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("level", [0, 1e6, 1e10, 1e13])
+def test_r_squared_is_the_exact_one_at_any_level(script, name, level):
+    for seed, slope in enumerate((1, 0.05)):
+        x, error = np.random.default_rng([36, seed]).normal(size=(2, 60))
+        design = Design("level", slope * x + error + level, (x - 0.7 * level)[:, None], None, None, None, 1.0)
+        design = design._replace(groups=np.arange(60) // 5, restrictions=np.eye(2)[1:], values=np.zeros(1))
+        exact = Exact(design)
+        result, _ = answers(name, script, design, "classical")
+        assert result["r2"] == pytest.approx(float(exact.r2()), rel=1e-12)
+        assert 1 - result["adjR2"] == pytest.approx(float((1 - exact.r2()) * 59 / 58), rel=1e-12)

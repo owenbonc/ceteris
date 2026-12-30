@@ -15,10 +15,11 @@ import {
 import { SIDEBAR_WIDTH, menuCommand, type DatasetStep, type EstimandStep, type ProjectGroup, type ProjectView, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
 import { projectSummary } from '@ceteris/project';
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
-import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSettings, useSettingsLoaded, useSidebarLayout, type Route } from '../state';
+import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSettings, useSettingsLoaded, useSidebarLayout, whileOpen, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
+import { isEnter, isEscape } from '../ui/keys';
 import { ContextMenu, Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
@@ -34,7 +35,7 @@ export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
 export async function addDatasetFromFile(): Promise<string | null> {
-  const file = await window.ceteris.invoke('dataset:pick');
+  const file = await whileOpen(window.ceteris.invoke('dataset:pick'));
   return file ? actions.addDataset({ file }) : null;
 }
 
@@ -60,10 +61,10 @@ export function NameField({ icon, value, label, hint, onDone }: { icon?: IconNam
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            if (!isEnter(event) && !isEscape(event)) return;
             // Consumed, so the same key press can't activate the row that takes the focus next.
             event.preventDefault();
-            finish(event.key === 'Enter' ? text : null, true);
+            finish(isEnter(event) ? text : null, true);
           }}
           onBlur={() => { finish(text, false); }}
         />
@@ -80,7 +81,7 @@ function Section({ icon, label, open, onToggle, plus, children }: { icon: IconNa
   return (
     <div className="sect">
       <div className="strow hover-row">
-        <button type="button" className="stg" aria-expanded={open} onClick={onToggle}>
+        <button type="button" className="stg" data-row={label.toLowerCase()} aria-expanded={open} onClick={onToggle}>
           <Icon name={icon} small />
           <span>{label}</span>
           <Icon name="chev" small className="tw" />
@@ -115,47 +116,63 @@ function Fold({ name, open, onToggle }: { name: string; open: boolean; onToggle:
 /**
  * An estimand's row opens the step last open in it (4.1); clicked while the user is in it, it folds or unfolds its steps,
  * as the open project's row does, and its arrow folds it from anywhere. Its steps start at Estimand, its page. named: the
- * project has two or more datasets, so the row names its own.
+ * project has two or more datasets, so the row names its own. Its dots are there only while it can be removed (5.4).
  */
-function EstimandRow({ entry, named, route, open, last, onToggle }: { entry: EstimandEntry; named: boolean; route: Route; open: boolean; last: string | undefined; onToggle: () => void }) {
+function EstimandRow({ entry, named, route, open, last, onToggle, onRemove }: { entry: EstimandEntry; named: boolean; route: Route; open: boolean; last: string | undefined; onToggle: () => void; onRemove: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const withMenu = (row: ReactNode) =>
+    entry.remove === null ? (
+      row
+    ) : (
+      <div className="sessrow hover-row" onContextMenu={rowMenu(() => { setMenu(true); })}>
+        {row}
+        <Menu label="Estimand menu" open={menu} onOpenChange={setMenu} trigger={<IconButton icon="dots" size="sm" label={`Menu of ${entry.question || 'a new estimand'}`} className="hv ov" />}>
+          <MenuItem icon="trash" hint={entry.remove === 'asks' ? 'Asks first; it can’t be undone' : undefined} onClick={onRemove}>
+            Remove
+          </MenuItem>
+        </Menu>
+      </div>
+    );
   const go = (step: EstimandStep) => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); };
   if (entry.writing) {
     const onPage = entry.here && route.screen === 'estimand' && route.step === 'estimand';
-    return (
+    return withMenu(
       <button type="button" className={cx('stg', 'qe', 'qsk', onPage && 'cur')} aria-current={onPage ? 'page' : undefined} aria-label="New estimand, being written" onClick={() => { go('estimand'); }}>
         <span className="qt" aria-hidden="true">
           <span className="skeleton skq" />
         </span>
-      </button>
+      </button>,
     );
   }
   return (
     <div className="ent">
-      <div className="stg qe erow">
-        <Tip label={entry.question} side="right">
-          <button
-            type="button"
-            className="ehit"
-            aria-label={[entry.question, entry.dataset && `On ${entry.dataset}.`, entry.exploratory && `${entry.exploratory}.`].filter(Boolean).join(' ')}
-            onClick={() => {
-              if (entry.here) onToggle();
-              else go(rowStep(entry.steps, last, 'estimand'));
-            }}
-          />
-        </Tip>
-        <span className="qt">
-          <span className="qh">
-            <span className="ql">{entry.question}</span>
-            {entry.exploratory && (
-              <span className="xpl" aria-hidden="true">
-                <Icon name="compass" small />
-              </span>
-            )}
-            <Fold name={entry.question} open={open} onToggle={onToggle} />
+      {withMenu(
+        <div className="stg qe erow">
+          <Tip label={entry.question} side="right">
+            <button
+              type="button"
+              className="ehit"
+              aria-label={[entry.question, entry.dataset && `On ${entry.dataset}.`, entry.exploratory && `${entry.exploratory}.`].filter(Boolean).join(' ')}
+              onClick={() => {
+                if (entry.here) onToggle();
+                else go(rowStep(entry.steps, last, 'estimand'));
+              }}
+            />
+          </Tip>
+          <span className="qt">
+            <span className="qh">
+              <span className="ql">{entry.question}</span>
+              {entry.exploratory && (
+                <span className="xpl" aria-hidden="true">
+                  <Icon name="compass" small />
+                </span>
+              )}
+              <Fold name={entry.question} open={open} onToggle={onToggle} />
+            </span>
+            {named && entry.dataset && <span className="qm">{entry.dataset}</span>}
           </span>
-          {named && entry.dataset && <span className="qm">{entry.dataset}</span>}
-        </span>
-      </div>
+        </div>,
+      )}
       {open && (
         <div className="steps">
           {entry.steps.map((step) => (
@@ -171,12 +188,18 @@ function EstimandRow({ entry, named, route, open, last, onToggle }: { entry: Est
  * The open project's two sections (4.2), both open from the start and listing every entry. Nothing folds by itself: a
  * section folds by its heading, an entry by its arrow or by its row while the user is in it, and going somewhere only unfolds (view).
  */
-function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: string) => void }) {
+function ProjectTree({ view, onToggle, onRemoved }: { view: ProjectView; onToggle: (key: string) => void; onRemoved: (row: string) => void }) {
   const session = useSession();
   const route = useRoute();
+  const [removing, setRemoving] = useState<EstimandEntry | null>(null);
+  // Apart from removing, so the dialog keeps its words as it fades out.
+  const [asking, setAsking] = useState(false);
   if (!session) return null;
   const tree = projectTree(session.project, session.log, route);
   const isOpen = (key: string) => view.open.includes(key);
+  const remove = (id: string) => {
+    attempt(actions.removeEstimand(id).then(() => { onRemoved(tree.estimands.some((e) => e.id !== id) ? 'estimands' : session.project.id); }));
+  };
   const only = tree.datasets.length === 1 ? (tree.datasets[0]?.hash ?? null) : null;
   return (
     <div className="tree">
@@ -224,10 +247,37 @@ function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: st
           plus={<IconButton icon="plus" size="sm" label="New estimand" className="gplus" onClick={() => { attempt(actions.newEstimand('', only)); }} />}
         >
           {tree.estimands.map((entry) => (
-            <EstimandRow key={entry.id} entry={entry} named={tree.datasets.length > 1} route={route} open={isOpen(entry.id)} last={view.last[entry.id]} onToggle={() => { onToggle(entry.id); }} />
+            <EstimandRow
+              key={entry.id}
+              entry={entry}
+              named={tree.datasets.length > 1}
+              route={route}
+              open={isOpen(entry.id)}
+              last={view.last[entry.id]}
+              onToggle={() => { onToggle(entry.id); }}
+              onRemove={() => {
+                if (entry.remove !== 'asks') {
+                  remove(entry.id);
+                  return;
+                }
+                setRemoving(entry);
+                setAsking(true);
+              }}
+            />
           ))}
         </Section>
       )}
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Remove this estimand?"
+        description={`${removing?.question ? `“${removing.question}”` : 'It'} and everything written for it leave the project. This can’t be undone.`}
+        confirm="Remove"
+        destructive
+        onConfirm={() => {
+          if (removing) remove(removing.id);
+        }}
+      />
     </div>
   );
 }
@@ -693,7 +743,7 @@ function Expanded({
       onFold={() => { setFolded(!folded); }}
       onNewGroup={() => { newGroup(r.id); }}
       focusRow={focusRow}
-      tree={<ProjectTree view={treeView} onToggle={(key) => { saveView(toggled(treeView, key)); }} />}
+      tree={<ProjectTree view={treeView} onToggle={(key) => { saveView(toggled(treeView, key)); }} onRemoved={(row) => { say('Estimand removed.'); focusRow(row); }} />}
     />
   );
   const heading = (section: Section) => (

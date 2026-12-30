@@ -44,6 +44,8 @@ export type Size = {
   dummies: ReadonlySet<string>;
   /** The variable of interest as an extra gap, when the engine found it to be one (RunView.gap). */
   gap?: RunView['gap'];
+  /** Fixed effects' unit column: the reading compares each unit with itself (P2.2). */
+  unit?: string | null;
 };
 
 /** Whether the size is in log points because the engine found its percentage too large for a number (5.7). */
@@ -62,12 +64,15 @@ export function percentTooLarge(helpers: HelperItem[], focus: string): boolean {
  * at female = 1 than at female = 0, other things equal": the size of the effect in plain units, before its significance
  * (5.7, section 10).
  */
-export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, dummies, gap }: Size): string {
+export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, dummies, gap, unit = null }: Size): string {
   const helper = leading(helpers, focus);
   const binary = dummies.has(focus);
   // A gap between groups says what is held fixed; an effect read at other variables' values names those instead.
+  // Under fixed effects every reading compares a unit with itself, before what is held fixed.
+  const within = unit === null ? '' : `, for the same ${unit} over time`;
+  const equal = `${within}, other things equal`;
   const one = perStep(focus, binary);
-  const held = binary ? `${one}, other things equal` : one;
+  const held = binary ? `${one}${equal}` : `${one}${within}`;
   const alone = `${signed(coef.estimate)} ${outcome} ${held}`;
   const { request, view } = helper ?? {};
   // An interaction's effects, each in the words text gives it, at its value of the other variable.
@@ -78,27 +83,27 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, dummi
       `${estimate === 0 ? 'no different' : `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'}`} at ${gap.at} = 1 than at ${gap.at} = 0`;
     const sizes =
       view?.kind === 'interaction'
-        ? atEach(view.effects, (e) => extra(e.estimate))
+        ? `${atEach(view.effects, (e) => extra(e.estimate))}${within}`
         : view?.kind === 'average'
-          ? `${extra(view.effect.estimate)}, ${atMeans(view.at, dummies)}, other things equal`
-          : `${extra(coef.estimate)}, other things equal`;
+          ? `${extra(view.effect.estimate)}, ${atMeans(view.at, dummies)}${equal}`
+          : `${extra(coef.estimate)}${equal}`;
     return `The gap ${gapBetween(gap.of)} is ${sizes}`;
   }
   if (!view || view.kind === 'gap') return alone;
   if (view.kind === 'logs') {
     if (view.form === 'log-level') return view.exact ? `${signed(view.exact.estimate, formatPercentage)} ${level} ${held}` : alone;
-    if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focusLevel}`;
-    return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focusLevel}`;
+    if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focusLevel}${within}`;
+    return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focusLevel}${within}`;
   }
   // With a logged outcome the engine's exact percentage change of the level leads, and where it is too large for a
   // number, log points of the outcome, as the detectable effect reads then; with both logged it is an elasticity.
   const amount = (x: Combination) => (x.exact ? signed(x.exact.estimate, formatPercentage) : signed(x.estimate, view.form === 'log-log' ? formatPercentage : formatValue));
-  const unit = (x: Combination) => (x.exact || view.form === 'log-log' ? level : outcome);
+  const unitOf = (x: Combination) => (x.exact || view.form === 'log-log' ? level : outcome);
   const per = perPercent(view.form) ? `per 1% more ${focusLevel}` : one;
-  if (view.kind === 'average') return `${amount(view.effect)} ${unit(view.effect)} ${per}, ${atMeans(view.at, dummies)}`;
-  if (view.kind === 'quadratic') return `${amount(view.marginal)} ${unit(view.marginal)} ${per} ${whereAt(focus, view.at, request?.kind === 'quadratic' ? request : {})}`;
+  if (view.kind === 'average') return `${amount(view.effect)} ${unitOf(view.effect)} ${per}, ${atMeans(view.at, dummies)}${within}`;
+  if (view.kind === 'quadratic') return `${amount(view.marginal)} ${unitOf(view.marginal)} ${per} ${whereAt(focus, view.at, request?.kind === 'quadratic' ? request : {})}${within}`;
   const [first] = view.effects;
   if (!first) return alone;
   // A later value names its unit only when it differs from the first's: the engine left one exact change out.
-  return atEach(view.effects, (e, isFirst) => (isFirst ? `${amount(e)} ${unit(e)} ${per}` : unit(e) === unit(first) ? amount(e) : `${amount(e)} ${unit(e)}`));
+  return atEach(view.effects, (e, isFirst) => (isFirst ? `${amount(e)} ${unitOf(e)} ${per}` : unitOf(e) === unitOf(first) ? amount(e) : `${amount(e)} ${unitOf(e)}`)) + within;
 }

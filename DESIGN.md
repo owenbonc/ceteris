@@ -162,7 +162,7 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 ### Charts
 Marks that fill (bars, areas, bands) take a gradient from the primary button's blue to the selected step's lavender, with an edge in **Chart mark** (#5B6BD0, 4.71:1) so every mark keeps 3:1 against white. Lines and points use Chart mark or darker aurora steps. Never a flat block of blue.
 
-**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (11px for notes, 13px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis, with the full name in the SVG's `<title>` tooltip.
+**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (11px for notes, 13px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis (past 11, to 10, where three nodes stand side by side, as the instruments' picture has them), with the full name in the SVG's `<title>` tooltip.
 
 ### Named Rules
 **The Light Rule.** The aurora marks only where the user is and what they do next. If a lit element is neither, remove the light.
@@ -213,7 +213,7 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Secondary:** white with a hairline border, plum text (500). Hover darkens the border to soft plum ink.
 - **Icon button:** 32px, transparent; hover fills with plum at 8 percent. Always a tooltip and an accessible name. A text label appears only when it carries information an icon can't ("Lock and see result", a count).
 - **Focus:** a 2px action-blue outline 2px outside every focusable element.
-- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). A control that is busy for a moment, such as Start while the file is read, stays in place at 55 percent opacity.
+- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). One that stays in place while it is off (Robustness's Add row before the result shows, Clean's Add block before its settings are filled) is at 55 percent opacity, keeps its focus and says why in its tooltip: `Button`'s `off`. One busy for a moment, such as Start while the file is read, looks the same, and it or a line beside it says what is happening.
 
 ### Chips
 White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips have 11px text and 6px corners.
@@ -225,7 +225,7 @@ White, hairline border, 8px corners, 12px text. A chip that is a choice shows a 
 White, hairline border, 16px corners, no shadow, never nested. A header row (title at 600, end actions) sits above a hairline divider; dividers and space separate the content. Every card that reports numbers carries the expand button in its header.
 
 ### Sidebar rows
-8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name; a dataset's or estimand's arrow is a button of its own that folds the entry and never navigates, with a 6px hit slop around it and soft plum turning to ink on hover. A row's three dots and its plus show only on hover or keyboard focus, fading in over 150ms while growing from 0.9 (out over 100ms; no growth under reduced motion). The row stays put; a group's count hides and the name's ellipsis moves in to leave the dots their slot. An estimand's row shows its question in up to two lines, then an ellipsis; an exploratory one's compass sits at the end of the question's first line; with two or more datasets in the project, the dataset it uses follows on a line of its own in 11px soft plum, with no box (Owen, December 20).
+8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name; a dataset's or estimand's arrow is a button of its own that folds the entry and never navigates, with a 6px hit slop around it and soft plum turning to ink on hover. A row's three dots and its plus show only on hover or keyboard focus, fading in over 150ms while growing from 0.9 (out over 100ms; no growth under reduced motion). The row stays put; a group's count hides and the name's ellipsis moves in to leave the dots their slot. An estimand's row shows its question in up to two lines, then an ellipsis; an exploratory one's compass sits at the end of the question's first line; one that can be removed has its dots in the right-end column on that line, whose slot stays free at rest so the question never wraps anew on hover; with two or more datasets in the project, the dataset it uses follows on a line of its own in 11px soft plum, with no box (Owen, December 20).
 
 **Resize handle** (Owen, December 14): the sidebar's right edge is a 6px handle centred on its border, with the column-resize pointer. Hovered or dragged it shows the strong hairline, and focused from the keyboard a 4px line in the action colour; the arrows move it 16px and a double-click puts it back to 272px.
 
@@ -241,7 +241,7 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 
 **Sections** (Owen, December 13): Groups and Projects are both always shown, Groups before any group exists. Either heading drags to swap them: its whole section, heading and rows, lifts as one block on the surface with the pop shadow, and once it passes the middle of the other section that one slides into the place it left over 130ms, letting go dropping the block there; Alt with the up or down arrow on a focused heading swaps them too, and from the keyboard or the menu they slide past each other over 150ms (instant under reduced motion). The order and the sort are kept beside the recent list.
 
-**The sidebar's menu** (Owen, December 13): a right-click or Control-click on the sidebar, or Shift+F10 or the context-menu key, opens the menu surface at the pointer: New project, New group, a separator, Sort by (Recent, Name, Date created, the current one ticked), Move Groups below (or above) Projects, Collapse all, Expand all. On a group's or project's row the same gesture opens that row's own menu, under its dots.
+**The sidebar's menu** (Owen, December 13): a right-click or Control-click on the sidebar, or Shift+F10 or the context-menu key, opens the menu surface at the pointer: New project, New group, a separator, Sort by (Recent, Name, Date created, the current one ticked), Move Groups below (or above) Projects, Collapse all, Expand all. On a group's or project's row, or an estimand's that can be removed, the same gesture opens that row's own menu, under its dots.
 
 **Archive** sits beside Remove from the list in an unopened project's menu (archive icon, hint "Find it in Search, under Archived"). Search's Archived tab lists archived projects with a Restore button on each row (Shift+Enter from the keyboard, as its footer says).
 
@@ -262,7 +262,7 @@ Under the composer, at its left, a quiet 32px pill (folder icon, the group's nam
 `Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 11px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text. In a side panel or an expanded card, a long table scrolls inside itself with its headings pinned, so the panel around it never scrolls as a whole.
 
 ### Panels
-`Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open.
+`Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open. 2SLS's first stage and reduced form are panels whose whole header is that button's target, with the F in the title so it reads while closed.
 
 ### Empty states and how-to hints
 - **Empty state** (`EmptyState`): centred in the empty place, 32px by 24px padding: an optional 24px soft plum icon, a line at 600 saying what goes here, a small soft plum sentence if needed, and the one action that fills it.
@@ -274,6 +274,7 @@ The project lifts after 4px into a flat pill under the pointer: white, a hairlin
 ### Model's equation and tray
 - **The line** is one row whose text steps down from 18px (`--text-headline`) to 13px (`--text-md`) before any term folds into a group chip; chips and separators are sized in em so the whole line scales together.
 - **Dragging a variable** lifts it flat; where it will land, its neighbours part around a dashed slot (1.5px action blue, 10px corners). The tray, as a drop target for a term dragged out, takes a 2px dashed action-blue outline inside its edge.
+- **A term that stopped the estimate** takes an amber (#946000) border and an amber alert symbol after its name, matching the note at the card's top.
 - **Search** is a 28px pill with a magnifier that opens into a box in place on a click, Tab or "/" (width over 200ms, `--ease-turn`), and closes once empty and left.
 - **Step tokens** in `model.css`: `--tray-label` 118px (the section labels' column), `--tray-height` 210px (the tray before it scrolls), `--tray-search` 224px (the open search box).
 
@@ -306,7 +307,7 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Do** give every icon-only button a tooltip and an accessible name.
 - **Do** isolate a column name inside a sentence (`Name`, a `<bdi>`), so a right-to-left name keeps the words around it in order; cut a long name in a table or chip with `Cut`, in a sentence with `Name among`, and on a one-line row with `Line`, its whole text in a tooltip: one that begins like another beside it keeps the words that tell it apart, or wraps where those are long or where the name mixes writing directions. A picker's list wraps names too.
 - **Do** put the primary action at the bottom right of its card or bar, with going back on its left.
-- **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics (a whole-number column's minimum, quartiles and maximum on Summary show none, and years no comma); 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
+- **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics (a whole-number column's minimum, quartiles and maximum on Summary show none and still end at the right edge, and years no comma); 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
 
 ### Don't:
 - **Don't** set aurora colours as text or as the only edge of a control.

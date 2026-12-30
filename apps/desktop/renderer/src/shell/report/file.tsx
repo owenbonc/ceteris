@@ -17,7 +17,7 @@ const PAGE = 718;
 /** A tabular digit in macOS's system font at the file's size. */
 const LETTER = 8.2;
 /** A cell's padding, and the least room for the row's name. */
-const [PADDING, NAME] = [16, 140];
+const [PADDING, NAME] = [16, 130];
 
 /** Whether the table's numbers, each on one line, and its words leave its names no room on the page. */
 function tooLong(table: HTMLTableElement): boolean {
@@ -25,7 +25,8 @@ function tooLong(table: HTMLTableElement): boolean {
   for (const row of table.rows) {
     let at = 0;
     for (const cell of row.cells) {
-      const unbroken = cell.classList.contains('num') ? [cell.textContent] : cell.textContent.split(/\s/);
+      // A block's headings wrap between words (export.css).
+      const unbroken = cell.matches('.num:not(.rep-block thead *)') ? [cell.textContent] : cell.textContent.split(/\s/);
       if (at > 0 && cell.colSpan === 1) longest[at] = Math.max(longest[at] ?? 0, ...unbroken.map((text) => text.length));
       at += cell.colSpan;
     }

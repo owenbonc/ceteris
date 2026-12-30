@@ -29,9 +29,11 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
   id,
   threadId: 't1',
   createdAt: at(minute),
-  spec: { outcome: 'lwage', regressors, se: 'HC1' },
+  spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' },
   pipelineHash: empty,
   recipeHash: empty,
+  panel: null,
+  columnRecipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
   tests: [],
 });
 // The switched project's run A: every WAGE1 regressor but nonwhite, which run B adds, for 21 rows of VIF.
@@ -76,7 +78,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   if (state === 'regions') {
@@ -93,7 +95,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
       estimand: { text: question, outcome: { column: 'y' }, focus: { column: 'd1' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
       now: at(0),
     }).project;
-    const spec: Run['spec'] = { outcome: 'y', regressors: ['d1', 'd2', 'd3'], se: 'HC1' };
+    const spec: Run['spec'] = { outcome: 'y', regressors: ['d1', 'd2', 'd3'], estimator: { kind: 'ols' }, se: 'HC1' };
     project = atCheck(step(recordRun(project, { run: { ...run('A', [], 4), spec }, clean: [], terms: [], n: rows, now: at(4) })));
   }
   if (state === 'switched') {
@@ -116,8 +118,8 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
   await invoke('project:write', { project });
   const file = path.join(dir, `${name}.ctrs`);
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return file;
 }
 
@@ -337,7 +339,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await dialog.getByRole('button', { name: 'Lock anyway' }).dblclick();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
-  await invoke('project:save', { projectId: 'check-first', as: false, analysis: '', versions });
+  await invoke('project:save', { projectId: 'check-first', as: false, analysis: { python: '', helper: '', stata: '' }, versions });
   const log = new TextDecoder().decode(unzipSync(await readFile(file))['log.jsonl']).trimEnd().split('\n').map((line) => (JSON.parse(line) as LogEntry).type);
   expect(log.filter((type) => type === 'lock')).toHaveLength(1);
   expect(log.filter((type) => type === 'look')).toHaveLength(1);
@@ -455,6 +457,25 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await expect(page.getByText(/Only the SE type differs/)).toHaveCount(0);
 });
 
+test('MLR.4’s Use an instrument puts the keyboard in the instruments row on Model, so Enter adds there (P2.3)', async () => {
+  await open(await seed('instrument', 'switched'));
+  await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
+  await page.locator('.side').getByText('Check', { exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
+  await row('MLR.4 Zero').focus();
+  await page.keyboard.press('Enter');
+  await peek().getByRole('button', { name: 'Use an instrument' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.top-title')).toHaveText('Model');
+  const instruments = page.getByRole('group', { name: 'Instruments for educ' });
+  await expect(instruments.getByRole('button', { name: /^Add an instrument for educ/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('servocc');
+  await page.keyboard.press('Enter');
+  await expect(instruments.getByRole('button', { name: /^servocc\./ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('list', { name: /^Equation/ })).not.toContainText('servocc');
+});
+
 test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, the lock doesn’t call it still checking, and the report prints the reason', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
@@ -569,6 +590,29 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
       await expect(peek()).toHaveCount(0);
     }
   }
+});
+
+test('a click made with a candidate still in the naming field lands: a guess on the one on screen, and on another candidate', async () => {
+  await open(await seed('naming', 'regions'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await row('MLR.4 Zero').click();
+  const name = async (candidate: string) => {
+    await peek().getByRole('button', { name: 'Name a variable left out of the model' }).click();
+    await peek().getByRole('textbox', { name: 'Name a candidate' }).fill(candidate);
+  };
+  await name('motivation');
+  await page.keyboard.press('Enter');
+  const effect = (candidate: string) => peek().getByRole('radiogroup', { name: `${candidate}'s effect on lwage` });
+  await expect(effect('Motivation')).toBeVisible();
+  await name('ability');
+  await effect('Motivation').getByRole('radio', { name: 'Raises it' }).click();
+  await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
+  await peek().getByRole('textbox', { name: 'Name a candidate' }).press('Enter');
+  await peek().getByRole('button', { name: 'ability' }).click();
+  await expect(effect('Ability').getByRole('radio', { name: 'Unsure' })).toBeChecked();
+  await name('grit');
+  await peek().getByRole('button', { name: 'motivation' }).click();
+  await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
 });
 
 test('MLR.2’s panel keeps its diagram in place while its rows, questions and verdict scroll', async () => {

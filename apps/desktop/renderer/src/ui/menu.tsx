@@ -129,12 +129,12 @@ export function SubMenu({ icon, label, children }: { icon?: IconName; label: str
   );
 }
 
-/** One choice among several, with a tick on the current one. */
-export function MenuChoices<T extends string>({ value, onChange, options }: { value: T; onChange: (value: T) => void; options: { value: T; label: string; hint?: string }[] }) {
+/** One choice among several, with a tick on the current one, if any; a disabled one says why in its hint. */
+export function MenuChoices<T extends string>({ value, onChange, options }: { value: T | null; onChange: (value: T) => void; options: { value: T; label: string; hint?: string; disabled?: boolean }[] }) {
   return (
     <Base.RadioGroup value={value} onValueChange={(next: T) => { onChange(next); }}>
       {options.map((option) => (
-        <Base.RadioItem key={option.value} value={option.value} className="menu-item" closeOnClick>
+        <Base.RadioItem key={option.value} value={option.value} className="menu-item" disabled={option.disabled} closeOnClick>
           <span className="menu-tick">
             <Base.RadioItemIndicator>
               <Icon name="check" small />

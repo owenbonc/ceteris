@@ -73,6 +73,7 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .check-item > .icon-sm {
   color: var(--ink-2);
@@ -105,6 +106,18 @@
   min-width: 0;
   line-height: 1.4;
 }
+.check-mde-all {
+  min-width: 0;
+}
+.check-mde-weak {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.check-mde-weak > .icon {
+  color: var(--amber);
+  flex: none;
+}
 .check-mde-row {
   display: contents;
 }
@@ -126,6 +139,22 @@
 }
 .check-mde-rows dd {
   font-weight: 600;
+}
+/* At 200% zoom each value goes under its label, so its number shows and only the names after it are cut. */
+@container work (max-width: 560px) {
+  .check-mde-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .check-mde-rows dt {
+    max-width: none;
+  }
+  .check-item {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .check-found {
+    grid-column: 2;
+    grid-row: 2;
+  }
 }
 .check-mde-full :is(dt, dd) {
   white-space: normal;
@@ -178,6 +207,13 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+}
+/* Room for focus rings, which would be clipped at the scroll edge. */
+.peek-main,
+.check-tabpanel,
+.check-tables {
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
 }
 .peek-main > *,
 .check-tabpanel > *,
@@ -636,6 +672,9 @@
 .dg-dashed {
   stroke-dasharray: 4 4;
 }
+.dg-open {
+  fill: none;
+}
 .dg-dotted {
   stroke-dasharray: 1.5 4;
   stroke-linecap: round;
@@ -700,4 +739,88 @@
 .lock-dlg .dlg-actions {
   border-top: 1px solid var(--line);
   padding-top: var(--space-4);
+}
+/* ---------- the Hausman card's table (P2.2): what each test assumes wraps, its statistic never does ---------- */
+.hausman td {
+  vertical-align: top;
+}
+.hausman .num {
+  white-space: nowrap;
+}
+.hausman-sets {
+  display: block;
+}
+.hausman-room {
+  container-type: inline-size;
+}
+/* Only a name breaks inside a word, so a column is never narrower than the longest word in it. */
+.hausman-room .tbl td:not(.num) {
+  overflow-wrap: break-word;
+}
+.hausman bdi {
+  overflow-wrap: anywhere;
+}
+/* Too narrow for four columns whole (5.6's peek at 1,024 px with notes): what a test assumes goes on a line under its name. */
+@container (max-width: 460px) {
+  .hausman {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .hausman :is(thead, tbody, tr) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .hausman tr {
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .hausman thead tr {
+    border-bottom-color: var(--line);
+  }
+  .hausman tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .hausman tr > :is(th, td) {
+    border-bottom: 0;
+  }
+  .hausman :is(th, td):nth-child(2) {
+    grid-area: 2 / 1 / auto / -1;
+    padding: 0 0 7px;
+  }
+}
+
+/* 2SLS.4's instruments side by side, one under the other where the peek is narrow (P2.3). */
+.iv-asks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-5);
+}
+.iv-ask,
+.iv-ask .field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.iv-ask {
+  gap: var(--space-3);
+  min-width: 0;
+}
+.iv-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.iv-answer > .field-input {
+  flex: 1 1 9ch;
+  min-width: 0;
+}
+.iv-ask h3 {
+  overflow-wrap: anywhere;
+}
+.check-instrument {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }

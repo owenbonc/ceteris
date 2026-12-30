@@ -2,7 +2,7 @@
 // many rows keep the sign and the significance at 5 percent of the main result's reading, as the engine concludes them.
 // A count of signs and conclusions, not a statistic.
 import type { CoefView, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { runName } from '@ceteris/project';
+import { runName, termsLine } from '@ceteris/project';
 import { saidOf, type Read } from './verdict';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
@@ -79,6 +79,9 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
   };
 }
 
+/** A model in one line, as Result and the report head it. */
+export const equationLine = (spec: ModelSpec): string => `${spec.outcome} on ${termsLine(spec)}`;
+
 /** A robustness row's label: what differs from the locked model (5.8). */
 export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });
 
@@ -86,5 +89,5 @@ export const rowName = (project: Project, run: Run, locked: Run): string => runN
 export const namesOf = ({ datasets, pipelines, runs }: Project): string[] => [
   ...datasets.flatMap(({ meta }) => meta.columns.map((c) => c.name)),
   ...[...datasets.map((d) => d.clean), ...Object.values(pipelines)].flat().flatMap((b) => (b.kind === 'rename' ? [b.params.from, b.params.to] : [])),
-  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors]),
+  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors, ...(spec.estimator.kind === '2sls' ? spec.estimator.instruments : [])]),
 ];

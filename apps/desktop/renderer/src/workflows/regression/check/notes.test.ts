@@ -1,6 +1,6 @@
 // The testable cards' Concise leads: words only, from the verdicts at 5 percent and the SEs the model uses.
 import { describe, expect, test } from 'vitest';
-import { testLead } from './notes';
+import { ivNotes, panelNotes, testLead, type Note } from './notes';
 
 describe('testLead', () => {
   test('says nothing while no test the card follows has a verdict', () => {
@@ -27,7 +27,11 @@ describe('testLead', () => {
     expect(testLead('mlr6', { jarqueBera: true }, 'robust', 526)?.then).toBe('Not needed: robust SEs.');
     expect(testLead('mlr6', { jarqueBera: true }, 'hc3', 120)?.then).toBe('Not needed: the conclusion follows the HC3 SEs.');
     expect(testLead('mlr6', { jarqueBera: true }, 'classical', 1260)?.then).toBe('Not needed: with 1,260 rows the tests rest on large-sample results.');
-    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 526)?.verdict).toBe('No evidence against normal residuals.');
+    // From 250 rows on (P2-1).
+    expect(testLead('mlr6', { jarqueBera: true }, 'classical', 250)?.then).toBe('Not needed: with 250 rows the tests rest on large-sample results.');
+    expect(testLead('mlr6', { jarqueBera: true }, 'classical', 249)?.then).toBe('With classical SEs and 249 rows, the t and F tests rest on it.');
+    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 250)).toEqual({ verdict: 'No evidence against normal residuals.', then: 'Not needed: with 250 rows the tests rest on large-sample results.' });
+    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 249)).toEqual({ verdict: 'No evidence against normal residuals.', then: '' });
     expect(testLead('mlr1', { reset: true }, 'robust', 526)?.verdict).toBe('RESET rejects the functional form.');
   });
 
@@ -38,4 +42,11 @@ describe('testLead', () => {
     });
     expect(testLead('mlr1', { reset: false }, 'robust', 517, 'p = 0.412, n = 517')).toEqual({ verdict: 'RESET finds no missing nonlinearity (p = 0.412, n = 517).', then: '' });
   });
+});
+
+test('rule 5: the Hausman and endogeneity cards’ notes say the standard errors can give the size of the gap before the lock', () => {
+  const said = (notes: Note[]) => notes.find(([lead]) => lead === 'Before the lock')?.[1];
+  const names = { focus: 'educ', outcome: 'lwage' };
+  expect(said(panelNotes({ ...names, unit: 'nr', kind: 'fe', clusterBy: 'nr' }).hausman)).toMatch(/With the standard errors on screen it can give the size of the gap/);
+  expect(said(ivNotes({ ...names, endogenous: 'educ' }).endogeneity)).toMatch(/With the standard errors on screen it can give the exact size of the gap/);
 });

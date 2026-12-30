@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, clean, protocol
 from ceteris_engine.io import read_file
@@ -30,7 +31,7 @@ def load(text: str = SURVEY) -> str:
 
 
 def built(dataset: str, blocks: list[dict]) -> dict:
-    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": blocks, "terms": []})
+    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": blocks, "terms": []})
 
 
 def key(dataset: str, result: dict) -> dict:
@@ -53,7 +54,7 @@ def positions(mask: pd.Series) -> list[int]:
 def test_the_health_check_lists_each_problem_with_its_rows_in_the_data_as_loaded():
     dataset = load()
     native = as_loaded()
-    report = ask("healthCheck", {"key": key(dataset, built(dataset, []))})
+    report = ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, []))})
     missing = [(name, native[name].isna()) for name in ["income", "hours", "pets"]]
     assert report["missing"] == [
         {"column": name, "count": int(mask.sum()), "rows": positions(mask), "handled": False} for name, mask in missing
@@ -99,7 +100,7 @@ def test_a_finding_is_handled_only_by_an_enabled_block_that_does_it_under_a_rena
         block("dropMissing", {"columns": ["hours"]}, "drop"),
         block("dropDuplicates", {}, "dupes", enabled=False),
     ]
-    report = ask("healthCheck", {"key": key(dataset, built(dataset, blocks))})
+    report = ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, blocks))})
     assert [(f["column"], f["handled"]) for f in report["missing"]] == [
         ("income", False),
         ("hours", True),
@@ -112,26 +113,35 @@ def test_a_finding_is_handled_only_by_an_enabled_block_that_does_it_under_a_rena
     ]
     assert report["duplicates"]["handled"] is False
     switched_on = [*blocks[:3], {**blocks[3], "enabled": True}]
-    assert ask("healthCheck", {"key": key(dataset, built(dataset, switched_on))})["duplicates"]["handled"] is True
+    assert (
+        ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, switched_on))})["duplicates"]["handled"]
+        is True
+    )
 
 
 def test_the_missing_values_a_block_creates_get_their_drop_missing_offer():
     dataset = load()
     mark = block("markMissing", {"columns": ["income"], "values": [-99]}, "codes")
-    report = ask("healthCheck", {"key": key(dataset, built(dataset, [mark]))})
+    report = ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, [mark]))})
     native = as_loaded()
     marked = native["income"] == -99
     assert report["created"] == [{"column": "income", "count": 6, "rows": positions(marked), "handled": False}]
     drop = block("dropMissing", {"columns": ["income"]}, "drop")
-    assert ask("healthCheck", {"key": key(dataset, built(dataset, [mark, drop]))})["created"][0]["handled"] is True
-    assert ask("healthCheck", {"key": key(dataset, built(dataset, [drop, mark]))})["created"][0]["handled"] is False
+    assert (
+        ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, [mark, drop]))})["created"][0]["handled"]
+        is True
+    )
+    assert (
+        ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, [drop, mark]))})["created"][0]["handled"]
+        is False
+    )
 
 
 def test_a_finding_sends_its_first_100_rows_and_the_rows_request_returns_them():
     many = "x\n" + "".join("-99\n" if i % 2 else f"{i}\n" for i in range(400))
     dataset = load(many)
     as_is = built(dataset, [])
-    code = ask("healthCheck", {"key": key(dataset, as_is)})["codes"][0]
+    code = ask("healthCheck", {"panel": None, "key": key(dataset, as_is)})["codes"][0]
     assert (code["count"], len(code["rows"]), code["rows"][:3]) == (200, 100, [1, 3, 5])
     page = ask("rows", {"key": key(dataset, as_is), "offset": 0, "limit": 100, "positions": code["rows"]})
     assert page["positions"] == code["rows"]
@@ -169,14 +179,20 @@ def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_blo
     wage2 = ask("loadSample", {"name": "wage2"})["meta"]["hash"]
     report = ask(
         "healthCheck",
-        {"key": key(wage2, ask("applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [], "terms": recipes}))},
+        {
+            "panel": None,
+            "key": key(
+                wage2,
+                ask("applyPipeline", {"dataset": wage2, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": recipes}),
+            ),
+        },
     )
     assert [(f["column"], f["count"]) for f in report["missing"]] == [("brthord", 83), ("meduc", 78), ("feduc", 194)]
     assert (report["codes"], report["constant"], report["duplicates"]["count"]) == ([], [], 0)
     for finding in report["missing"]:
         fix = block("dropMissing", {"columns": [finding["column"]]})
         assert "pipelineHash" in ask(
-            "applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [fix], "terms": recipes}
+            "applyPipeline", {"dataset": wage2, "firstRow": 2, "csv": COMMAS, "clean": [fix], "terms": recipes}
         )
 
 
@@ -237,7 +253,7 @@ def test_each_finding_is_fixed_by_its_block_and_the_effect_is_reported():
     ]
     assert result["meta"]["rows"] == 49 - 1 - 8
     assert {"name": "hours", "kind": "numeric"} in result["meta"]["columns"]
-    report = ask("healthCheck", {"key": key(dataset, result)})
+    report = ask("healthCheck", {"panel": None, "key": key(dataset, result)})
     assert [(f["column"], f["handled"]) for f in report["missing"]] == [
         ("income", True),
         ("hours", True),

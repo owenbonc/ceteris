@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Runs its command once no other end-to-end suite on this machine holds the lock: parallel suites time each other out.
+"""usage: scripts/e2e-queue.py command [argument ...]
+
+Runs the command once no other end-to-end suite on this machine holds the lock: parallel suites time each other out.
+-h or --help prints this. So does any other option, or no command, with exit code 2.
 
 The lock is a kernel flock on one file. The command inherits the locked descriptor, so the lock lasts exactly as long as
 this queue or anything it started is alive, and the kernel drops it on any death, SIGKILL included.
@@ -11,6 +14,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+
+if not sys.argv[1:] or sys.argv[1].startswith("-"):
+    asked = sys.argv[1:2] in (["-h"], ["--help"])
+    print(__doc__, file=sys.stdout if asked else sys.stderr)
+    sys.exit(0 if asked else 2)
 
 lock = os.environ.get("CETERIS_E2E_LOCK") or os.path.join(tempfile.gettempdir(), "ceteris-e2e.lock")
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)

@@ -1,6 +1,6 @@
 // Rule 5 on every shape a coefficient arrives in: a hidden row carries each SE column's standard error, or why the data
 // can't give it (section 8), and nothing else.
-import type { Run } from '@ceteris/contracts';
+import type { Run, TermRecipe } from '@ceteris/contracts';
 import type { Coef, EstimateResult, HelperResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { helperView, runView } from './mask';
@@ -9,9 +9,11 @@ const run: Run = {
   id: 'A',
   threadId: 't1',
   createdAt: '2026-12-23T09:00:00.000Z',
-  spec: { outcome: 'y', regressors: ['d1', 'x'], se: 'HC1' },
+  spec: { outcome: 'y', regressors: ['d1', 'x'], estimator: { kind: 'ols' }, se: 'HC1' },
   pipelineHash: 'b'.repeat(64),
   recipeHash: 'c'.repeat(64),
+  panel: null,
+  columnRecipes: {},
   tests: [],
 };
 const why = { unavailable: 'The outcome doesn’t vary where d1 is 1.' };
@@ -25,8 +27,9 @@ const view = (coef: Coef, state: 'hidden' | 'estimate' | 'revealed', mde: Estima
   runView(
     run,
     state,
-    { n: 200, df: 197, rowsLost: {}, coefs: [coef, { ...kept, term: 'x', ...why, hc3 }], binary: ['d1'], r2: 0.5, adjR2: 0.4, f: { kind: 'too-little-variation', unavailable: 'No F.' }, seType: 'HC1', mde },
+    { estimator: 'ols', n: 200, df: 197, rowsLost: {}, coefs: [coef, { ...kept, term: 'x', ...why, hc3 }], binary: ['d1'], r2: 0.5, adjR2: 0.4, f: { kind: 'too-little-variation', unavailable: 'No F.' }, seType: 'HC1', mde },
     new Set(['d1']),
+    [],
   );
 
 const shapes: [name: string, coef: Coef, before: object][] = [
@@ -52,6 +55,18 @@ describe('a coefficient before its look', () => {
       expect(view({ ...kept, ...why }, state, numbers).mde).toStrictEqual(numbers);
     }
   });
+});
+
+it('shows how many units or clusters the rows fall in, and what the SEs group them by, before the look (P2.2)', () => {
+  const clustered: EstimateResult = { estimator: '2sls', n: 200, df: 24, rowsLost: {}, coefs: [], binary: [], f: { kind: 'too-little-variation', unavailable: 'No F.' }, seType: 'cluster', clusterBy: 'firm', clusters: 25, mde: why };
+  for (const state of ['hidden', 'estimate', 'revealed'] as const) expect(runView(run, state, clustered, new Set(), [])).toMatchObject({ clusterBy: 'firm', clusters: 25 });
+});
+
+it('counts the rows a set of dummies lacks once, under the columns it was built from (5.2)', () => {
+  const dummies = (id: string, inputs: string[], names: string[]): TermRecipe => ({ id, name: id, kind: 'dummies', inputs, params: { dummies: names.map((name) => ({ id: name, name, values: inputs.map(() => name) })), base: inputs.map(() => 'base') } });
+  const recipes: TermRecipe[] = [dummies('a', ['year'], ['d81', 'd82']), dummies('b', ['region', 'sector'], ['ne', 'south']), { id: 'c', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }];
+  const result: EstimateResult = { estimator: 'ols', n: 190, df: 180, rowsLost: { lwage: 3, d81: 2, expersq: 1, d82: 2, ne: 5, south: 5 }, coefs: [], binary: [], f: { kind: 'too-little-variation', unavailable: 'No F.' }, seType: 'HC1', mde: why };
+  expect(Object.entries(runView(run, 'hidden', result, new Set(), recipes).rowsLost)).toEqual([['lwage', 3], ['year', 2], ['expersq', 1], ['region or sector', 5]]);
 });
 
 describe('a helper before its look', () => {

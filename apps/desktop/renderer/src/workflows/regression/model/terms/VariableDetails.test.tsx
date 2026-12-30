@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { READING } from '@ceteris/contracts/reading.test-util';
-import type { Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { addDataset, createProject } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../../ui/tips.testing';
 import * as store from './fake-state.test-util';
 import { VariableDetails, useVariableDetails } from './index';
 
@@ -28,6 +29,7 @@ const wage1: Dataset = {
   terms: [sq],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 const dataset = () => store.project().datasets[0];
 
@@ -78,6 +80,31 @@ describe('the variable details card', () => {
     fireEvent.pointerLeave(tenure, { pointerType: 'mouse' });
     act(() => { vi.advanceTimersByTime(300); });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('says under its numbers that a variable never changes within the panel’s unit, by the name the unit has now', async () => {
+    const project = createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' });
+    const rename: CleanBlock = { id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'person' } };
+    store.seed(addDataset(project, { dataset: { ...wage1, clean: [rename], panel: { unit: 'educ', time: null } }, now: '2026-12-13T10:00:00.000Z' }).project);
+    const asked: unknown[] = [];
+    let constant = true;
+    store.answer((type, payload) => {
+      if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+      asked.push(payload.unit);
+      return { columns: [{ kind: 'numeric', name: 'tenure', count: 526, missing: 0, mean: 5.104, sd: 7.224, min: 0, q1: 0, median: 2, q3: 7, max: 44, histogram: { edges: [], counts: [] }, unitConstant: constant }], correlations: { columns: [], matrix: [] }, scatter: [] };
+    });
+    const user = userEvent.setup();
+    const { unmount } = render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    const said = await screen.findByText(/Never changes within/);
+    expect(said.textContent).toBe('Never changes within person, so fixed effects can’t estimate it');
+    expect(asked).toEqual(['person']);
+    unmount();
+    constant = false;
+    render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    await screen.findByText('5.104');
+    expect(screen.queryByText(/Never changes within/)).toBeNull();
   });
 
   test('a press cancels the pending hover and opens nothing while the button is down; the release of a click opens it at once', () => {
@@ -171,6 +198,25 @@ describe('the variable details card', () => {
     expect(dataset()?.terms[0]?.inputs).toEqual(['job_tenure']);
   });
 
+  test('the Enter that ends an input method’s composition neither renames the variable nor saves its description', async () => {
+    const user = userEvent.setup();
+    render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    const fields = [
+      [screen.getByRole('textbox', { name: /^Name of tenure/ }), 'job_tenure'],
+      [screen.getByRole('textbox', { name: 'Description of tenure' }), 'years in the job'],
+    ] as const;
+    for (const [field, value] of fields) {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    }
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(dataset()?.clean).toEqual([]);
+    expect(dataset()?.meta.columns[1]?.description).toBeUndefined();
+    for (const [field] of fields) fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => { expect(dataset()?.clean).toHaveLength(1); });
+  });
+
   test('a built variable renames only its label, and a changed recipe is a new recipe with a name of its own', async () => {
     const user = userEvent.setup();
     render(<Tray />);
@@ -185,7 +231,7 @@ describe('the variable details card', () => {
     expect(dataset()?.clean).toEqual([]);
 
     await user.click(screen.getByRole('button', { name: 'Change the recipe' }));
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    await expectOff(screen.getByRole('button', { name: 'Save' }), 'Nothing has changed yet.');
     await user.click(screen.getByRole('radio', { name: 'Cube' }));
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'tenure_cu');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -236,7 +282,7 @@ describe('the variable details card', () => {
     render(<Tray />);
     await user.click(screen.getByRole('button', { name: 'tenursq' }));
     expect(screen.getByRole('button', { name: 'Change the recipe' })).toBeTruthy();
-    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'educ', regressors: ['sq_educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'educ', regressors: ['sq_educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
     store.seed({ ...store.project(), runs: [run] });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Change the recipe' })).toBeNull();

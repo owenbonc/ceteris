@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, ready, setUp, show, state, type Kit } from '../../workflows/regression/result/fake.test-util';
+import { MAIN, fakeBridge, hash, ready, setUp, show, state, type Kit } from '../../workflows/regression/result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -15,8 +16,8 @@ afterEach(cleanup);
 test('Escape closes Test the difference in one press while a tooltip shows, and only the list of a picker open in it', async () => {
   const { actions } = kit.store;
   const threadId = await ready(kit);
-  const { run: bigger } = await actions.estimate(threadId, MAIN);
-  const { run: smaller } = await actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] });
+  const { run: bigger } = await actions.estimate(threadId, draftOf(MAIN));
+  const { run: smaller } = await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
   const { Compare } = await import('./Compare');
   show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[bigger.id, smaller.id]} onClose={() => undefined} />);
   const user = userEvent.setup();
@@ -33,11 +34,68 @@ test('Escape closes Test the difference in one press while a tooltip shows, and 
   expect(builder()).toBeNull();
 });
 
-/** Three runs in a project opened again, so the engine has yet to give any of them. */
-async function reopened() {
+test('under clustered SEs the runs’ own few units show under their SE type, and a test of the difference that fewer identify in its own words (P2-6)', async () => {
   const { actions } = kit.store;
   const threadId = await ready(kit);
-  for (const regressors of [['educ'], ['educ', 'exper'], MAIN.regressors]) await actions.estimate(threadId, { ...MAIN, regressors });
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  state.clusters = 25;
+  state.identifyingUnits = 4;
+  const ran = async (regressors: string[], clusterBy: string) => (await actions.estimate(threadId, draftOf({ ...MAIN, regressors, se: 'cluster', clusterBy }))).run.id;
+  const runIds = [await ran(['educ', 'exper', 'tenure'], 'female'), await ran(['educ', 'exper'], 'female'), await ran(['educ', 'exper'], 'numdep')];
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={runIds} onClose={() => undefined} />);
+  const seTypes = async () => [...(await screen.findByRole('row', { name: /^SE type/ })).querySelectorAll('td')].map((td) => td.textContent);
+  expect(await seTypes()).toEqual(['clustered by female only 25 units', 'clustered by female only 25 units', 'clustered by numdep only 25 clusters']);
+  expect(screen.getByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+  await user.click(screen.getByRole('button', { name: /^Test Run \d+'s extra terms$/ }));
+  await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent.trim()).toBe('Only 4 units identify this term, so this clustered test tends to reject too often.'); });
+});
+
+test('an OLS run asked for under no panel and a pooled OLS one are told apart (P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  const { run: alone } = await actions.estimate(threadId, draftOf(MAIN));
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const { run: pooled } = await actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }));
+  const { run: alsoPooled } = await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
+  const { Compare } = await import('./Compare');
+  const shown = show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[alone.id, pooled.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  expect([...(screen.queryByRole('row', { name: /^Estimator/ })?.querySelectorAll('td') ?? [])].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS']);
+  shown.unmount();
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[pooled.id, alsoPooled.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  expect(screen.queryByRole('row', { name: /^Estimator/ })).toBeNull();
+});
+
+test.each(['fe', 're'] as const)('rule 5: a hidden %s run beside one looked at shows no estimate of the variable of interest and no R-squared (P2-8)', async (kind) => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const model = (regressors: string[]) => draftOf({ ...MAIN, regressors, estimator: { kind, unit: 'female' }, se: 'cluster', clusterBy: 'female' });
+  const { run: looked } = await actions.estimate(threadId, model(['educ', 'exper']));
+  await actions.lock(threadId, looked.id, []);
+  const { run: hidden } = await actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[looked.id, hidden.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  const [shownFit, hiddenFit] = row(/^R-squared \(within\)/);
+  expect(shownFit).toMatch(/^0\.\d{4}$/);
+  expect(hiddenFit).toBe('');
+  const [shownEstimate, hiddenEstimate] = row(/^educ/);
+  expect(shownEstimate).toMatch(/^\S+ ?\(\S+\)$/);
+  // The standard error alone, as before any look.
+  expect(hiddenEstimate).toMatch(/^\(\S+\)$/);
+});
+
+/** A project opened again, so the engine has yet to give any of its runs: these, or three made here. */
+async function reopened(made?: string) {
+  const { actions } = kit.store;
+  const threadId = made ?? (await ready(kit));
+  if (!made) for (const regressors of [['educ'], ['educ', 'exper'], MAIN.regressors]) await actions.estimate(threadId, draftOf({ ...MAIN, regressors }));
   await actions.closeProject();
   if (!state.written) throw new Error('not written');
   state.opens = { project: state.written, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
@@ -80,6 +138,118 @@ test('a run the engine gives no answer for costs its own column alone: its reaso
   expect(screen.queryByText(/No answer came/)).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('table').closest('section'));
   expect(asks).toHaveBeenCalledTimes(3);
+});
+
+test('a fixed effects run that gets no answer costs its own column alone: the pooled and 2SLS runs beside it keep their estimator, SE type and few units (5.10, P2.2, P2.3)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  state.clusters = 25;
+  const regressors = ['educ', 'exper'];
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: 'fe', unit: 'female' }, se: 'cluster', clusterBy: 'female' }));
+  // The runs since call the variable of interest by another name.
+  await actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+  state.focus = 'schooling';
+  regressors[0] = 'schooling';
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, se: 'cluster', clusterBy: 'numdep' }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: '2sls', endogenous: 'schooling', instruments: ['tenure'] }, se: 'cluster', clusterBy: 'female' }));
+  const { compare } = await reopened(threadId);
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (spec.estimator.kind === 'fe') throw error; return false; };
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2', 'Run 3']); });
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  expect(screen.getByText('Run 1: No answer came.')).toBeTruthy();
+  expect(document.querySelector('.res-focus')?.textContent).toMatch(/^schooling/);
+  expect(row(/^Estimator/)).toEqual(['Pooled OLS', '2SLS']);
+  expect(row(/^SE type/)).toEqual(['clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
+  expect(screen.queryByRole('row', { name: /^R-squared \(within\)/ })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+  expect(screen.getByRole('dialog', { name: 'Test the difference' }).textContent).toContain('The runs use different estimators (pooled OLS and 2SLS)');
+  await user.keyboard('{Escape}');
+
+  state.refuses = () => false;
+  await user.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  expect(row(/^Estimator/)).toEqual(['Fixed effects', 'Pooled OLS', '2SLS']);
+  expect(row(/^SE type/)).toEqual(['clustered by female only 25 units', 'clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
+  expect(row(/^R-squared \(within\)/)[2]).toBe('none for 2SLS');
+});
+
+test('each variable has one row whatever a Rename made of its name, and one that took another’s name keeps its own (5.10)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'tenure'] }));
+  const rename = (from: string, to: string) => ({ id: `${from}-${to}`, enabled: true, kind: 'rename' as const, params: { from, to } });
+  await actions.changeClean(hash, () => [rename('exper', 'years'), rename('tenure', 'exper')]);
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  const table = screen.getByRole('table');
+  const filled = [...table.querySelectorAll('.res-focus, tbody tr')].map((tr) => [tr.querySelector('th')?.getAttribute('aria-label'), ...[...tr.querySelectorAll('td')].map((td) => td.textContent !== '')]);
+  expect(filled).toEqual([['educ', true, true], ['exper', true, false], ['tenure / exper', true, true], ['constant', true, true]]);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Test the difference' }));
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Test Run 1\'s extra terms' }));
+  await waitFor(() => { expect(state.asked.filter((a) => a.type === 'runTest').map((a) => a.payload.test)).toMatchObject([{ kind: 'nested', against: { spec: { regressors: ['educ', 'tenure'] }, renamed: [{ name: 'tenure', was: 'exper' }] } }]); });
+});
+
+test('the constant stays last and on its own row, also beside a variable called const since (5.10)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'tenure'] }));
+  await actions.changeClean(hash, () => [{ id: 'c', enabled: true, kind: 'rename', params: { from: 'exper', to: 'const' } }]);
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect([...screen.getByRole('table').querySelectorAll('tbody th')].map((th) => th.getAttribute('aria-label'))).toEqual(['exper', 'tenure', 'constant']);
+});
+
+test('2SLS runs each name their instruments and what they stand in for, and have no R-squared row to leave empty (5.10, P2.3)', async () => {
+  const threadId = await ready(kit);
+  const twoStage = (endogenous: string, instruments: string[]) => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous, instruments } }));
+  await twoStage('educ', ['tenure']);
+  await twoStage('exper', ['tenure', 'female']);
+  const { compare } = await reopened(threadId);
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  const shown = compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect(row(/^Instruments/)).toEqual(['tenure for educ', 'tenure, female for exper']);
+  expect(screen.queryByRole('row', { name: /^R-squared/ })).toBeNull();
+  shown.unmount();
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  expect(row(/^Instruments/)).toEqual(['tenure for educ', 'tenure, female for exper', '']);
+  // The OLS run's waits for its look (rule 5); a 2SLS run has none to wait for.
+  expect(row(/^R-squared/)).toEqual(['none for 2SLS', 'none for 2SLS', '']);
+});
+
+test('each run’s R-squared stands only in its own estimator’s row once looked at, and no Instruments row without a 2SLS run (5.10, P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  for (const spec of [{ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: 'fe', unit: 'female' }, se: 'cluster', clusterBy: 'female' }, { ...MAIN, regressors: ['educ', 'exper'] }] as const) {
+    const { run } = await actions.estimate(threadId, draftOf({ ...spec, regressors: [...spec.regressors] }));
+    await actions.lock(threadId, run.id, []);
+  }
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  const filled = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => /^0\.\d+$/.test(td.textContent));
+  expect(filled(/^R-squared(?! \(within\))/)).toEqual([false, true]);
+  expect(filled(/^R-squared \(within\)/)).toEqual([true, false]);
+  expect(screen.queryByRole('row', { name: /^Instruments/ })).toBeNull();
+});
+
+test('a 2SLS run whose instruments are weak says so under its SE type, and one line says what that means (P2.3)', async () => {
+  const threadId = await ready(kit);
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  state.firstF = 6.32;
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] } }));
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect([...screen.getByRole('row', { name: /^SE type/ }).querySelectorAll('td')].map((td) => td.textContent)).toEqual(['HC1', 'HC1 weak instruments']);
+  expect(screen.getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
 });
 
 test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {
@@ -131,6 +301,7 @@ test('with no run answered there is no table to copy or expand, and a comparison
   expect(screen.queryByRole('button', { name: /Copy table|Expand/ })).toBeNull();
   const retry = screen.getByRole('button', { name: 'Retry the runs that got no answer' });
   fireEvent.click(retry);
+  expect(screen.getByRole('button', { name: 'Asking…' })).toBe(retry);
   await waitFor(() => { expect(retry.textContent).toBe('Retry'); });
   step.unmount();
 

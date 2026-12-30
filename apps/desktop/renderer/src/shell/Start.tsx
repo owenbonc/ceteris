@@ -8,6 +8,7 @@ import { Button, IconButton, Tip, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { clock } from '../ui/format';
 import { Icon } from '../ui/icons';
+import { isEnter, isEscape } from '../ui/keys';
 import { Menu, MenuChoices, MenuItem, MenuSeparator } from '../ui/menu';
 import { useDraft, usePlaceKey } from '../ui/place';
 import { attempt } from '../ui/failure';
@@ -166,7 +167,7 @@ export function Start({ groupId }: { groupId: string | null }) {
               autoFocus
               onChange={(event) => { setQuestion(event.target.value); }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                if (isEnter(event) && !event.shiftKey) {
                   event.preventDefault();
                   void start(file && { file });
                 }
@@ -253,9 +254,9 @@ export function PickDataset({ thread }: { thread: Thread }) {
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus
             onKeyDown={(event) => {
-              if (event.key === 'Escape' || event.key === 'Enter') event.preventDefault();
-              if (event.key === 'Escape') stopEditing();
-              if (event.key === 'Enter' && event.currentTarget.value.trim()) {
+              if (isEscape(event) || isEnter(event)) event.preventDefault();
+              if (isEscape(event)) stopEditing();
+              if (isEnter(event) && event.currentTarget.value.trim()) {
                 const text = event.currentTarget.value.trim();
                 stopEditing();
                 attempt(actions.editEstimand(thread.id, { text }));

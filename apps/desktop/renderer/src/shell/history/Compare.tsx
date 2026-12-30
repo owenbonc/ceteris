@@ -1,8 +1,9 @@
 // Compare (5.10): up to four runs side by side in one regression table, each showing only what its view carries, so a
 // run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
-import type { Run, RunView, TestView } from '@ceteris/contracts';
+import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
+import { datasetOf, nameNow, nestedTest } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -13,8 +14,9 @@ import { focusPart } from '../../ui/focus';
 import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEscape } from '../../ui/keys';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, noSeReasons, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
 import { difference, focusName } from './runs';
 
@@ -81,11 +83,11 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       {run.lookedAt && <Icon name="eye" small />}
     </>
   );
+  // Each variable under its name today, which no other has, whatever each run called it.
+  const dataset = datasetOf(project, thread.dataset ?? '');
   const table = (precision: Precision) => (
     <ResultsTable
-      runs={shown.map((s) => s.view)}
-      focus={shown.map((s) => focusName(project, thread, s.run))}
-      titles={shown.map((s) => title(s.run))}
+      columns={shown.map(({ run, view }) => ({ run, view, focus: focusName(project, thread, run), title: title(run), variable: nameNow(project, dataset, run) }))}
       precision={precision}
     />
   );
@@ -148,7 +150,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
             {reasons}
             <Button
               variant="quiet"
-              aria-label="Retry the runs that got no answer"
+              aria-label={asking ? undefined : 'Retry the runs that got no answer'}
               aria-disabled={asking}
               onClick={(event) => {
                 if (asking) return;
@@ -164,6 +166,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       </div>
       {testing && (
         <Difference
+          project={project}
           runs={shown.map((s) => s.run)}
           views={views}
           number={number}
@@ -180,7 +183,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
 }
 
 /** The floating builder for Test the difference: it takes focus, Escape or Close leaves it, and focus returns to what opened it. */
-function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
+function Difference({ project, runs, views, number, onClose }: { project: Project; runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -197,7 +200,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
   const runA = runs.find((r) => r.id === a);
   const runB = runs.find((r) => r.id === b);
   const options = runs.map((run) => ({ value: run.id, label: `Run ${String(number(run))}` }));
-  const pair = runA && runB && difference(runA, runB);
+  const pair = runA && runB && difference(project, runA, runB);
 
   let body;
   if (!pair) body = <span className="muted">Pick two of the runs shown.</span>;
@@ -208,10 +211,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
     const key = `${a}:${b}:${bigger.lookedAt ?? ''}`;
     const nBig = views.get(bigger.id)?.n;
     const nSmall = views.get(smaller.id)?.n;
-    const test = {
-      kind: 'nested' as const,
-      against: { runId: smaller.id, spec: smaller.spec, pipelineHash: smaller.pipelineHash, recipeHash: smaller.recipeHash },
-    };
+    const test = nestedTest(project, bigger, smaller);
     const done = result?.key === key ? result.view : null;
     body = (
       <>
@@ -241,7 +241,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
             needs one sample.
           </span>
         )}
-        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} />}
+        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} run={bigger} binary={new Set(views.get(bigger.id)?.binary)} />}
         {done?.state === 'withheld' && (
           <span className="muted">
             It tests the variable of interest&rsquo;s terms, so it shows once Run {number(bigger)} is looked at <InfoLink entry="lockrule" />
@@ -258,7 +258,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (isEscape(e)) {
           e.stopPropagation();
           onClose();
         }

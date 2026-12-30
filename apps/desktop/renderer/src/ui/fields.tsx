@@ -3,7 +3,7 @@
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
 import { Select as Base } from '@base-ui/react/select';
-import { useId, type ComponentProps, type ReactNode } from 'react';
+import { useId, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { cx } from './buttons';
 import { Icon } from './icons';
 import { Cut } from './name';
@@ -22,6 +22,7 @@ export function Select<T extends string>({
   options,
   placeholder = 'Choose',
   disabled,
+  ref,
 }: {
   label: string;
   value: T | null;
@@ -29,6 +30,7 @@ export function Select<T extends string>({
   options: Option<T>[];
   placeholder?: string;
   disabled?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const chosen = options.find((option) => option.value === value)?.label;
   return (
@@ -40,7 +42,7 @@ export function Select<T extends string>({
         if (next !== null) onChange(next);
       }}
     >
-      <Base.Trigger className="select" aria-label={label} title={chosen}>
+      <Base.Trigger ref={ref} className="select" aria-label={label} title={chosen}>
         <Base.Value className="nm" placeholder={placeholder}>
           {chosen === undefined ? null : <Cut name={chosen} among={options.map((option) => option.label)} />}
         </Base.Value>

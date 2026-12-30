@@ -8,8 +8,8 @@ import pandas as pd
 
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
-from .io import cell
-from .regression.wald import scaled
+from .io import cell, dates_of, iso_dates
+from .regression.least_squares import scaled
 
 EPS = np.finfo(float).eps
 
@@ -56,10 +56,15 @@ def _of_whole_rows(columns: np.ndarray) -> np.ndarray:
         # The first mean's rounding is most of what a level far above a column's spread leaves in a product.
         centered -= centered.mean(axis=0)
         sizes = np.where(near.min(axis=0) < near.max(axis=0), np.linalg.norm(centered, axis=0), np.nan)
-        matrix = centered.T @ centered / np.outer(sizes, sizes)
-        rounding = 8 * EPS * np.linalg.norm(near, axis=0) / sizes
-        least = np.minimum(np.add.outer(rounding, rounding), 1e-5 / math.sqrt(len(near)))
-        matrix[np.abs(matrix) <= least] = 0
+        return of_centered(centered, sizes, np.linalg.norm(near, axis=0))
+
+
+def of_centered(centered: np.ndarray, sizes: np.ndarray, before: np.ndarray) -> np.ndarray:
+    """correlations of columns whose means are out already, from their norms now and before anything was taken out."""
+    matrix = centered.T @ centered / np.outer(sizes, sizes)
+    rounding = 8 * EPS * before / sizes
+    least = np.minimum(np.add.outer(rounding, rounding), 1e-5 / math.sqrt(len(centered)))
+    matrix[np.abs(matrix) <= least] = 0
     return np.clip(matrix, -1, 1)
 
 
@@ -67,11 +72,14 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     values = column(frame, name)
     counts = {"name": name, "count": int(values.notna().sum()), "missing": int(values.isna().sum())}
     if kind == "categorical":
+        found = values.value_counts()
+        if (dates := dates_of(values)) is not None:
+            # A date written two ways is one category, written as it most often is.
+            written = pd.Series(found.index, iso_dates(found.index))
+            found = dates.value_counts()
+            found.index = written[~written.index.duplicated()][found.index]
         frequencies = [
-            {"value": cell(value), "count": int(n), "share": float(share)}
-            for (value, n), share in zip(
-                values.value_counts().items(), values.value_counts(normalize=True), strict=True
-            )
+            {"value": cell(value), "count": int(n), "share": float(n / counts["count"])} for value, n in found.items()
         ]
         return {"kind": "categorical", **counts, "frequencies": frequencies}
     if kind not in ("numeric", "log", "binary"):

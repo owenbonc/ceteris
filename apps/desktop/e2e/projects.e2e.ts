@@ -32,17 +32,18 @@ const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}
 function story() {
   const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, reading: READING, columns: [] };
   const added = addDataset(createProject({ id: 'e2e', name: 'Synthetic wages', track: 'data-first', now: at(0) }), {
-    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at(2) });
-  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 4, now: at(3) });
   return { project: recorded.project, entries: [...added.entries, ...created.entries, ...recorded.entries] };
 }
 
 const results: RunResults = {
   result: {
+    estimator: 'ols',
     n: 4,
     df: 2,
     rowsLost: {},
@@ -78,13 +79,13 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
 
   const file = path.join(dir, 'synthetic.ctrs');
   await saveTo(file);
-  expect(await invoke('project:save', { projectId: 'e2e', as: false, analysis: 'import statsmodels\n', versions })).toEqual({ path: file, projectId: 'e2e' });
+  expect(await invoke('project:save', { projectId: 'e2e', as: false, analysis: { python: 'import statsmodels\n', helper: '', stata: '' }, versions })).toEqual({ path: file, projectId: 'e2e' });
   const files = unzipSync(await readFile(file));
   expect(files[`data/${hash}/synthetic.csv`]).toEqual(csv);
   expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
   expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
-  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   expect(await invoke('project:recoverable')).toEqual([]);
   expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
   expect(await invoke('project:recent')).toMatchObject([{ id: 'e2e', path: file, name: 'Synthetic wages' }]);
@@ -105,7 +106,7 @@ test('after the app is killed, the working copy is offered and restores with eve
 
 test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
-  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   // Opened as a double-click opens it; main takes the session's entries once it is open.
   await support.openFile(ceteris, file);
   const look: LogEntry = { type: 'look', at: at(10), runId: 'A', threadId: 't1' };
@@ -125,7 +126,7 @@ test('quitting closes the open project: its file gets the session’s log and th
 test('a double-clicked .ctrs opens in the one running app, and a file that isn’t a project opens nothing and says so', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
   const userData = path.join(dir, 'user-data');
-  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   await ceteris.close();
   const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
   const opened = () => sidebar().locator('.sess[aria-expanded]');
@@ -171,14 +172,14 @@ test('files asked to open back to back open one at a time: the last is open and 
   for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
     const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, reading: READING, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
-    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
     await invoke('project:create', { project, groupId: null, entries: [] });
     await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
     await invoke('project:appendLog', { projectId: id, entries: added.entries });
     await invoke('project:write', { project: added.project });
     await saveTo(files[id]);
-    await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+    await invoke('project:close', { projectId: id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   }
 
   // The second arrives while the first loads; then, with Beta open, while the first closes it.

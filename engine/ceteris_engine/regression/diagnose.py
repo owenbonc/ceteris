@@ -12,12 +12,15 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from ..summary import correlations
+from .added_terms import lm_statistic, white_regressors, with_powers
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import CORRECT, REFIT, corrected, lm_statistic, ols, over, passes, scaled, white_regressors, with_powers
+from .least_squares import CORRECT, REFIT, Ols, corrected, ols, over, passes, scaled
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
+# From this many rows classical SEs' tests rest on large-sample results; under it, without HC3, on normality (P2.1).
+ASYMPTOTIC = 250
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
 
@@ -54,8 +57,11 @@ _SAYS = {
 }
 
 
-def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bool) -> str:
-    """hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
+def diagnostic_reading(
+    kind: DiagnosticTest, verdict: Conclusion, n: int, groups: np.ndarray | None, se: str, hc3: bool
+) -> str:
+    """groups: each row's cluster, under cluster SEs. hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on
+    are robust whatever the model's type."""
     says, rejects = _SAYS[kind], verdict.rejects
     reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
     reading += f"{says.rejected if rejects else says.passed}.{verdict.borderline}"
@@ -70,14 +76,17 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
         else:
             reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
-        if hc3:
-            reading += f" With the HC3 SEs the conclusion follows and {n:,} rows,"
-            reading += " inference rests on large-sample results"
-        elif se != "classical":
-            reading += f" With robust SEs and {n:,} rows, inference rests on large-sample results"
+        if se == "classical" and not hc3 and n < ASYMPTOTIC:
+            reading += f" With classical SEs and {n:,} rows, the t and F tests rest on normality."
         else:
-            reading += f" With {n:,} rows, inference rests on large-sample results"
-        reading += ", not on normality."
+            size = f"{n:,} rows"
+            if hc3:
+                size = f"the HC3 SEs the conclusion follows and {size}"
+            elif se == "cluster":
+                size = f"clustered SEs and {int(groups.max()) + 1:,} clusters"
+            elif se != "classical":
+                size = f"robust SEs and {size}"
+            reading += f" With {size}, inference rests on large-sample results, not on normality."
     if rejects and n >= LARGE:
         reading += f" With {n:,} rows, tests reject departures too small to matter, so judge the size from the plot."
     if not rejects and n < FEW:
@@ -95,6 +104,7 @@ def _reset(s: Sample, se: str, hc3: bool) -> dict:
     return {
         **wald(model, powers, test="reset"),
         "classical": wald(classical, powers, test="reset"),
+        **({"identifyingUnits": None} if se == "cluster" else {}),
         **({"hc3": wald(classical._replace(se="HC3"), powers, test="reset")} if hc3 else {}),
     }
 
@@ -125,12 +135,39 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     return {
         "test": kind,
         **result,
-        "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3),
+        "reading": diagnostic_reading(kind, verdict, len(s.endog), s.groups, spec["se"], hc3),
         "conclusion": verdict.verdict(),
     }
 
 
-def _vifs(x: np.ndarray) -> np.ndarray:
+def closest_pairs(terms: list[str], correlation: np.ndarray) -> list[dict]:
+    """The most correlated pairs of regressors, largest first."""
+    pairs = [(a, b, float(correlation[i, j])) for i, a in enumerate(terms) for j, b in enumerate(terms) if i < j]
+    return [
+        {"terms": [a, b], "correlation": r} for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
+    ]
+
+
+def residual_plots(rows: pd.Index, fitted: np.ndarray, fit: Ols) -> dict:
+    """What an estimator without leverage gives Check: fit's residuals against the fitted values, in the data's units,
+    their skewness and kurtosis, and the Q-Q points of the residuals in standard deviations."""
+    _, _, skewness, kurtosis = jarque_bera(fit.residuals)
+    qq = ProbPlot(fit.residuals / np.sqrt(fit.variance))
+    return {
+        "rows": rows.tolist(),
+        "fitted": fitted.tolist(),
+        "residuals": np.ldexp(fit.residuals, fit.unit).tolist(),
+        "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
+        "skewness": float(skewness),
+        "kurtosis": float(kurtosis),
+    }
+
+
+def vif_table(terms: list[str], vifs: np.ndarray) -> list[dict]:
+    return [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in zip(terms, vifs.tolist(), strict=True)]
+
+
+def inflation(x: np.ndarray) -> np.ndarray:
     """How many times larger the regressors' correlation makes each slope's variance. x: the constant first."""
     triangle, *_ = standardized(x)
     inverse = solve_triangular(triangle, np.eye(len(triangle)))
@@ -247,9 +284,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    correlation = correlations(fit.x[:, 1:])
-    pairs = [(a, b, float(correlation[i, j])) for i, a in enumerate(terms) for j, b in enumerate(terms) if i < j]
-    vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
         "fitted": np.ldexp(fit.fitted, fit.unit).tolist(),
@@ -261,10 +295,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
-        "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
-        "pairs": [
-            {"terms": [a, b], "correlation": r}
-            for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
-        ],
+        "vif": vif_table(terms, inflation(fit.x)),
+        "pairs": closest_pairs(terms, correlations(fit.x[:, 1:])),
         **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

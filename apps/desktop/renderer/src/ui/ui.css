@@ -10,10 +10,12 @@
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
+  vertical-align: -3px;
 }
 .icon-sm {
   width: 15px;
   height: 15px;
+  vertical-align: -2px;
   /* Drawn smaller, a 1.75 stroke looks thinner; 2.1 keeps the line the same weight as the 18px icons'. */
   stroke-width: 2.1;
 }
@@ -36,7 +38,7 @@
     scale var(--dur-press) var(--ease-out),
     filter var(--dur-hover);
 }
-.btn:hover:not(:disabled, [aria-disabled='true']) {
+.btn:hover:not([aria-disabled='true']) {
   border-color: var(--ink-2);
 }
 .btn-primary {
@@ -44,7 +46,7 @@
   border-color: transparent;
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled, [aria-disabled='true']) {
+.btn-primary:hover:not([aria-disabled='true']) {
   border-color: transparent;
   filter: saturate(1.25) brightness(0.97);
 }
@@ -52,23 +54,22 @@
   border-color: transparent;
   background: transparent;
 }
-.btn-quiet:hover:not(:disabled, [aria-disabled='true']) {
+.btn-quiet:hover:not([aria-disabled='true']) {
   border-color: transparent;
   background: var(--hover);
 }
 .btn-danger {
   color: var(--bad);
 }
-.btn-danger:hover:not(:disabled, [aria-disabled='true']) {
+.btn-danger:hover:not([aria-disabled='true']) {
   border-color: var(--bad);
 }
-/* aria-disabled: a button busy with its own press keeps the focus it holds. */
-.btn:disabled,
+/* aria-disabled: a control that is off, or busy with its own press, keeps the focus it holds. */
 .btn[aria-disabled='true'],
 .ib:disabled,
 .ib[aria-disabled='true'],
-.chip-button:disabled,
-.chip-button[aria-disabled='true'] {
+.chip-button[aria-disabled='true'],
+.tick-box > [aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
 }
@@ -122,9 +123,9 @@
   background: var(--surface);
   border-color: var(--ink-2);
 }
-.btn:active:not(:disabled, [aria-disabled='true']),
+.btn:active:not([aria-disabled='true']),
 .ib:active:not(:disabled, [aria-disabled='true']),
-.chip-button:active:not(:disabled, [aria-disabled='true']) {
+.chip-button:active:not([aria-disabled='true']) {
   scale: 0.97;
 }
 
@@ -208,6 +209,18 @@
   min-width: 0;
   overflow-wrap: break-word;
 }
+/* A title's quieter second part goes under the first where they don't fit side by side, with no indent. */
+.card-title:has(> .title-more) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+}
+.title-more {
+  min-width: 0;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
 .card-actions {
   margin-left: auto;
   display: flex;
@@ -262,7 +275,7 @@
     border-color var(--dur-hover),
     scale var(--dur-press) var(--ease-out);
 }
-.chip-button:hover:not(:disabled, [aria-disabled='true']),
+.chip-button:hover:not([aria-disabled='true']),
 .chip-choice:hover {
   border-color: var(--ink-2);
 }
@@ -312,6 +325,9 @@
 }
 .status-not-checked {
   color: var(--nc);
+}
+.status-handled {
+  color: var(--ink-2);
 }
 .legend {
   display: flex;
@@ -798,7 +814,7 @@ dl.rule dd {
 .tbl :is(th, td):first-child {
   padding-left: 0;
 }
-.tbl tr:last-child td {
+.tbl tr:last-child > :where(td, th[scope='row']) {
   border-bottom: 0;
 }
 /* A name cut to its place: the part that tells it from the others stays, and the letters around it go. */
@@ -827,9 +843,12 @@ dl.rule dd {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* in a sentence it leaves room on its line for the mark after it */
+/* in a sentence it sits on its line, and leaves room there for the mark after it */
 .name-in-words > .cut {
   max-width: calc(100% - 1em);
+  vertical-align: baseline;
+  /* Unlike hidden, clip leaves a wrapped name its baseline. */
+  overflow: clip;
 }
 /* words on one line: a name gives up its letters first, and long words still leave it some room */
 .line {
@@ -934,7 +953,7 @@ dl.rule dd {
   min-width: max(var(--anchor-width), 160px);
 }
 /* A list of names wraps them, so no two read alike and it never scrolls sideways. */
-.select-menu .menu-text {
+.menu-text {
   overflow-wrap: anywhere;
 }
 /* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */

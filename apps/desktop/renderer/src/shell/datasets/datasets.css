@@ -26,6 +26,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* What takes focus going up stops under the pinned headings. */
+  scroll-padding-top: 41px;
   padding: 0 18px;
 }
 .ds-scroll .tbl th {
@@ -36,9 +38,13 @@
 }
 
 /* ---------- Data ---------- */
+/* What a panel needs saying takes its own room above the table, and the step scrolls when that is more than fits. */
 .ds-vars {
   flex: 1.35 1 0;
-  min-height: 260px;
+  min-height: min-content;
+}
+.ds-vars > .ds-scroll {
+  flex: 1 0 174px;
 }
 .ds-preview {
   flex: 1 1 0;
@@ -74,6 +80,47 @@
   flex: 1;
   min-width: 0;
 }
+.ds-rowsare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-size: var(--text-sm);
+}
+.ds-rowsline,
+.ds-suggest,
+.ds-rowsnote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+.ds-rowspick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.ds-rowsline > b {
+  font-weight: 600;
+}
+.ds-rowsnote > span {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ds-rowsnote > .icon {
+  flex: none;
+  color: var(--amber);
+}
+.tbl.ds-perunit th:first-child {
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .ds-source .ds-firstrow {
   flex: none;
   width: 72px;
@@ -94,10 +141,7 @@
 .ds-vars:has(.ds-notes) {
   min-height: 340px;
 }
-.ds-suggest {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+.ds-notes .ds-suggest {
   gap: 6px var(--space-3);
 }
 .ds-flag {
@@ -257,9 +301,6 @@
 .ds-loading .ds-preview {
   flex: 1;
 }
-.ds-loading .card-actions .icon {
-  vertical-align: -2px;
-}
 
 /* ---------- the rows grid ---------- */
 .grid-scroll {
@@ -355,10 +396,9 @@
   display: block;
   max-width: 10rem;
 }
-/* A whole number keeps the place of the 3 decimals it doesn't show. */
-.su-whole::after {
-  content: '.000';
-  visibility: hidden;
+.su-within {
+  display: block;
+  overflow-wrap: anywhere;
 }
 th > .su-name {
   max-width: 6.5rem;

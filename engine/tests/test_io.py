@@ -14,8 +14,10 @@ import pandas as pd
 import pytest
 import python_calamine
 import wooldridge
+from conftest import COMMAS
 
-from ceteris_engine import EngineError, io, protocol
+from ceteris_engine import EngineError, column_recipes, io, protocol
+from ceteris_engine.column_recipes import _blurred_step, _step, column_meta
 from ceteris_engine.contracts import Table
 
 
@@ -94,7 +96,7 @@ def dta(frame: pd.DataFrame, labels: dict[str, str], **options) -> bytes:
 
 
 def kinds(table: Table) -> dict[str, str]:
-    return {column["name"]: column["kind"] for column in io.column_meta(table)}
+    return {column["name"]: column["kind"] for column in column_meta(table)}
 
 
 MISSING_LIKE = ["None", "NA", "N/A", "null", "."]
@@ -125,19 +127,19 @@ def test_a_column_s_kind_and_recipe_come_from_every_row_not_the_first_ones():
     late = np.r_[np.zeros(2_000), np.arange(1, 1_001)]
     frame = pd.DataFrame({"late": late, "nearly": late >= 999, "flag": late > 0, "code": np.minimum(late, 60)})
     frame = frame.astype(float).assign(nearly=lambda d: d.nearly * 2, is_ten=lambda d: (d.code == 10).astype(float))
-    meta = {column["name"]: column for column in io.column_meta(Table(frame, {}, {}))}
+    meta = {column["name"]: column for column in column_meta(Table(frame, {}, {}))}
     assert [meta[name]["kind"] for name in frame] == ["numeric", "numeric", "binary", "numeric", "binary"]
     # A code of more than 50 values is no category, so none of its values makes a dummy.
     assert "recipe" not in meta["is_ten"]
     few = frame.assign(code=np.minimum(late, 40))
-    meta = {column["name"]: column for column in io.column_meta(Table(few, {}, {}))}
+    meta = {column["name"]: column for column in column_meta(Table(few, {}, {}))}
     assert meta["is_ten"]["recipe"] == {"kind": "dummies", "inputs": ["code"], "params": {"values": [10.0]}}
 
 
 def test_a_dummy_is_named_for_a_code_of_up_to_50_values_on_every_row_and_never_for_a_date():
     def recipe(source: list) -> dict | None:
         frame = pd.DataFrame({"code": source, "hit": [float(value == source[0]) for value in source]})
-        return io.column_meta(Table(frame, {}, {}))[1].get("recipe")
+        return column_meta(Table(frame, {}, {}))[1].get("recipe")
 
     assert recipe([float(i % 50) for i in range(2_000)])["inputs"] == ["code"]
     # The first 1,000 rows hold 50 values and those below one more.
@@ -180,6 +182,21 @@ def test_each_value_is_read_under_its_own_column_whatever_separates_them(text, e
     frame = io.read_file(data, "csv").frame
     assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
     assert frame.index.tolist() == [0, 1]
+
+
+@pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+def test_a_csv_s_separator_and_encoding_are_kept_with_its_reading(separator, encoding):
+    text = "name,Löhne\nJürgen,1\nAnn,2\n".replace(",", separator)
+    read = {"separator": separator, "encoding": "utf-8-sig" if encoding == "utf-8" else encoding}
+    assert io.read_file(text.encode(encoding), "csv").reading["csv"] == read
+
+
+def test_only_a_csv_has_a_separator_and_an_encoding():
+    frame = pd.DataFrame({"a": [1.0, 2.0]})
+    assert io.read_file(xlsx([["a"], [1]]), "xlsx").reading["csv"] is None
+    assert io.read_file(XLS.read_bytes(), "xls").reading["csv"] is None
+    assert io.read_file(dta(frame, {}), "dta").reading["csv"] is None
 
 
 def test_a_comma_file_keeps_its_commas_whatever_else_its_names_and_values_hold():
@@ -441,6 +458,27 @@ def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_fi
     assert frame.to_dict("list") == {"wage": [3.5], "note": ["a;b;c"]}
 
 
+@pytest.mark.parametrize("first_row", [None, 3])
+def test_a_row_of_commas_over_a_file_of_semicolons_is_refused_whatever_first_data_row_is_kept(first_row):
+    with pytest.raises(EngineError, match="could be split at its semicolons or at its commas"):
+        io.read_file(b",,,\na;b\n1;2\n", "csv", first_row=first_row)
+
+
+# Rows can have a comma to spare at their end.
+@pytest.mark.parametrize("end", [b"", b","])
+def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_values_hold(end):
+    data = b"\n".join((b",,", b"name,pay,educ", b"Ann; Bob,12.5,16" + end, b"Cy; Di,9.5,12" + end))
+    for first_row in (None, 3):
+        frame = io.read_file(data, "csv", first_row=first_row).frame
+        assert list(frame) == ["name", "pay", "educ"]
+        assert frame["educ"].tolist() == [16, 12]
+
+
+def test_a_first_data_row_the_user_sets_decides_the_separator_whatever_a_title_holds():
+    frame = io.read_file(b"Survey, 2020\nBonn, Koeln\nwage;educ\n3.5;12\n4;13\n", "csv", first_row=4).frame
+    assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
+
+
 def test_a_cell_too_long_for_the_separator_check_still_loads():
     frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
     assert frame["note"].str.len().tolist() == [200_000]
@@ -449,7 +487,7 @@ def test_a_cell_too_long_for_the_separator_check_still_loads():
 @pytest.mark.parametrize("second", ["2020-07-31T10:00:00+02:00", "2020-07-31T10:00:00"])
 def test_times_from_different_zones_load_as_dates(second):
     table = io.read_file(f"at\n2020-01-31T10:00:00+01:00\n{second}\n".encode(), "csv")
-    assert [c["kind"] for c in io.column_meta(table)] == ["date"]
+    assert [c["kind"] for c in column_meta(table)] == ["date"]
 
 
 def test_a_long_csv_s_mixed_column_is_text_on_every_row():
@@ -512,7 +550,7 @@ def test_a_file_that_is_not_that_format_is_refused_by_name_with_the_parsers_deta
         (io.pd, "read_csv", MemoryError("Unable to allocate 288. MiB")),
         # How pandas' C tokenizer reports it.
         (io.pd, "read_csv", pd.errors.ParserError("Error tokenizing data. C error: out of memory")),
-        (io, "column_meta", MemoryError()),
+        (column_recipes, "column_meta", MemoryError()),
     ],
 )
 def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large(monkeypatch, module, step, error):
@@ -525,7 +563,10 @@ def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large
         "kind": "unreadable-file",
         "message": "wages.csv is too large for the engine's memory. Try a file with fewer rows or columns.",
     }
-    held = ask("compareRows", {"a": hashlib.sha256(data).hexdigest(), "b": "x", "firstRows": [2, 2]})
+    held = ask(
+        "compareRows",
+        {side: {"dataset": hashlib.sha256(data).hexdigest(), "firstRow": 2, "csv": COMMAS} for side in "ab"},
+    )
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -576,7 +617,10 @@ def test_an_empty_workbook_adds_nothing_to_the_engine():
     refused = {"kind": "unreadable-file", "message": "The workbook's first sheet is empty."}
     answer = ask("loadDataset", {"name": "empty.xlsx", "format": "xlsx"}, empty)
     assert answer == {"id": "r1", "ok": False, "error": refused}
-    held = ask("compareRows", {"a": hashlib.sha256(empty).hexdigest(), "b": "x", "firstRows": [2, 2]})
+    held = ask(
+        "compareRows",
+        {side: {"dataset": hashlib.sha256(empty).hexdigest(), "firstRow": 2, "csv": None} for side in "ab"},
+    )
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -986,7 +1030,7 @@ def test_a_file_kept_from_one_first_row_never_answers_for_another():
         return ask("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": first_row}, data)["result"]
 
     def built(first_row: int) -> dict:
-        payload = {"dataset": titled["hash"], "firstRow": first_row, "clean": [], "terms": []}
+        payload = {"dataset": titled["hash"], "firstRow": first_row, "csv": COMMAS, "clean": [], "terms": []}
         return ask("applyPipeline", payload)
 
     titled = load(3)
@@ -1003,18 +1047,150 @@ def test_a_file_kept_from_one_first_row_never_answers_for_another():
     assert not gone["ok"]
     assert gone["error"]["kind"] == "missing-pipeline"
     for rows in ([2, 3], [3, 2]):
-        compared = ask("compareRows", {"a": titled["hash"], "b": titled["hash"], "firstRows": rows})
+        compared = ask(
+            "compareRows",
+            {
+                side: {"dataset": titled["hash"], "firstRow": row, "csv": COMMAS}
+                for side, row in zip("ab", rows, strict=True)
+            },
+        )
         assert not compared["ok"]
         assert compared["error"]["kind"] == "missing-dataset"
+
+
+# Commas split every row and semicolons one, so a new load refuses the file.
+UNDECIDED = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\nEve,7,10\nFay,11,15\n"
+SAVED = {"csv": COMMAS, "rows": 5, "columns": ["name", "pay (EUR; gross)", "educ"]}
+
+
+def done(type_: str, payload: dict, data: bytes = b"") -> dict | None:
+    answer = ask(type_, payload, data)
+    assert answer["ok"], answer
+    return answer["result"]
+
+
+def refusal(type_: str, payload: dict, data: bytes = b"") -> dict:
+    answer = ask(type_, payload, data)
+    assert not answer["ok"], answer
+    return answer["error"]
+
+
+def test_a_file_a_project_holds_is_read_as_it_was_when_loaded_though_a_new_load_refuses_it():
+    def payload(saved: dict | None) -> dict:
+        return {"name": "pay.csv", "format": "csv", "firstRow": saved and 2, "saved": saved}
+
+    def slope(meta: dict) -> dict:
+        reading = {"dataset": meta["hash"], "firstRow": 2, "csv": meta["reading"]["csv"]}
+        built = done("applyPipeline", reading | {"clean": [], "terms": []})
+        key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+        spec = {"outcome": "pay (EUR; gross)", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
+        asked = {"key": key, "spec": spec, "focus": "educ", "recipes": {}, "smallSample": False}
+        return done("estimate", asked)["coefs"]
+
+    refused = refusal("loadDataset", payload(None), UNDECIDED)
+    assert "could be split at its semicolons or at its commas" in refused["message"]
+    meta = done("loadDataset", payload(SAVED), UNDECIDED)
+    assert (meta["rows"], [c["name"] for c in meta["columns"]]) == (5, SAVED["columns"])
+    assert meta["reading"]["csv"] == COMMAS
+    # The same numbers, quoted so that nothing is in doubt.
+    quoted = UNDECIDED.replace(b"pay (EUR; gross)", b'"pay (EUR; gross)"').replace(b"Ann; Bob", b'"Ann; Bob"')
+    assert slope(meta) == slope(done("loadDataset", payload(None), quoted))
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"rows": 4},
+        {"columns": ["name", "pay", "educ"]},
+        {"csv": COMMAS | {"separator": ";"}},
+        {"csv": COMMAS | {"encoding": "utf-16"}},
+        {"csv": None},
+    ],
+)
+def test_a_file_that_no_longer_reads_as_it_was_loaded_is_refused_and_not_kept(changed):
+    payload = {"name": "pay.csv", "format": "csv", "firstRow": 2, "saved": SAVED | changed}
+    error = refusal("loadDataset", payload, UNDECIDED)
+    if changed == {"csv": None}:
+        assert error["kind"] == "bad-request"
+        return
+    shape = SAVED | changed
+    assert {field: error[field] for field in ("kind", "message")} == {
+        "kind": "unreadable-file",
+        "message": f"pay.csv no longer gives the {shape['rows']} rows and 3 columns it had when it was loaded. Every "
+        "run on it would rest on other data, so Ceteris won't use it.",
+    }
+    digest = hashlib.sha256(UNDECIDED).hexdigest()
+    lost = refusal("suggestPanel", {"dataset": digest, "firstRow": 2, "csv": shape["csv"]})
+    assert lost["kind"] == "missing-dataset"
+
+
+def test_a_file_kept_with_one_separator_never_answers_for_another():
+    data = b"a;b,c\n1;2,3\n4;5,6\n5;7,6\n"
+    names = {";": ["a", "b,c"], ",": ["a;b", "c"]}
+
+    def load(separator: str) -> dict:
+        saved = {"csv": COMMAS | {"separator": separator}, "rows": 3, "columns": names[separator]}
+        return done("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": 2, "saved": saved}, data)
+
+    def pipeline(separator: str) -> dict:
+        reading = {"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS | {"separator": separator}}
+        return reading | {"clean": [], "terms": []}
+
+    meta = load(";")
+    kept = done("applyPipeline", pipeline(";"))
+    assert [c["name"] for c in kept["meta"]["columns"]] == names[";"]
+    assert refusal("applyPipeline", pipeline(","))["kind"] == "missing-dataset"
+    key = {"dataset": meta["hash"], "pipeline": kept["pipelineHash"], "recipes": kept["recipeHash"]}
+    rows = {"key": key, "offset": 0, "limit": 5}
+    load(",")
+    assert refusal("rows", rows)["kind"] == "missing-pipeline"
+    a, b = ({"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS | {"separator": mark}} for mark in ";,")
+    for pair in ({"a": a, "b": b}, {"a": b, "b": a}):
+        assert refusal("compareRows", pair)["kind"] == "missing-dataset"
+    # Opening a project forgets the frames another left, whose keys don't say which separator they were read with.
+    done("applyPipeline", pipeline(","))
+    done("rows", rows)
+    assert done("forgetFrames", {}) is None
+    assert refusal("rows", rows)["kind"] == "missing-pipeline"
+
+
+def test_a_load_that_runs_out_of_memory_takes_the_file_s_frames_away(monkeypatch):
+    data = "name\npé\nq\n".encode()
+    readings = [{"separator": ",", "encoding": encoding} for encoding in ("utf-8-sig", "cp1252")]
+    first, second = (
+        {"name": "t.csv", "format": "csv", "firstRow": 2, "saved": {"csv": csv, "rows": 2, "columns": ["name"]}}
+        for csv in readings
+    )
+    meta = done("loadDataset", first, data)
+    built = done(
+        "applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "csv": readings[0], "clean": [], "terms": []}
+    )
+
+    def out_of_memory(*_):
+        raise MemoryError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(io, "read_file", out_of_memory)
+        assert "too large" in refusal("loadDataset", second, data)["message"]
+    done("loadDataset", second, data)
+    key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+    assert refusal("rows", {"key": key, "offset": 0, "limit": 5})["kind"] == "missing-pipeline"
+
+
+def test_a_file_loaded_anew_has_its_separator_chosen_though_a_project_s_reading_of_it_is_kept():
+    ask("loadDataset", {"name": "pay.csv", "format": "csv", "firstRow": 2, "saved": SAVED}, UNDECIDED)
+    for first_row in (None, 2):
+        payload = {"name": "pay.csv", "format": "csv", "firstRow": first_row, "saved": None}
+        assert "could be split" in refusal("loadDataset", payload, UNDECIDED)["message"]
 
 
 def test_a_sample_opened_over_its_own_file_read_from_another_row_takes_that_reading_s_frames_away():
     data = (io.SAMPLES / "wage1.csv").read_bytes()
     held = ask("loadDataset", {"name": "wage1.csv", "format": "csv", "firstRow": 3}, data)["result"]["hash"]
-    built = ask("applyPipeline", {"dataset": held, "firstRow": 3, "clean": [], "terms": []})["result"]
+    built = ask("applyPipeline", {"dataset": held, "firstRow": 3, "csv": COMMAS, "clean": [], "terms": []})["result"]
     ask("loadSample", {"name": "wage1"})
     key = {"dataset": held, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
-    lost = ask("healthCheck", {"key": key})
+    lost = ask("healthCheck", {"key": key, "panel": None})
     assert not lost["ok"]
     assert lost["error"]["kind"] == "missing-pipeline"
 
@@ -1046,7 +1222,7 @@ def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labe
     assert table.frame["region"].tolist() == ["north", "south", "north"]
     # Stata keeps a missing string as an empty one; it loads as missing, like an empty CSV cell.
     assert table.frame["name"].isna().tolist() == [False, True, False]
-    assert io.column_meta(table) == [
+    assert column_meta(table) == [
         {"name": "wage", "kind": "numeric", "description": "hourly wage"},
         {"name": "region", "kind": "categorical"},
         {"name": "name", "kind": "categorical"},
@@ -1063,9 +1239,13 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 
 
 def logs(frame: pd.DataFrame) -> dict[str, str]:
-    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {}, {})) if c["kind"] == "log"}
+    return {c["name"]: c["recipe"]["inputs"][0] for c in column_meta(Table(frame, {}, {})) if c["kind"] == "log"}
 
 
+CRIME_LOGGED = (
+    "crmrte prbarr prbconv prbpris avgsen polpc density taxpc wcon wtuc wtrd wfir wser wmfg wfed wsta wloc mix pctymle"
+)
+CRIME_LOGS = {f"l{name}": name for name in CRIME_LOGGED.split()} | {"lpctmin": "pctmin80"}
 SAMPLE_LOGS = {
     "wage1": {"lwage": "wage"},
     "wage2": {"lwage": "wage"},
@@ -1073,13 +1253,17 @@ SAMPLE_LOGS = {
     "hprice1": {"lprice": "price", "lassess": "assess", "llotsize": "lotsize", "lsqrft": "sqrft"},
     "ceosal1": {"lsalary": "salary", "lsales": "sales"},
     "401ksubs": {},
+    "wagepan": {},
+    "crime4": CRIME_LOGS,
+    "mroz": {"lwage": "wage"},
+    "card": {"lwage": "wage"},
 }
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
     _, table = io.read_sample(name)
-    meta = io.column_meta(table)
+    meta = column_meta(table)
     assert {c["name"]: c["recipe"]["inputs"][0] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
     assert all((c.get("recipe", {}).get("kind") == "log") == (c["kind"] == "log") for c in meta)
 
@@ -1135,7 +1319,7 @@ def test_a_thousand_columns_infer_their_log_within_bounded_memory():
 
 
 def recipes(frame: pd.DataFrame) -> dict[str, tuple]:
-    meta = io.column_meta(Table(frame, {}, {}))
+    meta = column_meta(Table(frame, {}, {}))
     return {
         c["name"]: (c["recipe"]["kind"], c["recipe"]["inputs"], c["recipe"]["params"]) for c in meta if "recipe" in c
     }
@@ -1167,14 +1351,14 @@ def test_forty_nine_mutually_exclusive_dummies_read_every_row_for_no_pair_of_the
         {"female": generator.integers(0, 2, 2000), **{f"occ{i}": (occupation == i).astype(int) for i in range(49)}}
     )
     passes = 0
-    only_where = io._only_where
+    only_where = column_recipes._only_where
 
     def counted(*args):
         nonlocal passes
         passes += 1
         return only_where(*args)
 
-    monkeypatch.setattr(io, "_only_where", counted)
+    monkeypatch.setattr(column_recipes, "_only_where", counted)
     assert recipes(frame) == {}
     assert passes < 49
 
@@ -1260,6 +1444,74 @@ def test_tiny_unrelated_columns_carry_no_recipe():
     assert recipes(pd.DataFrame(tiny | {"z": generator.uniform(1e-9, 9e-8, 2000)})) == {}
 
 
+@pytest.mark.parametrize("level", [1e7, 1e10, 1e13])
+def test_unrelated_columns_far_from_zero_carry_no_recipe(level):
+    draws = np.random.default_rng(16).normal(size=(200, 4))
+    assert recipes(pd.DataFrame(draws + level * np.array([1, -0.7, 1.3, 0.2]), columns=list("abcd"))) == {}
+
+
+@pytest.mark.parametrize("rows", [12, 200, 5000])
+def test_the_step_between_a_columns_values_is_found_in_any_units_and_at_any_level(rows):
+    for seed in range(20):
+        draws = np.random.default_rng([19, seed]).uniform(0, 400, rows)
+        for unit in (1, 0.45359237, 1e-300, 1e290):
+            for step, level in ((0.01, 0), (0.01, 1e5), (1, 1e7), (1 / 3, 0)):
+                found = _step((step * np.round(draws / step) + level) * unit)
+                assert found == pytest.approx(step * unit, rel=1e-6)
+            assert _step(draws * unit) == 0
+
+
+@pytest.mark.parametrize("unit", [0.01, 1.0837])
+def test_a_million_steps_a_billion_from_zero_are_found_and_numbers_without_steps_have_none(unit):
+    for seed in range(10):
+        draws = np.random.default_rng([20, seed])
+        assert _step((draws.uniform(0, 1e6, 200).round() + 1e9) * unit) == pytest.approx(unit, rel=1e-6)
+        assert _step(draws.normal(size=1000) + 1e9) == 0
+
+
+@pytest.mark.parametrize("rows", [30, 200, 5000])
+def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any_level(rows):
+    for seed in range(20):
+        draws = np.random.default_rng([21, seed]).lognormal(0, 1, rows)
+        for top in (3, 100, 2000):
+            stored = (top / 4 * draws).round(2).astype(np.float32)
+            assert _blurred_step(stored.astype(float) * 1e-300)[0] == pytest.approx(1e-302, rel=1e-4), (seed, top)
+            assert _blurred_step((stored * np.float32(0.4536)).astype(float))[0] == pytest.approx(0.004536, rel=1e-4)
+        assert _blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7)[0] == pytest.approx(0.01, rel=1e-4)
+
+
+@pytest.mark.parametrize("rows", [15, 30, 60])
+@pytest.mark.parametrize("middle", [400, 6000, 12_000])
+def test_cents_that_single_precision_blurred_are_found_on_few_rows_and_up_to_16000(rows, middle):
+    for seed in range(30):
+        cents = np.random.default_rng([23, seed]).normal(middle, middle / 20, rows).round(2)
+        assert _blurred_step(cents.astype(np.float32).astype(float))[0] == pytest.approx(0.01, rel=1e-4), seed
+
+
+def test_most_cents_that_single_precision_blurred_are_found_on_12_rows():
+    found = 0
+    for seed in range(40):
+        cents = np.random.default_rng([24, seed]).uniform(0, 6000, 12).round(2)
+        found += abs(_blurred_step(cents.astype(np.float32).astype(float))[0] - 0.01) < 1e-6
+    assert found >= 36, found
+
+
+def test_numbers_without_steps_show_none_past_what_single_precision_loses():
+    for seed in range(50):
+        draws = np.random.default_rng([22, seed]).normal(size=30)
+        assert _blurred_step(draws)[0] < 1e-5
+        assert _blurred_step(draws.astype(np.float32).astype(float))[0] < 1e-5
+
+
+def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
+    """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
+    x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)
+    single = {"x": x, "z": z, "xz": x * z, "xsq": x**2}
+    stored = pd.DataFrame({name: values.astype(np.float32) for name, values in single.items()})
+    for frame in (stored.astype(float), stored.map(lambda value: float(f"{value:.9g}"))):
+        assert {name: kind for name, (kind, *_) in recipes(frame).items()} == {"xz": "interaction", "xsq": "power"}
+
+
 def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}
@@ -1333,13 +1585,15 @@ def test_a_product_with_a_dummy_rare_on_most_rows_is_an_interaction(wage1):
 
 def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
     late = (wage1.exper**2).where(wage1.index >= len(wage1) * 0.95)
-    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late}))["late"] == ("power", ["exper"], {"power": 2})
+    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late})).get("late") == ("power", ["exper"], {"power": 2})
 
 
 def test_a_clean_filter_that_keeps_no_row_answers_zero_rows():
     meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
     nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
-    built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [nothing], "terms": []})
+    built = ask(
+        "applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS, "clean": [nothing], "terms": []}
+    )
     assert built["result"]["meta"]["rows"] == 0
     key = {
         "dataset": meta["hash"],
@@ -1357,13 +1611,14 @@ def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     # wooldridge.data parses with pandas' default float parser, whose last bits vary by CPU.
     expected = pd.read_csv(package, float_precision="round_trip")
     pd.testing.assert_frame_equal(table.frame, expected, check_dtype=False, check_exact=True)
-    described = [column for column in io.column_meta(table) if "description" in column]
-    assert len(described) >= len(table.frame.columns) - 2
+    described = [column for column in column_meta(table) if "description" in column]
+    # The package labels only 19 of WAGEPAN's 44 columns.
+    assert len(described) >= (19 if name == "wagepan" else len(table.frame.columns) - 2)
     assert data == (io.SAMPLES / f"{name}.csv").read_bytes()
 
 
-def test_the_samples_stay_under_a_megabyte_and_carry_the_package_licence_and_citation():
-    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 1_000_000
+def test_the_samples_stay_under_three_megabytes_and_carry_the_package_licence_and_citation():
+    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 3_000_000
     licence = (io.SAMPLES / "LICENSE.md").read_text()
     assert "MIT License" in licence
     assert "Introductory Econometrics: A Modern Approach" in licence

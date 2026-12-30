@@ -8,6 +8,7 @@ import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
+import { isEnter } from '../../../ui/keys';
 import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { listed } from './hypothesis';
@@ -302,7 +303,7 @@ function AtField({ request, x, value, onAt }: { request: AtRequest; x: string; v
         setError(null);
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') submit();
+        if (isEnter(e)) submit();
       }}
       onBlur={submit}
     />

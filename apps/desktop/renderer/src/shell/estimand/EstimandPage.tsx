@@ -14,8 +14,9 @@ import { ChoiceGroup, Select, TextField } from '../../ui/fields';
 import { clock, formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon, type IconName } from '../../ui/icons';
+import { isEnter } from '../../ui/keys';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/menu';
-import { Cut, Line, Name } from '../../ui/name';
+import { Cut, Name } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { TermBuilder, VariableDetails, useVariableDetails } from '../../workflows/regression/model/terms';
 import { isNumber, variableHint, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
@@ -143,7 +144,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   onChange={typing(setQuestion)}
                   onBlur={commit}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') commit();
+                    if (isEnter(event)) commit();
                   }}
                 />
                 <div className="est-row est-dataset">
@@ -226,7 +227,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   onChange={typing(setUnit)}
                   onBlur={commit}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') commit();
+                    if (isEnter(event)) commit();
                   }}
                 />
                 <datalist id={`${thread.id}-units`}>
@@ -251,8 +252,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                 <div className="field">
                   <span className="field-label est-label">
                     {focusName ? (
-                      <span className="est-sign" title={`Expected sign of ${focusName}`}>
-                        <Line words={['Expected sign of ', { name: focusName }]} among={names} />
+                      <span className="est-sign">
+                        Expected sign of <Name>{focusName}</Name>
                       </span>
                     ) : (
                       'Expected sign'

@@ -11,9 +11,11 @@ const run = {
   id: 'A',
   threadId: 't1',
   createdAt: at,
-  spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const },
+  spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const },
   pipelineHash: hash('b'),
   recipeHash: hash('c'),
+  panel: null,
+  columnRecipes: {},
   tests: [],
 };
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
@@ -23,7 +25,7 @@ const opened: OpenedProject = {
     name: 'Returns to education',
     createdAt: at,
     track: 'data-first',
-    workflow: 'regression-cross-section',
+    workflow: 'regression',
     datasets: [],
     pipelines: {},
     recipes: {},

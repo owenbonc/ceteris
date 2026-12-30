@@ -13,11 +13,12 @@ import { Select } from '../../ui/fields';
 import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEnter } from '../../ui/keys';
 import { Menu, MenuItem } from '../../ui/menu';
-import { Cut, Line, Name, plain, type Words } from '../../ui/name';
+import { Cut, Line, Name, isolated, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { leaveDraft, useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, article, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 import { RowsGrid } from './RowsGrid';
@@ -50,12 +51,14 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   };
   // The finding whose rows show on the right while no block is open: null for the first, false for none.
   const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
+  // The finding another screen opened, whose button takes the keyboard once.
+  const [arriving, , arrived] = useDraft<string | null>(place, 'arriving', null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(dataset?.meta);
   const current = usePipeline(dataset?.meta, dataset?.clean ?? NO_TERMS, NO_TERMS);
-  const health = useLatest(hash, useRequest('healthCheck', current.data && { key: current.data.key }));
+  const health = useLatest(hash, useRequest('healthCheck', current.data && dataset ? { key: current.data.key, panel: dataset.panel } : null));
   if (!session || !dataset) return null;
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);
@@ -81,7 +84,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
 
   const selected = editing && 'id' in editing ? clean.findIndex((b) => b.id === editing.id) : -1;
   const effects = current.data?.effects ?? null;
-  const found = health.data && findings(health.data, clean, newId);
+  const found = health.data && findings(health.data, dataset, newId);
   const withRows = found?.filter((f): f is WithRows => f.kind !== 'constant') ?? [];
   const shown = editing === null && picked !== false ? (withRows.find((f) => findingKey(f) === picked) ?? withRows[0]) : undefined;
   return (
@@ -97,6 +100,8 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             findings={found}
             error={health.error ?? current.error}
             selected={shown && findingKey(shown)}
+            arriving={arriving}
+            onArrived={arrived}
             onSelect={(finding) => {
               setPicked(findingKey(finding));
               edit(null);
@@ -178,6 +183,8 @@ function Health({
   findings: found,
   error,
   selected,
+  arriving,
+  onArrived,
   onSelect,
   onAdd,
 }: {
@@ -185,10 +192,20 @@ function Health({
   findings: Finding[] | null;
   error: Failure | null;
   selected: string | undefined;
+  arriving: string | null;
+  onArrived: () => void;
   onSelect: (finding: Finding) => void;
   onAdd: (block: CleanBlock) => void;
 }) {
   const names = namesIn(dataset);
+  const opened = useRef<HTMLButtonElement>(null);
+  const checked = found !== null;
+  useEffect(() => {
+    if (!checked) return;
+    // Unless the user has moved the keyboard since: a step just opened has it on the step itself (section 10).
+    if ([document.body, opened.current?.closest('.work')].includes(document.activeElement)) opened.current?.focus();
+    onArrived();
+  }, [arriving, checked]);
   if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error.message} <TryAgain failure={error} /></p></Card>;
   if (!found) {
     return (
@@ -239,12 +256,18 @@ function Health({
               {finding.kind === 'constant' ? (
                 <span className="cl-finding-text">{text}</span>
               ) : (
-                <button type="button" className="cl-finding-text cl-open" aria-label={`${plain(what)} · ${note}`} aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
+                <button ref={findingKey(finding) === arriving ? opened : undefined} type="button" className="cl-finding-text cl-open" aria-label={`${plain(what)} · ${note}`} aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
                   {text}
                 </button>
               )}
               {finding.kind === 'constant' ? (
                 <InfoLink entry="collinear" />
+              ) : finding.kind === 'repeats' ? (
+                finding.handled && (
+                  <span className="small muted cl-added">
+                    <Icon name="check" small /> None left
+                  </span>
+                )
               ) : finding.handled ? (
                 <span className="small muted cl-added">
                   <Icon name="check" small /> {KIND_NAMES[finding.block.kind]} added
@@ -274,6 +297,8 @@ function describe(finding: Finding, rows: number): { what: Words; note: string }
       return { what: [{ name: finding.column }, `: ${shown(finding.value)} on ${counted('row')}`], note: 'likely a missing code' };
     case 'duplicates':
       return { what: [counted('duplicate row')], note: 'exact repeats' };
+    case 'repeats':
+      return { what: [`${counted('row')} ${finding.count === 1 ? 'repeats' : 'repeat'} ${article(finding.unit)} `, { name: finding.unit }, ' and ', { name: finding.time }], note: 'one row expected for each' };
     case 'constant':
       return { what: [{ name: finding.column }, ' never varies'], note: 'can’t enter a model' };
   }
@@ -334,6 +359,8 @@ function findingTitle(finding: WithRows): Words {
       return [{ name: finding.column }, ` = ${shown(finding.value)}`];
     case 'duplicates':
       return ['Duplicate rows'];
+    case 'repeats':
+      return ['Rows that repeat ', { name: finding.unit }, ' and ', { name: finding.time }];
   }
 }
 
@@ -554,29 +581,37 @@ function draftOf(block: CleanBlock): Draft {
   }
 }
 
-/** The block the draft makes, or null while a setting is missing. numbers: whether a column holds numbers there. */
-function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock | null {
+const COLUMN = 'Choose a column';
+
+/** The block the draft makes, or what it still needs. numbers: whether a column holds numbers there. */
+function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock | string {
   const { id, enabled } = draft;
   switch (draft.kind) {
     case 'dropMissing':
-      return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
+      return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : COLUMN;
     case 'filter':
-      return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
+      if (!draft.column) return COLUMN;
+      return draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : 'Give a value';
     case 'markMissing': {
       // Codes stay as typed until the block is built, so they are read by the kinds of the columns finally picked.
       const values = [...new Set(draft.codes.flatMap((code) => readCode(code, draft.columns.map(numbers))))];
-      return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
+      if (draft.columns.length === 0) return COLUMN;
+      return values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : 'Give a code';
     }
     case 'readNumber': {
       const { columns, decimal, strip } = draft;
       const thousands = draft.thousands === 'none' ? null : draft.thousands;
-      if (columns.length === 0 || decimal === null || decimal === thousands) return null;
+      if (columns.length === 0) return COLUMN;
+      if (decimal === null) return 'Say which mark is the decimal';
+      if (decimal === thousands) return 'The decimal and thousands marks can’t be the same';
       return { id, enabled, kind: 'readNumber', params: { columns, decimal, thousands, currency: strip.includes('currency'), percent: strip.includes('percent') } };
     }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
     case 'rename':
-      return draft.column && draft.to.trim() && draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : null;
+      if (!draft.column) return COLUMN;
+      if (!draft.to.trim()) return 'Give a new name';
+      return draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : `${isolated(draft.column, [draft.column])} is its name already`;
   }
 }
 
@@ -619,7 +654,8 @@ function Editor({
   const before = usePipeline(meta, above, NO_TERMS);
   const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
   // On or off is the switch's to set, so a draft kept from before a switch never turns the block back.
-  const made = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
+  const read = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
+  const made = typeof read === 'string' ? null : read;
   // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
   const frame = usePipeline(meta, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
   const names = meta.columns.map((c) => columnName(c.name, above));
@@ -680,7 +716,7 @@ function Editor({
         )}
         {(block === undefined || changed) && (
           <span className="cl-save">
-            <Button disabled={!made || !changed} onClick={() => { if (made) onSave(made); }}>
+            <Button off={typeof read === 'string' ? read : null} onClick={() => { if (made) onSave(made); }}>
               {block ? 'Apply change' : 'Add block'}
             </Button>
           </span>
@@ -786,7 +822,7 @@ function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean
         value={text}
         onChange={(event) => { setText(event.target.value); }}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (!isEnter(event)) return;
           event.preventDefault();
           add();
         }}

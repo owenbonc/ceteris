@@ -83,7 +83,7 @@ async function seed(file: string, made?: string): Promise<void> {
   const numeric = new Set(['y', 'x', 'z', 'wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
   const created = createProject({ id: small ? 'report-small' : 'report-e2e', name: small ? 'Small sample' : 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: small ? 'y' : 'lwage' }, focus: { column: small ? 'x' : 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
@@ -94,8 +94,8 @@ async function seed(file: string, made?: string): Promise<void> {
   await invoke('project:appendLog', { projectId: created.id, entries: [...added.entries, ...asked.entries] });
   await invoke('project:write', { project });
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: created.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: created.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
 }
 
 const open = (file: string) =>
@@ -183,8 +183,8 @@ test.afterAll(async () => {
 });
 
 /**
- * What an exported report cuts, breaks across lines, leaves without its heading or runs past its place in one of its two
- * drawings, at each window width: at Full precision with the longest number a value can print in every cell of numbers.
+ * What an exported report cuts, breaks across lines, leaves without its heading, a table's own included, or runs past
+ * its place in one of its two drawings, at each window width: at Full precision with the longest number a value can print in every cell of numbers.
  */
 const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
   ceteris.evaluate(async ({ BrowserWindow }, { html, drawing, widths, longest }) => {
@@ -198,6 +198,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
         cut.push(...(await win.webContents.executeJavaScript(`(async () => {
           const full = ${String(drawing === 'full')};
           document.getElementById('full').checked = full;
+          // Open, since a closed fold's cells keep the last width's layout.
+          for (const fold of document.querySelectorAll('details')) fold.open = true;
           if (full) for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
           while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
           const page = document.documentElement;
@@ -205,7 +207,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
           const grid = (cell) => getComputedStyle(cell.closest('tr')).display === 'grid';
           const headed = (cell) => getComputedStyle(cell, '::before').content.includes(cell.dataset.label);
           const cells = [...document.querySelectorAll('.${drawing} td')].filter((cell) => cell.scrollWidth > cell.clientWidth || (cell.matches('.num') && wraps(cell)) || (grid(cell) && headed(cell) === cell.matches(':empty')));
-          return [...(page.scrollWidth > page.clientWidth ? ['the page, by ' + String(page.scrollWidth - page.clientWidth)] : []), ...cells.map((cell) => cell.dataset.label ?? cell.textContent)].map((what) => what + ' at ${String(width)}');
+          const titles = [...document.querySelectorAll('.${drawing} .rep-title')].filter((title) => getComputedStyle(title.closest('tr')).clipPath !== 'none');
+          return [...(page.scrollWidth > page.clientWidth ? ['the page, by ' + String(page.scrollWidth - page.clientWidth)] : []), ...titles.map((title) => 'the heading ' + title.textContent), ...cells.map((cell) => cell.dataset.label ?? cell.textContent)].map((what) => what + ' at ${String(width)}');
         })()`)) as string[]);
       }
       return cut;
@@ -403,7 +406,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const opened = await invoke('project:open', { path: file, groupId: null, versions });
   const [first, second] = opened.project.runs;
   if (!first || !second) throw new Error('The project lost its runs.');
-  await invoke('project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:close', { projectId: opened.project.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   expect(exported).toContain(await educOf(file, second.id));
   expect(exported).not.toContain(await educOf(file, first.id));
 
@@ -428,7 +431,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const entries = unzipSync(await readFile(zip));
   const wage1 = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const hash = createHash('sha256').update(wage1).digest('hex');
-  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(entries[`data/${hash}/wage1.csv`]).toEqual(new Uint8Array(wage1));
   const report = new TextDecoder().decode(entries['report.html']);
   expect(report).toContain(question);

@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
-import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
+import type { CoefView, Estimator, Run, RunView, SeType, TestRequest, TestView } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
+import { expectOff } from '../../../ui/tips.testing';
 import { Helpers, type HelperItem } from './helpers';
 import { noSeReasons } from './noSe';
-import { CoefTable, ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { CoefTable, ResultsTable, testsUnderWideTable, type Column, type ResultsTableProps, type RowGroups } from './ResultsTable';
+import { Division } from './Stages';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => Promise.resolve(channel === 'settings:get' ? { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } : []),
     on: () => () => undefined,
@@ -39,6 +43,7 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
 const revealed = (runId: string, focus: string): RunView => ({
   runId,
   visibility: 'revealed',
+  estimator: 'ols',
   n: 526,
   df: 522,
   rowsLost: {},
@@ -56,6 +61,7 @@ const revealed = (runId: string, focus: string): RunView => ({
 const hidden = (runId: string): RunView => ({
   runId,
   visibility: 'hidden',
+  estimator: 'ols',
   n: 526,
   df: 521,
   rowsLost: { tenure: 3 },
@@ -70,6 +76,7 @@ const hidden = (runId: string): RunView => ({
 const seOnly = (runId: string): RunView => ({
   runId,
   visibility: 'estimate',
+  estimator: 'ols',
   n: 526,
   df: 522,
   rowsLost: {},
@@ -99,26 +106,89 @@ const rowsOf = (root: HTMLElement) =>
 /** The fit block's label and value pairs. */
 const fit = () => Object.fromEntries([...document.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
-const table = (...props: Parameters<typeof ResultsTable>) =>
+/** A run asked for as its view says, unit being its panel's column, and groups what its clustered SEs group by: that column, or another. */
+const runOf = ({ runId, estimator: kind, seType }: RunView, { unit = 'nr', groups = 'units', pooled = false }: { unit?: string; groups?: RowGroups; pooled?: boolean } = {}): Run => {
+  const estimator: Estimator = kind === 'ols' ? { kind } : kind === '2sls' ? { kind, endogenous: 'educ', instruments: ['motheduc'] } : { kind, unit };
+  const byUnit = seType === 'cluster' && groups === 'units';
+  const se = seType === 'cluster' ? { se: seType, clusterBy: byUnit ? unit : 'another column' } : { se: seType };
+  const spec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator, ...se };
+  return { id: runId, threadId: 't1', createdAt: '2026-01-01T00:00:00Z', spec, pipelineHash: 'p', recipeHash: 'r', panel: pooled || byUnit || 'unit' in estimator ? { unit, time: null } : null, columnRecipes: {}, tests: [] };
+};
+
+/** A run under these SEs. */
+const under = (seType: SeType, groups?: RowGroups) => runOf({ ...revealed('r1', 'educ'), seType }, { groups });
+
+type Shown = Omit<ResultsTableProps, 'columns'> & { runs: RunView[]; focus: Column['focus'][]; units?: string[]; groups?: RowGroups[]; pooled?: boolean[]; titles?: string[] };
+const table = ({ runs, focus, units, groups, pooled, titles, ...props }: Shown) =>
   render(
     <TipProvider>
-      <ResultsTable {...props[0]} />
+      <ResultsTable columns={runs.map((view, i) => ({ run: runOf(view, { unit: units?.[i], groups: groups?.[i], pooled: pooled?.[i] }), view, focus: focus[i] ?? null, title: titles?.[i] }))} {...props} />
     </TipProvider>,
   );
 
 describe('ResultsTable, one run', () => {
+  test.each([
+    [39, 'units', 'Only 39 units: clustered SEs tend to be too small with under 40.'],
+    [2, 'clusters', 'Only 2 clusters: clustered SEs tend to be too small with under 40.'],
+    [40, 'units', undefined],
+    [undefined, 'units', undefined],
+  ] as const)('a model of %s clusters warns beside the reason for its SEs under 40, and only then (P2-6)', (clusters, groups, warning) => {
+    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'nr', clusters }], focus: ['educ'], groups: [groups] });
+    expect(document.querySelector('.res-sample .res-few')?.textContent).toBe(warning);
+  });
+
   test('an overall F the data can’t give says why in its place, the HC3 one’s beside the F’s that are there', () => {
     const why = 'There is no overall F: too little variation.';
     const none = { kind: 'too-little-variation' as const, unavailable: why };
     const run = revealed('r1', 'educ');
     const { unmount } = table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: none } }], focus: ['educ'] });
-    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(Object.keys(fit())).toEqual(['Number of obs', 'Residual df', 'R-squared', 'Adj R-squared']);
     unmount();
     const f = { stat: 70.1, p: 0.00001, df: [2, 522] as [number, number], robust: true, classical: { statistic: 71.3, df: [2, 522], p: 0.00001 }, hc3: none };
     table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
-    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(screen.getAllByRole('columnheader').slice(-2).map((h) => h.textContent)).toEqual(['HC1', 'classical']);
+  });
+
+  test('a fixed effects model’s F stands in its Fit group, under its own SEs alone', () => {
+    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true, classical: { statistic: 83.85, df: [10, 3805], p: 0.00001 } };
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0 };
+    table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', seType: 'cluster', clusterBy: 'nr', panel, fit: { state: 'shown', r2: 0.1806, f, panel: { unitShare: 0.5547 } } } as RunView], focus: ['educ'], units: ['nr'] });
+    const group = screen.getByRole('group', { name: 'Fit' });
+    expect([...group.querySelectorAll('dl > div')].map((d) => d.textContent)).toEqual(['R-squared (within)0.1806', 'Error variance from units0.5547', 'F(10, 544)46.59', 'Prob > F< 0.001']);
+    expect(document.body.textContent).not.toContain('83.85');
+    expect(screen.getByRole('group', { name: 'Sample' }).textContent).not.toContain('units with fewer');
+  });
+
+  test('an unbalanced panel’s Sample group counts the units with fewer rows than the most', () => {
+    const panel = { units: 545, rowsPerUnit: [3, 7.4403, 8] as [number, number, number], belowMost: 1112, singletons: 0, absorbed: 545 };
+    table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', seType: 'cluster', clusterBy: 'nr', panel }], focus: ['educ'], units: ['nr'] });
+    expect([...screen.getByRole('group', { name: 'Sample' }).querySelectorAll('dl > div')].map((d) => d.textContent)).toContain('units with fewer than 81,112');
+  });
+
+  test('a panel model’s t tests count its units, or its clusters where the SEs cluster above them', () => {
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0, singletons: 0 };
+    const label = (run: Partial<RunView>, groups: 'units' | 'clusters' = 'units') => {
+      cleanup();
+      table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', panel, ...run }], focus: ['educ'], units: ['nr'], groups: [groups] });
+      return screen.getByRole('group', { name: 'Sample' }).querySelector('dl > div:last-child')?.textContent;
+    };
+    expect(label({ seType: 'cluster', clusterBy: 'nr' })).toMatch(/^Units − 1 \(df for t\)/);
+    expect(label({ seType: 'cluster', clusterBy: 'region' }, 'clusters')).toMatch(/^Clusters − 1 \(df for t\)/);
+    expect(label({ seType: 'classical' })).toMatch(/^Residual df/);
+    expect(label({ seType: 'classical', estimator: 're' })).toMatch(/^Units − 1 \(df for t\)/);
+  });
+
+  test('a pooled model’s t tests count units where its SEs cluster by the panel’s unit, as its warning does (P2.2)', () => {
+    const run: RunView = { ...revealed('r1', 'educ'), estimator: 'ols', seType: 'cluster', clusterBy: 'nr', clusters: 25 };
+    const said = (groups: 'units' | 'clusters') => {
+      cleanup();
+      table({ runs: [run], focus: ['educ'], groups: [groups] });
+      return [Object.keys(fit()).filter((name) => name.endsWith('(df for t)')), document.querySelector('.res-few')?.textContent];
+    };
+    expect(said('units')).toEqual([['Units − 1 (df for t)'], 'Only 25 units: clustered SEs tend to be too small with under 40.']);
+    expect(said('clusters')).toEqual([['Clusters − 1 (df for t)'], 'Only 25 clusters: clustered SEs tend to be too small with under 40.']);
   });
 
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
@@ -230,7 +300,7 @@ describe('ResultsTable, one run', () => {
 
   test('a clustered model’s F and the classical one have their own degrees of freedom', () => {
     const f = { stat: 28.78, p: 0.00001, df: [3, 59] as [number, number], robust: true, classical: { statistic: 31.94, df: [3, 272], p: 0.00001 } };
-    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'], groups: ['clusters'] });
     expect(cellsOf('F')).toEqual(['28.78', '31.94']);
     expect(cellsOf('Degrees of freedom')).toEqual(['3, 59', '3, 272']);
     expect(Object.keys(fit())).toContain('Clusters − 1 (df for t)');
@@ -301,7 +371,7 @@ describe('a standard error the data can’t give (section 8)', () => {
   });
 
   test('the box a wide table scrolls in has a name for the keyboard’s focus', () => {
-    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} /></TipProvider>);
+    table({ runs: [revealed('a', 'educ')], focus: ['educ'] });
     expect(screen.getByRole('group', { name: 'Results table' }).querySelector('table')).not.toBeNull();
   });
 
@@ -355,6 +425,25 @@ describe('ResultsTable, several runs', () => {
     for (const number of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(document.querySelector('table')?.textContent).not.toContain(number);
   });
 
+  test('an OLS run beside a 2SLS one: a row says which is which', () => {
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
+    expect(cells(/^Estimator/)).toEqual(['OLS', '2SLS']);
+    cleanup();
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], pooled: [true, false], titles: ['Run 1', 'Run 2'] });
+    expect(cells(/^Estimator/)).toEqual(['Pooled OLS', '2SLS']);
+  });
+
+  test('a panel run’s within R-squared stands in its own row alone, never in the plain one beside OLS’s, nor OLS’s in the within row (P2.2)', () => {
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0, singletons: 0 };
+    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true };
+    const fe: RunView = { ...revealed('r2', 'educ'), estimator: 'fe', panel, fit: { state: 'shown', r2: 0.1806, f, panel: { unitShare: 0.5547 } } };
+    const re: RunView = { ...fe, runId: 'r3', estimator: 're', fit: { state: 'shown', r2: 0.1828, f, panel: { unitShare: 0.4694, r2: { within: 0.1799, between: 0.186, overall: 0.1828 } } } };
+    table({ runs: [revealed('r1', 'educ'), fe, re], focus: ['educ', 'educ', 'educ'] });
+    const named = (name: string) => within(screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
+    expect(named('R-squared')).toEqual(['0.6543', '', '']);
+    expect(named('R-squared (within)')).toEqual(['', '0.1806', '0.1799']);
+  });
+
   test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {
     table({ runs: [revealed('r1', 'schooling'), hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
     expect(cells(/^schooling \/ educ/)).toEqual(['0.432(0.005)', '(0.007)']);
@@ -378,6 +467,73 @@ describe('ResultsTable, several runs', () => {
     table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), seType: 'cluster', clusterBy: 'female' }], focus: ['educ', 'educ'] });
     expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by female']);
   });
+
+  test('a clustered run of under 40 units or clusters gives their number there, and one line under the table warns of them all (P2-6)', () => {
+    const clustered = (id: string, clusters: number): RunView => ({ ...revealed(id, 'educ'), seType: 'cluster', clusterBy: 'nr', clusters });
+    const show = (runs: RunView[], groups: RowGroups[]) => table({ runs, groups, focus: runs.map(() => 'educ') });
+    show([revealed('r1', 'educ'), clustered('r2', 39), clustered('r3', 40), clustered('r4', 8)], ['clusters', 'units', 'units', 'clusters']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by nr only 39 units', 'clustered by nr', 'clustered by nr only 8 clusters']);
+    expect(screen.getByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toBeTruthy();
+    cleanup();
+    show([clustered('r2', 39), clustered('r3', 40)], ['units', 'clusters']);
+    expect(screen.getByText('Clustered SEs tend to be too small with under 40 units.')).toBeTruthy();
+    cleanup();
+    show([revealed('r1', 'educ'), clustered('r3', 40)], ['clusters', 'units']);
+    expect(document.body.textContent).not.toContain('too small');
+  });
+});
+
+describe('Division (P2.3)', () => {
+  const only = [{ ...shownCoef('fatheduc', 0.2684) }];
+  const f = { stat: 88.84, p: 0.00001, df: [1, 426] as [number, number], classical: { statistic: 88.84, df: [1, 426], p: 0.00001 } };
+  const iv = (educ: CoefView): RunView => ({
+    ...revealed('r1', 'educ'),
+    estimator: '2sls',
+    coefs: [educ],
+    firstStage: { coefs: only, f, partialR2: 0.17, weak: false },
+    reducedForm: { coefs: [{ ...shownCoef('fatheduc', 0.0159) }], f },
+  });
+  const said = (educ: CoefView) => {
+    cleanup();
+    render(<Division run={iv(educ)} endogenous="educ" instruments={['fatheduc']} precision="display" />);
+    return document.body.textContent;
+  };
+
+  test('says the estimate as the reduced form over the first stage only where the estimate shows, even handed a reduced form before the look (rule 5)', () => {
+    expect(said(shownCoef('educ', 0.0592))).toContain('0.016 ÷ 0.268 = 0.059');
+    const errors = { term: 'educ', se: 0.0351, classicalSe: 0.0351 };
+    expect(said({ state: 'hidden', ...errors })).toBe('');
+    expect(said({ state: 'estimate', ...errors, estimate: 0.0592 })).toBe('');
+  });
+});
+
+describe('the run a column holds beside its view (rule 5)', () => {
+  const masked = hidden('r2');
+  // Looked at, tested and noted, with a revealed view's every number under the names the view has them by.
+  const { visibility, coefs, fit, mde } = revealed('r2', 'educ');
+  const loaded = { ...runOf(masked), lookedAt: '2026-01-02T00:00:00Z', note: '0.432', tests: [{ kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 43.21 }], visibility, coefs, fit, mde } as Run;
+  const drawn = (columns: Column[], props: Omit<ResultsTableProps, 'columns'> = {}) => {
+    cleanup();
+    render(<TipProvider><ResultsTable columns={columns} {...props} /></TipProvider>);
+    return [document.body.textContent, ...[...document.querySelectorAll('[data-exact]')].map((el) => el.getAttribute('data-exact'))];
+  };
+
+  test.each(['display', 'full', 'exact'] as const)('a masked column alone shows nothing its view withholds, whatever its run holds (%s)', (precision) => {
+    const column = (run: Run): Column => ({ run, view: masked, focus: 'educ' });
+    const shown = drawn([column(loaded)], { precision, classical: true });
+    for (const number of HIDDEN) expect(page()).not.toContain(number);
+    expect(page()).not.toMatch(/R-squared|F\(|Prob/);
+    expect(shown).toEqual(drawn([column(runOf(masked))], { precision, classical: true }));
+  });
+
+  test('nor does one beside a revealed run', () => {
+    const beside: Column = { run: runOf(revealed('r1', 'other')), view: { ...revealed('r1', 'other'), coefs: [shownCoef('other', 0.1)], fit: { state: 'shown', r2: 0.1, f: { stat: 1, p: 0.5, df: [2, 522], robust: true } } }, focus: 'other', title: 'Run 1' };
+    const column = (run: Run): Column => ({ run, view: masked, focus: 'educ', title: 'Run 2' });
+    const shown = drawn([beside, column(loaded)]);
+    for (const number of HIDDEN) expect(page()).not.toContain(number);
+    expect(within(screen.getByRole('row', { name: /^other \/ educ/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual(['0.100(0.005)', '(0.007)']);
+    expect(shown).toEqual(drawn([beside, column(runOf(masked))]));
+  });
 });
 
 describe('TestList', () => {
@@ -393,7 +549,7 @@ describe('TestList', () => {
   });
   const nestedRequest: TestRequest = {
     kind: 'nested',
-    against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
+    against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
   };
   const all: { request: TestRequest; view: TestView }[] = [
     { request: { kind: 'reset' }, view: result('reset', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 } }) },
@@ -417,7 +573,7 @@ describe('TestList', () => {
   ];
 
   test('shows every kind the engine returns, each with its question, reading and null, and nothing of a withheld one', () => {
-    render(<TestList tests={all} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={all} run={under('HC1')} binary={new Set()} />);
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(8);
     expect(items.map((li) => li.querySelector('b')?.textContent)).toEqual([
@@ -455,7 +611,7 @@ describe('TestList', () => {
       { request: nestedRequest, view: { state: 'shown', test: 'nested', unavailable: why, terms: ['exper', 'tenure'] } },
       { request: { kind: 'reset' }, view: { state: 'shown', test: 'reset', unavailable: why, terms: [] } },
     ];
-    render(<TestList tests={tests} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={tests} run={under('HC1')} binary={new Set()} />);
     expect(screen.getAllByRole('listitem').map((li) => [...li.children].map((part) => part.textContent))).toEqual([
       ['Do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
       ['Test the difference: do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
@@ -469,12 +625,12 @@ describe('TestList', () => {
     ['HC3', ['HC3', 'classical']],
   ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} run={under(seLabel)} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
   });
 
   test('a test that doesn’t depend on the SE type is named for itself, never for the model’s SEs (5.7)', () => {
-    render(<TestList tests={all.slice(0, 5)} seLabel="clustered" binary={new Set()} />);
+    render(<TestList tests={all.slice(0, 5)} run={under('cluster')} binary={new Set()} />);
     expect(screen.getAllByRole('listitem').map((li) => rowsOf(li).map((row) => row[0]))).toEqual([
       ['SEs', 'clustered', 'classical'],
       ['Test', 'Breusch-Pagan'],
@@ -486,13 +642,25 @@ describe('TestList', () => {
 
   test('each SE type’s row has its own degrees of freedom', () => {
     const clustered = result('joint', { df: [2, 59], hc3: { statistic: 3.9, df: [2, 270], p: 0.021 }, classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} run={under('cluster')} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 270) = 3.90', 'F(2, 271) = 8.38']);
+  });
+
+  test.each([
+    [4, ['exper', 'tenure'], 'units', 'Only 4 units identify these terms, so this clustered test tends to reject too often.'],
+    [9, ['exper'], 'clusters', 'Only 9 clusters identify this term, so this clustered test tends to reject too often.'],
+    [1, ['exper'], 'units', 'Only 1 unit identifies this term, so this clustered test tends to reject too often.'],
+    [10, ['exper'], 'units', null],
+    [null, ['exper'], 'units', null],
+    [undefined, ['exper'], 'units', null],
+  ] as const)('a test that %s units identify warns under 10, and only then (P2-6)', (identifyingUnits, terms, groups, warning) => {
+    render(<TestList tests={[{ request: { kind: 'joint', terms: [...terms] }, view: result('joint', { terms: [...terms], identifyingUnits }) }]} run={under('cluster', groups)} binary={new Set()} />);
+    expect(screen.getByRole('listitem').querySelector('.tl-few')?.textContent.trim() ?? null).toBe(warning);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} run={under('HC1')} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
@@ -529,6 +697,37 @@ describe('TestBuilder', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  test('Run test says it is testing while it runs, and with no term to test why it is off (section 10)', async () => {
+    const asked = Promise.withResolvers<undefined>();
+    const builder = (terms: string[]) => (
+      <TipProvider>
+        <TestBuilder terms={terms} seLabel="HC1" binary={new Set()} onRun={() => asked.promise} onClose={() => undefined} />
+      </TipProvider>
+    );
+    const { rerender } = render(builder([]));
+    await expectOff(screen.getByRole('button', { name: 'Run test' }), 'Add a term to the equation to test it.');
+    rerender(builder(['exper', 'tenure']));
+    for (const name of ['exper', 'tenure']) fireEvent.click(screen.getByRole('button', { name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    expect((await screen.findByRole('button', { name: 'Testing…' })).getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { asked.resolve(undefined); await asked.promise; });
+  });
+
+  test('Escape in an input method’s composition leaves the builder open', () => {
+    const onClose = vi.fn();
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} ask="value" seLabel="HC1" binary={new Set()} onRun={() => Promise.resolve()} onClose={onClose} />
+      </TipProvider>,
+    );
+    const [field] = screen.getAllByRole('textbox');
+    if (!field) throw new Error('no field');
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('Helpers', () => {
@@ -557,8 +756,18 @@ describe('Helpers', () => {
     expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
   });
 
+  test('a control named focus is no variable of interest: only the variable of interest’s row is drawn as one', () => {
+    const run = (id: string): RunView => {
+      const view = revealed(id, 'educ');
+      return { ...view, coefs: view.coefs.map((c) => (c.term === 'exper' ? { ...c, term: 'focus' } : c)) };
+    };
+    table({ runs: [run('a'), run('b')], focus: ['educ', 'educ'] });
+    expect(screen.getByRole('rowheader', { name: 'focus' })).toBeTruthy();
+    expect([...document.querySelectorAll('.res-focus-name')].map((name) => name.textContent)).toEqual(['educ']);
+  });
+
   test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
-    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
+    table({ runs: [revealed('a', 'خبرة'), revealed('b', 'عمر')], focus: ['خبرة', 'عمر'] });
     const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';
     expect(screen.getByTitle(both).getAttribute('aria-label')).toBe(both);
     expect(screen.getByTitle(both).textContent).toBe(both);
@@ -576,7 +785,7 @@ describe('Helpers', () => {
     expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
     expect(isolated()).toEqual(['عمر']);
     unmount();
-    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} /></TipProvider>);
+    const lost = table({ runs: [{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }], focus: ['educ'] });
     expect(lost.container.querySelector('.res-sample')?.textContent).toContain('Rows lost to missing values: عمر 12, دخل 3');
     expect([...lost.container.querySelectorAll('.res-sample bdi')].map((name) => name.textContent)).toEqual(['عمر', 'دخل']);
     lost.unmount();
@@ -587,7 +796,7 @@ describe('Helpers', () => {
     expect(isolated()).toEqual(['متزوج', 'متزوج', 'أنثى', 'أنثى']);
     cleanup();
     const test: TestView = { state: 'shown', test: 'linear', statistic: 2.1, p: 0.04, df: [90], reading: 'عمر is different from -2.', conclusion: { significant: true, borderline: false } };
-    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} run={under('HC1')} binary={new Set()} />);
     expect(screen.getByRole('listitem').textContent).toContain('Is عمر different from −2?');
     expect(isolated()).toEqual(['عمر', 'عمر', 'عمر']);
   });
@@ -701,6 +910,17 @@ describe('Helpers', () => {
     shownHelpers(many, { precision: 'full' });
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
     expect(screen.getAllByRole('row')).toHaveLength(7);
+  });
+
+  test('Enter in an input method’s composition reads no effect', () => {
+    const onAt = vi.fn();
+    shownHelpers([quadratic], { onAt });
+    const field = screen.getByRole('textbox', { name: /^Value of exper to read the effect at/ });
+    fireEvent.change(field, { target: { value: '10' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(onAt).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onAt).toHaveBeenCalledOnce();
   });
 
   test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {

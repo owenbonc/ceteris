@@ -2,10 +2,12 @@
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
 // the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
 // (rule 2, rule 10), and the summary counts (criterion 14).
-import type { TermRecipe } from '@ceteris/contracts';
+import type { ModelSpec, Panel, TermRecipe } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../ui/tips.testing';
 import { MAIN, fakeBridge, hash, page, ready, setUp, show, state, type Kit } from '../result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
@@ -49,8 +51,8 @@ const promotions = () => state.log.filter((e) => e.type === 'robustness');
 /** An earlier run without tenure (never looked at), then the main model, locked. */
 async function locked(): Promise<{ threadId: string; earlier: string; main: string }> {
   const threadId = await ready(kit);
-  const earlier = (await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] })).run.id;
-  const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+  const earlier = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }))).run.id;
+  const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
   await kit.store.actions.lock(threadId, main, []);
   return { threadId, earlier, main };
 }
@@ -74,10 +76,51 @@ async function filled(threadId: string, rows: number) {
   return view;
 }
 
+/** Closes the project, then opens it again as saved. */
+async function reopen(closing: Promise<void>) {
+  await act(() => closing);
+  cleanup();
+  await settle();
+  const saved = state.written;
+  if (!saved) throw new Error('not written');
+  state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
+}
+
+const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
+  const { EngineError } = await import('@ceteris/engine-bridge');
+  return new EngineError({ kind, message: 'No answer came.' });
+};
+
+/** With rows filled in, reopens the project while the engine fails the row of this name, then lets it answer. */
+async function costsOnlyItself(threadId: string, rows: number, fails: (spec: ModelSpec) => boolean, name: RegExp) {
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (fails(spec)) throw error; return false; };
+  await reopen(kit.store.actions.closeProject());
+  await filled(threadId, rows);
+  expect([cell(name, 'Estimate'), cell(name, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
+  expect(within(table()).getAllByText('can’t be tested')).toHaveLength(1);
+  expect(screen.getByText(/: No answer came\.$/)).toBeTruthy();
+  expect(screen.getByText(new RegExp(`of ${String(rows)} alternatives:$`)).parentElement?.textContent).toContain('; 1 can’t be tested');
+  state.refuses = () => false;
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry the rows that got no answer' }));
+  await waitFor(() => { expect(cell(name, 'Estimate')).toMatch(/\d/); });
+  expect(screen.queryByText(/No answer came/)).toBeNull();
+}
+
+const unadded = () => screen.queryAllByText(/Couldn’t add/).map((line) => line.textContent);
+
+const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
+const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
+  estimate, se: 0.0111, t: 2, p, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: own, conclusion: { significant: concluded, borderline: own !== concluded },
+});
+const quadratic = (at: number, marginal: object) => ({ kind: 'quadratic', form: 'level', at, marginal, turningPoint: { unavailable: 'none' } });
+
 describe('Robustness', () => {
   test('criterion 7: with no locked run there is no table; a run from History becomes a row only through actions.promote, which logs its look once', async () => {
     const threadId = await ready(kit);
-    await kit.store.actions.estimate(threadId, MAIN);
+    await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const none = showRobustness(threadId);
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
@@ -113,11 +156,11 @@ describe('Robustness', () => {
       { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
       { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
     ]);
-    const { run: short } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    const { run: short } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     await kit.store.actions.promote(threadId, run.id, short.id);
-    showRobustness(threadId);
+    await filled(threadId, 6);
     const row = await screen.findByTitle('Without \u2068خبرة\u2069, \u2068عمر\u2069');
     expect(row.textContent).toBe(row.title);
     expect(row.closest('th')?.getAttribute('aria-label')).toBe(row.title);
@@ -193,7 +236,7 @@ describe('Robustness', () => {
     await filled(threadId, 5);
     expect(within(table()).queryByRole('columnheader', { name: 'HC3 SE' })).toBeNull();
     state.n = 187;
-    await act(() => kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'tenure'] }));
+    await act(() => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'tenure'] })));
     await waitFor(() => {
       expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
       for (const name of [/^Main result/, /^SE: HC2/, /^Without 2/]) expect(cell(name, 'HC3 SE')).toBe('0.008');
@@ -214,6 +257,29 @@ describe('Robustness', () => {
     expect(page()).not.toContain('0.301');
   });
 
+  test('Add row is off until the result shows, says what it waits for, and opens no menu (section 10)', async () => {
+    const { threadId } = await locked();
+    const reading = Promise.withResolvers<undefined>();
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    showRobustness(threadId);
+    const user = userEvent.setup();
+    const add = await screen.findByRole('button', { name: 'Add row' });
+    await expectOff(add, 'Once the result on educ shows');
+    await user.click(add);
+    act(() => { add.focus(); });
+    await user.keyboard('{Enter}{ArrowDown}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    reading.resolve(undefined);
+    await waitFor(() => { expect(add.getAttribute('aria-disabled')).toBe('false'); });
+    expect(document.activeElement).toBe(add);
+    await user.click(add);
+    expect(await screen.findByRole('menu')).toBeTruthy();
+  });
+
   test('P2.1: in a small-sample estimand a row under another SE type fails by its own p while the main result, led by HC3, holds', async () => {
     Object.assign(state, { n: 187, hc2P: 0.0612, hc2Rejects: false });
     await filled((await locked()).threadId, 4);
@@ -227,17 +293,11 @@ describe('Robustness', () => {
   async function lockedWith(terms: TermRecipe[], beside: string[] = []) {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => terms);
-    await kit.store.actions.estimate(threadId, MAIN);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, ...beside, ...terms.flatMap((t) => ('name' in t ? [t.name] : []))] });
+    await kit.store.actions.estimate(threadId, draftOf(MAIN));
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: [...MAIN.regressors, ...beside, ...terms.flatMap((t) => ('name' in t ? [t.name] : []))] }));
     await kit.store.actions.lock(threadId, run.id, []);
     return threadId;
   }
-  const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
-  const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
-  const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
-    estimate, se: 0.0111, t: 2, p, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: own, conclusion: { significant: concluded, borderline: own !== concluded },
-  });
-  const quadratic = (at: number, marginal: object) => ({ kind: 'quadratic', form: 'level', at, marginal, turningPoint: { unavailable: 'none' } });
   const addEarlier = async () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add row' }));
@@ -310,7 +370,7 @@ describe('Robustness', () => {
         : undefined;
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [byFemale]);
-    const spec = (name: string) => ({ ...MAIN, regressors: [...MAIN.regressors, name, 'educ_female'] });
+    const spec = (name: string) => draftOf({ ...MAIN, regressors: [...MAIN.regressors, name, 'educ_female'] });
     await kit.store.actions.estimate(threadId, spec('female'));
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]);
     const { run } = await kit.store.actions.estimate(threadId, spec('woman'));
@@ -330,7 +390,7 @@ describe('Robustness', () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [byFemale]);
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'متزوج' } }]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, 'متزوج', 'educ_female'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: [...MAIN.regressors, 'متزوج', 'educ_female'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     await filled(threadId, 11);
     expect(rowNames()[0]).toBe('Main result (locked)at متزوج = 0');
@@ -351,9 +411,9 @@ describe('Robustness', () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => logs('leduc'));
     await kit.store.actions.editEstimand(threadId, { text: 'Q', outcome: { column: outcome }, focus: { term: 'l' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' } });
-    await kit.store.actions.estimate(threadId, { outcome, regressors: ['leduc', 'tenure'], se: 'HC1' });
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, outcome, regressors: ['leduc', 'tenure'] }));
     await kit.store.actions.changeTerms(hash, () => logs('log_educ'));
-    const { run } = await kit.store.actions.estimate(threadId, { outcome, regressors: ['log_educ', 'tenure', 'squared'], se: 'HC1' });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, outcome, regressors: ['log_educ', 'tenure', 'squared'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     await filled(threadId, 5);
     await addEarlier();
@@ -482,7 +542,7 @@ describe('Robustness', () => {
     const rowsOfA = state.written?.threads[0]?.robustness[main]?.map((row) => row.runId) ?? [];
     first.unmount();
 
-    const b = (await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper', 'tenure', 'female'] })).run.id;
+    const b = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'tenure', 'female'] }))).run.id;
     await kit.store.actions.lock(threadId, b, []);
     const second = await filled(threadId, 5);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
@@ -507,7 +567,7 @@ describe('Robustness', () => {
     view.unmount();
     // An emptied grouping answer names no column.
     const fail = vi.spyOn(kit.store.actions, 'fail');
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: null } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: null } }));
     const emptied = await filled(threadId, 5);
     await waitFor(() => {
       expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
@@ -518,8 +578,8 @@ describe('Robustness', () => {
     expect(fail).not.toHaveBeenCalled();
     emptied.unmount();
 
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } });
-    await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } }));
     await filled(threadId, 7);
     expect(rowText(/^SE: clustered by female/)).toContain('0.432');
     expect(rowText(/^Without tenure/)).toContain('−0.123');
@@ -573,6 +633,20 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t add/)).toBeNull();
   });
 
+  test('a refused row’s line goes once the same model is added from History', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: HC2/)).toBeTruthy();
+    state.refuses = () => false;
+    await act(async () => {
+      const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2' }));
+      await kit.store.actions.promote(threadId, main, run.id);
+    });
+    await rowsIn(5);
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
   test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
     const { threadId } = await locked();
     let full = true;
@@ -586,10 +660,11 @@ describe('Robustness', () => {
     };
     showRobustness(threadId);
     // Pressed now, it would be answered by the filling under way, which never comes back to the row.
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(true); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry SE: classical' }).getAttribute('aria-disabled')).toBe('true'); });
+    await expectOff(screen.getByRole('button', { name: 'Retry SE: classical' }), 'Once the rows still being added are in');
     resolve(undefined);
     await rowsIn(4);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry SE: classical' }).getAttribute('aria-disabled')).toBe('false'); });
     expect(rowNames()).not.toContain('SE: classical');
     expect(screen.getByText(/Couldn’t add SE: classical/).textContent).toContain('disk full');
     // Every line shows its result, so the summary counts them.
@@ -653,8 +728,8 @@ describe('Robustness', () => {
 
   test('each run that couldn’t be added has one line, however often it was asked for, which goes once the run is added elsewhere', async () => {
     const threadId = await ready(kit);
-    for (const regressors of [['educ', 'exper'], ['educ', 'tenure']]) await kit.store.actions.estimate(threadId, { ...MAIN, regressors });
-    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    for (const regressors of [['educ', 'exper'], ['educ', 'tenure']]) await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors }));
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     await filled(threadId, 5);
     const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -676,11 +751,11 @@ describe('Robustness', () => {
 
   test('Retry of one run that couldn’t be added leaves the other’s line, and a run on other data is named so', async () => {
     const threadId = await ready(kit);
-    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] });
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
     await kit.store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '==', value: 1 } }]);
-    await kit.store.actions.estimate(threadId, MAIN);
+    await kit.store.actions.estimate(threadId, draftOf(MAIN));
     await kit.store.actions.changeClean(hash, () => []);
-    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     await filled(threadId, 5);
     state.logs = () => { throw new Error('disk full'); };
@@ -688,7 +763,7 @@ describe('Robustness', () => {
     await waitFor(() => { expect(refusals()).toHaveLength(1); });
     await pickEarlier(/^Run 2/);
     await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Clean changed']); });
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry Without tenure' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry Without tenure' }).getAttribute('aria-disabled')).toBe('false'); });
     state.logs = () => undefined;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
     await rowsIn(6);
@@ -747,7 +822,7 @@ describe('Robustness', () => {
     const { promise, resolve } = Promise.withResolvers<undefined>();
     state.looking = promise;
     const step = showRobustness(threadId);
-    const retry = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' })?.disabled;
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: classical' })?.getAttribute('aria-disabled') === 'true';
     await waitFor(() => { expect(retry()).toBe(true); });
     step.unmount();
     const found = Promise.withResolvers<undefined>();
@@ -773,8 +848,8 @@ describe('Robustness', () => {
       { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
       { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
     ]);
-    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     await filled(threadId, 5);
     state.logs = () => { throw new Error('disk full'); };
@@ -782,17 +857,17 @@ describe('Robustness', () => {
     expect(await screen.findByRole('button', { name: 'Retry Without \u2068خبرة\u2069, \u2068عمر\u2069' })).toBeTruthy();
   });
 
-  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+  const unaddedLog = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
 
   test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
     state.refuses = (spec) => spec.se === 'HC2';
     const { threadId, main } = await locked();
     await filled(threadId, 4);
-    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    expect(unaddedLog()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
     await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
     await rowsIn(4);
-    expect(unadded()).toHaveLength(1);
+    expect(unaddedLog()).toHaveLength(1);
   });
 
   test('a row the log can’t take the refusal of keeps its line, the others are filled in, and a notice says the report won’t name it', async () => {
@@ -807,7 +882,7 @@ describe('Robustness', () => {
     await rowsIn(4);
     expect(refusals()).toEqual(['SE']);
     expect(notice()).toEqual('Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full');
-    expect(unadded()).toEqual([]);
+    expect(unaddedLog()).toEqual([]);
     state.refuses = () => false;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
     await rowsIn(5);
@@ -816,8 +891,8 @@ describe('Robustness', () => {
 
   test('a refused row added from History as the same model with its terms in another order loses its line (5.8, 5.10)', async () => {
     const threadId = await ready(kit);
-    await kit.store.actions.estimate(threadId, { ...MAIN, se: 'HC2', regressors: [...MAIN.regressors].reverse() });
-    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2', regressors: [...MAIN.regressors].reverse() }));
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     state.logs = () => { throw new Error('disk full'); };
     showRobustness(threadId);
@@ -841,7 +916,7 @@ describe('Robustness', () => {
     });
     showRobustness(threadId);
     await waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); });
-    await act(() => kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'exper' }] } }));
+    await act(() => kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'exper' }] } })));
     await settle();
     expect(asked).toHaveBeenCalledTimes(2);
     resolve(undefined);
@@ -852,12 +927,12 @@ describe('Robustness', () => {
 
   test('after a Rename the cluster-robust row clusters by the grouping column under its new name, and never by the column that has its old one (5.6)', async () => {
     const threadId = await ready(kit);
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
     await kit.store.actions.changeClean(hash, () => [
       { id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'region' } },
       { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'female' } },
     ]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
     await kit.store.actions.lock(threadId, run.id, []);
     await filled(threadId, 6);
     expect(rowText(/^SE: clustered by region/)).toContain('Holds');
@@ -870,14 +945,32 @@ describe('Robustness', () => {
     expect(refusals()).toEqual([]);
   });
 
+  test.each([
+    [39, ['clustered by female only 39 units', 'clustered by numdep only 39 clusters', 'HC1']],
+    [40, ['clustered by female', 'clustered by numdep', 'HC1']],
+  ])('each clustered row over %i units or clusters says so under its SE type when that is under 40, one line under the table saying why (P2-6)', async (clusters, said) => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+    state.clusters = clusters;
+    const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }), { parentId: main });
+    await kit.store.actions.promote(threadId, main, run.id);
+    showRobustness(threadId);
+    await waitFor(() => { expect(rowText(/^SE: HC1/)).toContain('Holds'); });
+    await settle();
+    expect([/^Main result/, /^SE: clustered by numdep/, /^SE: HC1/].map((name) => cell(name, 'SE type'))).toEqual(said);
+    expect(screen.queryAllByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toHaveLength(clusters < 40 ? 1 : 0);
+  });
+
   test('a grouping column saved under a bare name adds no row, and the step says so until it is chosen again (5.6)', async () => {
     const { threadId } = await locked();
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } }));
     await filled(threadId, 5);
     const said = () => screen.queryByText(/^The grouping column was saved only as the name female, .* Robustness adds no row for it\./);
     expect(said()).toBeTruthy();
     expect(state.written?.runs.some((r) => r.spec.se === 'cluster')).toBe(false);
-    await act(() => kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
+    await act(() => kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } })));
     await rowsIn(6);
     expect(said()).toBeNull();
     expect(rowText(/^SE: clustered by female/)).toContain('0.432');
@@ -887,8 +980,8 @@ describe('Robustness', () => {
     state.refuses = (spec) => spec.se === 'cluster' || spec.se === 'HC2' || spec.excludeRows !== undefined || !spec.regressors.includes('exper');
     const { threadId } = await locked();
     const cards = async (groups: string | null, debatable: { column: string }[]) => {
-      await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: groups && { column: groups } } });
-      await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable } });
+      await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: groups && { column: groups } } }));
+      await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable } }));
     };
     await cards('female', [{ column: 'exper' }]);
     await filled(threadId, 3);
@@ -909,7 +1002,7 @@ describe('Robustness', () => {
     expect(retry()).toBeTruthy();
     step.unmount();
     state.n = 187;
-    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'tenure'] });
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'tenure'] }));
     await filled(threadId, 4);
     expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
     expect(retry()).toBeNull();
@@ -935,23 +1028,12 @@ describe('Robustness', () => {
     if (which === 'a run from History') await pickEarlier();
     else await filled(threadId, 4);
     const retry = await screen.findByRole<HTMLButtonElement>('button', { name: /^Retry / });
-    await waitFor(() => { expect(retry.disabled).toBe(false); });
+    await waitFor(() => { expect(retry.getAttribute('aria-disabled')).toBe('false'); });
     act(() => { retry.focus(); });
     await userEvent.setup().keyboard('{Enter}');
     await rowsIn(which === 'a run from History' ? 6 : 5);
     expect(document.activeElement).toBe(table().closest('section'));
   });
-
-  /** Closes the project, then opens it again as saved. */
-  async function reopen(closing: Promise<void>) {
-    await act(() => closing);
-    cleanup();
-    await settle();
-    const saved = state.written;
-    if (!saved) throw new Error('not written');
-    state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
-    await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
-  }
 
   test('rows still being filled in when the project closes are dropped, and none reads as refused once it reopens', async () => {
     const { threadId } = await locked();
@@ -965,11 +1047,6 @@ describe('Robustness', () => {
     await filled(threadId, 5);
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
   });
-
-  const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
-    const { EngineError } = await import('@ceteris/engine-bridge');
-    return new EngineError({ kind, message: 'No answer came.' });
-  };
 
   test.each(['fit', 'reading'])('a row whose %s fails in the engine as the project reopens says why; every other row keeps its numbers and its place in the count, and Retry asks for it again (5.8)', async (what) => {
     state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
@@ -1140,7 +1217,6 @@ describe('Robustness', () => {
     await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
   });
 
-  const unaddedLines = () => screen.queryAllByText(/Couldn’t add/).map((line) => line.textContent);
   const estimatedRows = () => state.asked.flatMap(({ type, payload }) => {
     const { se, excludeRows } = (payload.spec ?? {}) as { se?: string; excludeRows?: number[] };
     return type === 'estimate' ? [excludeRows ? 'influential' : se] : [];
@@ -1163,8 +1239,8 @@ describe('Robustness', () => {
     expect(estimatedRows()).toEqual(['classical', 'HC0']);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical']);
     const left = ['SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points'];
-    expect(unaddedLines()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`));
-    expect(unadded().map((e) => e.reason)).toEqual(left.map(() => 'No answer came.'));
+    expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    expect(unaddedLog().map((e) => e.reason)).toEqual(left.map(() => 'No answer came.'));
 
     state.refuses = () => false;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
@@ -1179,10 +1255,10 @@ describe('Robustness', () => {
     diagnosing(() => Promise.reject(error));
     state.asked = [];
     showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     expect(estimatedRows()).toEqual([]);
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
-    expect(unaddedLines()).toEqual(['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'].map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    expect(unadded()).toEqual(['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'].map((label) => `Couldn’t add ${label}: No answer came. Retry`));
     vi.restoreAllMocks();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
@@ -1208,7 +1284,7 @@ describe('Robustness', () => {
     const error = await failure('cancelled');
     diagnosing(() => Promise.reject(error));
     showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     vi.restoreAllMocks();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     await rowsIn(1);
@@ -1221,7 +1297,7 @@ describe('Robustness', () => {
     const error = await failure('cancelled');
     diagnosing(() => Promise.reject(error));
     const step = showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     await pickEarlier();
     await rowsIn(1);
     expect(cell(/^Without tenure/, 'Estimate')).not.toMatch(/^$|can’t be given/);
@@ -1254,6 +1330,18 @@ describe('Robustness', () => {
     expect(asked.mock.calls.filter(([type]) => type === 'diagnose')).toHaveLength(1);
   });
 
+  test('adds no row beside a main result that got no answer, and all of them once it has one (5.8, rule 5)', async () => {
+    const { threadId } = await locked();
+    const alternatives = vi.spyOn(kit.store.actions, 'estimateAlternative');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(await failure('internal'));
+    showRobustness(threadId);
+    await screen.findByText(/No answer came/);
+    for (let turn = 0; turn < 5; turn++) await settle();
+    expect(alternatives).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Retry/ }));
+    await rowsIn(5);
+  });
+
   test('a run picked while the rows there are being read again waits for the one being read (5.8, section 8)', async () => {
     const { threadId } = await locked();
     await filled(threadId, 5);
@@ -1266,7 +1354,7 @@ describe('Robustness', () => {
     });
     const promote = vi.spyOn(kit.store.actions, 'promote');
     showRobustness(threadId);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Add row' }).getAttribute('aria-disabled')).toBe('false'); });
     await pickEarlier();
     await settle();
     expect(promote).not.toHaveBeenCalled();
@@ -1293,7 +1381,7 @@ describe('Robustness', () => {
       throw error;
     });
     await filled(threadId, 5);
-    expect(unaddedLines()).toEqual([]);
+    expect(unadded()).toEqual([]);
     expect(cell(/^SE: HC0/, 'Estimate')).toBe('can’t be given');
   });
 
@@ -1385,7 +1473,7 @@ describe('Robustness', () => {
       throw error;
     });
     showRobustness(threadId);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Add row' }).getAttribute('aria-disabled')).toBe('false'); });
     await pickEarlier();
     looking.resolve(undefined);
     await settle();
@@ -1429,7 +1517,7 @@ describe('Robustness', () => {
     await settle();
     await expect(refusing.mock.results[0]?.value).rejects.toThrow('The project was closed before this finished');
     expect(fail).not.toHaveBeenCalled();
-    expect(unadded()).toEqual([]);
+    expect(unaddedLog()).toEqual([]);
   });
 
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
@@ -1522,5 +1610,276 @@ describe('Robustness', () => {
     expect(table().querySelectorAll('.rob-ticks, svg.rob-interval')).toHaveLength(0);
     expect(screen.getAllByText(new RegExp(why))).toHaveLength(1);
     expect(page()).not.toMatch(/undefined|NaN|Infinity/);
+  });
+});
+
+describe('on a declared panel (P2.2, P2-10)', () => {
+  /** wage1 declared a panel of nr over year, and the main equation locked under the estimator, with these terms and regressors too. */
+  async function lockedOn(kind: 'ols' | 'fe' | 're', se: 'classical' | 'cluster' = 'cluster', terms: TermRecipe[] = [], beside: string[] = []) {
+    const threadId = await ready(kit);
+    if (terms.length > 0) await kit.store.actions.changeTerms(hash, () => terms);
+    await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    const spec = { ...MAIN, regressors: [...MAIN.regressors, ...beside], estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    const main = (await kit.store.actions.estimate(threadId, draftOf(spec))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    return { threadId, main };
+  }
+
+  test('a locked random effects model has its classical SEs, fixed effects naming the control it leaves out, and pooled OLS; the locked result stays as it was', async () => {
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
+    const { threadId, main } = await lockedOn('re');
+    const before = structuredClone(state.written?.runs.find((r) => r.id === main));
+    const view = await filled(threadId, 3);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: fixed effects; Without tenure', 'Estimator: pooled OLS']);
+    expect(promotions().map((e) => e.standard)).toEqual([true, true, true]);
+    const rows = state.written?.runs.filter((r) => r.id !== main);
+    expect(rows?.map((r) => [r.spec.estimator, r.spec.se])).toEqual([
+      [{ kind: 're', unit: 'nr' }, 'classical'],
+      [{ kind: 'fe', unit: 'nr' }, 'cluster'],
+      [{ kind: 'ols' }, 'cluster'],
+    ]);
+    expect(state.written?.runs.find((r) => r.id === main)).toEqual(before);
+    expect(state.written?.threads[0]?.lockedRunId).toBe(main);
+    expect(looks().filter((e) => e.runId === main)).toHaveLength(1);
+    expect(document.querySelector('.rob-refused')).toBeNull();
+    // Reopened, it fills in nothing again.
+    const logged = state.log.length;
+    view.unmount();
+    await filled(threadId, 3);
+    expect(state.log.length).toBe(logged);
+  });
+
+  test.each([['re', 'fe', /^Estimator: fixed effects/], ['fe', 're', /^Estimator: random effects/], ['ols', 're', /^Estimator: random effects/]] as const)(
+    'under %s, the %s row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)',
+    async (kind, failing, name) => {
+      state.unheld = { neverChange: [], collinear: [] };
+      const { threadId } = await lockedOn(kind);
+      const rows = kind === 'ols' ? 8 : 3;
+      await filled(threadId, rows);
+      await costsOnlyItself(threadId, rows, (spec) => spec.estimator.kind === failing, name);
+    },
+  );
+
+  test('beside a square each estimator’s row is judged by its own effect at the mean, never by its coefficient or the main result’s effect (P2.2)', async () => {
+    state.unheld = { neverChange: [], collinear: [] };
+    // Pooled OLS keeps the significance, fixed effects lose it and 0.432, their coefficient, would have kept it.
+    state.helps = (request, spec) => (request.kind === 'quadratic' ? quadratic(12.56, spec.estimator.kind === 'fe' ? effect(0.0312, 0.2912) : effect(0.0912, 0.0011)) : undefined);
+    const { threadId } = await lockedOn('re', 'cluster', [educsq], ['educsq']);
+    await filled(threadId, 3);
+    expect([cell(/^Estimator: fixed effects/, 'Estimate'), cell(/^Estimator: fixed effects/, 'p')]).toEqual(['0.031', '0.291']);
+    expect(rowText(/^Estimator: fixed effects/)).toContain('Doesn’t hold');
+    expect(rowText(/^Estimator: pooled OLS/)).not.toContain('Doesn’t hold');
+    expect(screen.getByText('Holds in 2 of 3 alternatives:')).toBeTruthy();
+  });
+
+  test('fixed effects without the 0/1 variable of an interaction are read at its share, against the main result at 0 and at 1 (P2.2)', async () => {
+    state.unheld = { neverChange: ['female'], collinear: [] };
+    state.averages = { female: 0.479 };
+    state.helps = (request) =>
+      request.kind === 'interaction' ? { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, 0.0011) }, { at: 1, ...effect(0.0512, 0.0812) }] }
+        : request.kind === 'average' ? { kind: 'average', form: 'level', at: state.averages, effect: effect(0.0712, 0.0021) }
+        : undefined;
+    const { threadId } = await lockedOn('re', 'cluster', [byFemale], ['female', 'educ_female']);
+    await filled(threadId, 6);
+    expect(rowNames()).toEqual([
+      'Main result (locked)at female = 0', 'at female = 1', 'SE: classicalat female = 0', 'at female = 1',
+      'Estimator: fixed effects; Without femaleat the share of female (0.479)', 'Estimator: pooled OLSat female = 0', 'at female = 1',
+    ]);
+    expect(rowText(/^Estimator: fixed effects/)).toContain('Doesn’t hold');
+    expect(within(table()).getByRole('row', { name: /^Estimator: fixed effects/ }).querySelectorAll('.rob-ref')).toHaveLength(2);
+    expect(screen.getByText('Holds in 2 of 3 alternatives:')).toBeTruthy();
+  });
+
+  test('a row that can’t exist is named under the table with why, and never tried', async () => {
+    state.unheld = { neverChange: ['educ'], collinear: [] };
+    const { threadId } = await lockedOn('re');
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: pooled OLS']);
+    expect([...document.querySelectorAll('.rob-refused')].map((p) => p.textContent)).toEqual(['No fixed effects row: educ never changes within nr, so fixed effects can’t estimate it.']);
+    expect(state.asked.filter((a) => a.type === 'estimate').some((a) => (a.payload.spec as ModelSpec).estimator.kind === 'fe')).toBe(false);
+  });
+
+  test('no row is tried before the panel’s answer is in, since fixed effects would be asked for terms it can’t hold', async () => {
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
+    const held = Promise.withResolvers<undefined>();
+    state.weighing = held.promise;
+    const { threadId } = await lockedOn('re');
+    showRobustness(threadId);
+    await settle();
+    await settle();
+    expect(rowNames()).toEqual(['Main result (locked)', undefined]);
+    expect(promotions()).toEqual([]);
+    held.resolve(undefined);
+    await rowsIn(3);
+    expect(rowNames()).toContain('Estimator: fixed effects; Without tenure');
+    expect(document.querySelector('.rob-refused')).toBeNull();
+  });
+
+  test('without the panel’s answer the other rows are filled in, it says so, and Retry adds the rest', async () => {
+    state.unheld = null;
+    const { threadId } = await lockedOn('re');
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: pooled OLS']);
+    expect(page()).toContain('Couldn’t read what the panel allows, so the rows under other panel estimators are missing. The engine stopped.');
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await rowsIn(3);
+    expect(rowNames()).toContain('Estimator: fixed effects; Without tenure');
+    expect(page()).not.toContain('Couldn’t read what the panel allows');
+  });
+
+  test.each([
+    ['ols', (spec: ModelSpec) => spec.estimator.kind === 'fe', 6, ['Estimator: fixed effects', 'Estimator: random effects']],
+    ['fe', (spec: ModelSpec) => spec.estimator.kind === 're', 1, ['Estimator: random effects', 'Estimator: pooled OLS']],
+    ['re', (spec: ModelSpec) => spec.se === 'classical', 0, ['SE: classical', 'Estimator: fixed effects', 'Estimator: pooled OLS']],
+  ] as const)('the user’s Stop under a locked %s model adds none of the rows left, each named with its own Retry (5.8, section 8)', async (kind, stops, before, left) => {
+    const { threadId } = await lockedOn(kind);
+    const error = await failure('cancelled');
+    state.refuses = (spec) => { if (stops(spec)) throw error; return false; };
+    showRobustness(threadId);
+    await waitFor(() => { expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`)); });
+    expect(state.log.flatMap((e) => (e.type === 'rowRefused' ? [e.reason] : []))).toEqual(left.map(() => 'No answer came.'));
+    const fits = () => state.asked.filter((a) => a.type === 'estimate').length;
+    const asked = fits();
+    await settle();
+    expect(fits()).toBe(asked);
+
+    state.refuses = () => false;
+    const last = left.at(-1) ?? '';
+    await userEvent.setup().click(screen.getByRole('button', { name: `Retry ${last}` }));
+    await rowsIn(before + 1);
+    expect(rowNames()).toContain(last);
+    expect(unadded()).toHaveLength(left.length - 1);
+  });
+
+  test('the user’s Stop while the step reads what the panel allows looks for no influential points and adds no row, until Retry (5.8, section 8)', async () => {
+    const { threadId } = await lockedOn('ols');
+    const error = await failure('cancelled');
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    const asked: string[] = [];
+    vi.spyOn(kit.store.engine, 'request').mockImplementation((type, payload) => {
+      asked.push(type);
+      return type === 'panelShape' ? Promise.reject(error) : request(type, payload);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(unadded()).toHaveLength(5); });
+    expect(asked).toEqual(['panelShape']);
+    expect(screen.getAllByRole('alert').map((note) => note.textContent)).toEqual([expect.stringContaining('Couldn’t find the influential points'), expect.stringContaining('Couldn’t read what the panel allows')]);
+    vi.restoreAllMocks();
+    const [, panelRetry] = screen.getAllByRole('button', { name: 'Retry' });
+    if (!panelRetry) throw new Error('no Retry for the panel');
+    await userEvent.setup().click(panelRetry);
+    await rowsIn(2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'Estimator: fixed effects', 'Estimator: random effects']);
+    expect(document.activeElement).toBe(table().closest('section'));
+  });
+
+  test('what the panel allows is read after the rows there and beside nothing else, the influential points after it (5.8, section 8)', async () => {
+    const { threadId } = await lockedOn('ols');
+    await filled(threadId, 8);
+    await reopen(kit.store.actions.closeProject());
+    const [reading, answering] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    const asked: string[] = [];
+    vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      asked.push(type);
+      if (type === 'panelShape') await answering.promise;
+      return request(type, payload);
+    });
+    showRobustness(threadId);
+    await settle();
+    expect(asked).toEqual([]);
+    reading.resolve(undefined);
+    await waitFor(() => { expect(asked).toEqual(['panelShape']); });
+    await settle();
+    expect(asked).toEqual(['panelShape']);
+    answering.resolve(undefined);
+    await waitFor(() => { expect(asked).toEqual(['panelShape', 'fixedEffectsTerms', 'diagnose']); });
+  });
+
+  test('a pooled OLS model under classical SEs has the row clustered by nr without the panel’s answer too, never one by a column a card named before (P2.2)', async () => {
+    state.unheld = null;
+    const { threadId } = await lockedOn('ols', 'classical');
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
+    state.influential = [];
+    await filled(threadId, 5);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: HC0', 'SE: HC1', 'SE: HC2', 'SE: HC3', 'SE: clustered by nr']);
+  });
+});
+
+describe('a locked 2SLS model (P2.3, P2-21)', () => {
+  async function lockedIv(panel: Panel | null = null) {
+    const threadId = await ready(kit);
+    if (panel) await kit.store.actions.setPanel(hash, panel);
+    const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    state.influential = [];
+    return threadId;
+  }
+
+  test('its other SE type and OLS on the same equation, named OLS', async () => {
+    const threadId = await lockedIv();
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
+    // Its Check has no Bad controls card to send anyone to.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
+    const debatable = await screen.findByRole('menuitem', { name: /^With and without a debatable control/ });
+    expect(debatable.getAttribute('aria-disabled')).toBe('true');
+    expect(debatable.textContent).toContain('mark one on Check while the model is OLS');
+    expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test('a control marked while the model was OLS is named, and the menu still says why its line is off (section 10)', async () => {
+    const threadId = await lockedIv();
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'exper' }] } }));
+    await filled(threadId, 3);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
+    const debatable = await screen.findByRole('menuitem', { name: /^With and without a debatable control/ });
+    expect([debatable.getAttribute('aria-disabled'), debatable.textContent]).toEqual([
+      'true',
+      'With and without a debatable controlMarked in the Bad controls card: exper. 2SLS has no Bad controls card: mark one on Check while the model is OLS',
+    ]);
+  });
+
+  test('a row whose own first-stage F is under 10 says its instruments are weak, and one line says what that means (P2.3)', async () => {
+    const threadId = await lockedIv();
+    // The rows are fitted after the main result, whose own F is 49.53.
+    state.firstF = 6.32;
+    await filled(threadId, 2);
+    expect([...document.querySelectorAll('.rob-table tbody tr')].map((tr) => tr.textContent.includes('weak instruments'))).toEqual([false, true, false]);
+    expect(screen.getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
+  });
+
+  test('on a declared panel it also has the row clustered by nr, and no fixed or random effects row (P2.3)', async () => {
+    await filled(await lockedIv({ unit: 'nr', time: 'year' }), 3);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: pooled OLS']);
+    expect(document.querySelector('.rob-refused')).toBeNull();
+    expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test.each([null, { unit: 'nr', time: 'year' }])('the user’s Stop on its first row adds none of the rest and says nothing of a panel, which no 2SLS row asks about (5.8, section 8)', async (panel) => {
+    const threadId = await lockedIv(panel);
+    const error = await failure('cancelled');
+    state.refuses = (spec) => { if (spec.se === 'classical') throw error; return false; };
+    showRobustness(threadId);
+    const ols = panel ? 'Estimator: pooled OLS' : 'Estimator: OLS';
+    const left = ['SE: classical', ...(panel ? ['SE: clustered by nr'] : []), ols];
+    await waitFor(() => { expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`)); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: `Retry ${ols}` }));
+    await rowsIn(1);
+    expect(rowNames()).toEqual(['Main result (locked)', ols]);
+  });
+
+  test('its row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)', async () => {
+    const threadId = await lockedIv();
+    await filled(threadId, 2);
+    await costsOnlyItself(threadId, 2, (spec) => spec.estimator.kind === '2sls' && spec.se === 'classical', /^SE: classical/);
   });
 });

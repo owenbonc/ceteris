@@ -1,7 +1,7 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import type { Dataset, Estimand, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, promote, recordRun, threadOf, unlock, type Change } from './index';
+import type { CleanBlock, Dataset, Estimand, LogEntry, ModelSpec, Project, Run, TermRecipe } from '@ceteris/contracts';
+import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, panelNow, promote, recipesOf, recordRun, threadOf, unlock, type Change } from './index';
 
 export const hash = (c: string) => c.repeat(64);
 export const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -19,6 +19,7 @@ export const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 
 /** Replays operations, collecting the log as the store appends it. */
@@ -48,19 +49,22 @@ export class Story {
     return this.apply(editEstimand(this.project, { threadId, estimand: { ...threadOf(this.project, threadId).estimand, ...change }, now: at(minute) }));
   }
   run(threadId: string, runId: string, regressors: string[], minute: number, n = 526, se: Exclude<ModelSpec['se'], 'cluster'> = 'HC1'): this {
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
-    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] };
+    const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
   }
-  /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
-  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
+  /** A run the app makes for a robustness row of the locked model, as the store's estimateAlternative does: a standard one, else one without a debatable control. */
+  rowRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, made: { standard: true } | { debatable: true }, excludeRows?: number[]): this {
     const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se, ...(excludeRows && { excludeRows }) };
-    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
-    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
+    const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se, ...(excludeRows && { excludeRows }) };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [], ...(parentId && { parentId }) };
+    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), ...made }));
+  }
+  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
+    return this.rowRun(threadId, runId, regressors, minute, se, { standard: true }, excludeRows);
   }
   claim(runId: string, minute: number, n = 526): this {
-    return this.apply(claimRun(this.project, { runId, n, now: at(minute) }));
+    return this.apply(claimRun(this.project, { runId, n, panel: null, now: at(minute) }));
   }
   /** Lock and see result, as the store does it: the lock entry, then the bridge's look for a run not yet looked at. */
   lock(threadId: string, runId: string, minute: number): this {
@@ -79,3 +83,27 @@ export class Story {
     return this.apply(unlock(this.project, { threadId, now: at(minute) }));
   }
 }
+
+export const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
+export const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run => ({
+  id,
+  threadId: 't1',
+  createdAt: at(3),
+  spec: spec(regressors),
+  pipelineHash: hash('b'),
+  recipeHash: hash('c'),
+  panel: null,
+  columnRecipes: {},
+  tests: [],
+  ...change,
+});
+/** As the store records it: asked for under the first dataset's panel now, with its columns' recipes. */
+export const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) => {
+  const [data] = story.project.datasets;
+  const asked = data ? { ...r, panel: panelNow({ panel: data.panel, clean }), columnRecipes: recipesOf(data.meta.columns) } : r;
+  return recordRun(story.project, { run: asked, clean, terms, n, now: r.createdAt });
+};
+
+export const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
+export const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
+  ({ id, enabled: true, kind: 'dropMissing', params: { columns: [id] }, ...change }) as CleanBlock;

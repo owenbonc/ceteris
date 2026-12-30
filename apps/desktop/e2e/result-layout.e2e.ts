@@ -5,7 +5,7 @@
 // past, so Result, Model's History and the Report carry its date. Seeded with the domain's own functions on a
 // synthetic file, as result.e2e.ts does, and opened as a double-click on its file would.
 import type { CeterisApi, ChannelInput, DatasetMeta, LogEntry, ModelSpec, Project } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,7 @@ const Y = 'log_real_hourly_earnings_in_1976_dollars_from_the_march_supplement';
 const X = 'years_of_completed_schooling_including_vocational_and_apprenticeship';
 const controls = Array.from({ length: 13 }, (_, i) => `control_variable_number_${String(i + 1).padStart(2, '0')}_with_a_long_descriptive_suffix`);
 const question = 'How much does one more year of schooling raise hourly earnings, other things equal?';
-const full: ModelSpec = { outcome: Y, regressors: [X, ...controls], se: 'HC1' };
+const full: ModelSpec = { outcome: Y, regressors: [X, ...controls], estimator: { kind: 'ols' }, se: 'HC1' };
 const earlier: ModelSpec = {
   ...full,
   regressors: full.regressors.slice(0, -1),
@@ -100,9 +100,10 @@ async function seed(): Promise<string> {
     name: 'earnings_and_schooling_survey.csv',
     format: 'csv',
     firstRow: null,
+    saved: null,
     text,
   });
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, csv: meta.reading.csv, clean: [], terms: [] });
   const key = {
     dataset: meta.hash,
     pipeline: built.pipelineHash,
@@ -115,7 +116,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, {
@@ -157,6 +158,8 @@ async function seed(): Promise<string> {
       spec,
       pipelineHash: built.pipelineHash,
       recipeHash: built.recipeHash,
+      panel: null,
+      columnRecipes: recipesOf(meta.columns),
       tests: [],
     };
     const recorded = recordRun(project, {
@@ -208,12 +211,12 @@ async function seed(): Promise<string> {
   await support.invoke(page, 'project:save', {
     projectId: created.id,
     as: false,
-    analysis: '',
+    analysis: { python: '', helper: '', stata: '' },
     versions,
   });
   await support.invoke(page, 'project:close', {
     projectId: created.id,
-    file: { analysis: '', versions },
+    file: { analysis: { python: '', helper: '', stata: '' }, versions },
     place: null,
   });
   return file;

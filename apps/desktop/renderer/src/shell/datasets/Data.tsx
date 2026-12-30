@@ -1,8 +1,8 @@
 // Data (5.1): the loaded dataset, its source line, each column's type and description, its row overlap with the
-// project's other datasets, and the rows as loaded. Types come from the project, never from the engine's re-inference.
+// project's other datasets, whether its rows are a panel (P2.2), and the rows as loaded. Types come from the project, never from the engine's re-inference.
 import type { ColumnKind, ColumnMeta, Dataset } from '@ceteris/contracts';
 import { columnName, sameValue } from '@ceteris/project';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { actions, useLoadingDataset, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, Chip, DecisionBar, Notice, Skeleton, StepBody } from '../../ui/card';
@@ -10,13 +10,16 @@ import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { formatCount, formatPercent } from '../../ui/format';
+import { oneTabStop } from '../../ui/grid';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEnter, isEscape } from '../../ui/keys';
 import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { FirstDataRow, ReadingNotes } from './FileReading';
+import { RowsAre } from './RowsAre';
 import { RowsGrid } from './RowsGrid';
 import { TryAgain } from './TryAgain';
 import { EngineWait } from '../EngineWait';
@@ -82,6 +85,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
           )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
           <FirstDataRow project={session.project} dataset={dataset} />
+          <RowsAre key={hash} dataset={dataset} />
           <Variables dataset={dataset} counts={counts} heldKinds={loaded.data ? heldKinds : null} />
         </Card>
         <Card
@@ -155,7 +159,7 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (!isEnter(event)) return;
           // The key is spent committing, so it can't also press whatever takes focus next.
           event.preventDefault();
           event.currentTarget.blur();
@@ -168,11 +172,12 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
 /** heldKinds: each column's kind as loaded and after Clean, by its loaded name. */
 function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: Map<string, number>; heldKinds: Map<string, ColumnKind[]> | null }) {
   const [search, setSearch] = useState<string | null>(null);
+  const missing = useId();
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
-    <div className="ds-scroll" role="group" aria-label="Variables">
+    <div className="ds-scroll">
       <ReadingNotes dataset={dataset} />
-      <Table className="ds-vartable">
+      <Table className="ds-vartable" role="grid" aria-label="Variables">
         <colgroup>
           <col className="ds-col-var" />
           <col className="ds-col-type" />
@@ -194,18 +199,18 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
                     value={search}
                     onChange={(event) => { setSearch(event.target.value); }}
                     onBlur={() => { if (search === '') setSearch(null); }}
-                    onKeyDown={(event) => { if (event.key === 'Escape') setSearch(null); }}
+                    onKeyDown={(event) => { if (isEscape(event)) setSearch(null); }}
                   />
                 )}
               </span>
             </Th>
             <Th>Type</Th>
             <Th>Description</Th>
-            <Th num>Missing</Th>
+            <Th num id={missing}>Missing</Th>
           </tr>
         </thead>
-        <tbody>
-          {columns.map((column) => (
+        <tbody ref={oneTabStop}>
+          {columns.map((column, i) => (
             <tr key={column.name}>
               <Td className="ds-name">
                 <span className="nm" title={column.name}>
@@ -219,9 +224,9 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
                 </span>
               </Td>
               <Td>
-                <Description hash={dataset.meta.hash} column={column} />
+                <Description hash={dataset.meta.hash} column={column} describedBy={`${missing} ${missing}-${String(i)}`} />
               </Td>
-              <Td num>{counts.has(column.name) ? formatCount(counts.get(column.name) ?? 0) : <Skeleton width={24} className="ds-inline-sk" />}</Td>
+              <Td num id={`${missing}-${String(i)}`}>{counts.has(column.name) ? formatCount(counts.get(column.name) ?? 0) : <Skeleton width={24} className="ds-inline-sk" />}</Td>
             </tr>
           ))}
         </tbody>
@@ -232,6 +237,11 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
 }
 
 const OTHER = '\u0000other';
+
+// The closing list hands focus back once this field is drawn, which would blur it empty and so close it.
+const focusAfterList = (field: HTMLInputElement | null) => {
+  setTimeout(() => field?.focus());
+};
 
 /**
  * The column's type; Log asks which variable it is the log of, from the dataset's columns under their loaded-file names,
@@ -297,15 +307,15 @@ function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: 
           className="field-input ds-logof"
           aria-label={`${column.name} is the log of`}
           placeholder="Variable it is the log of"
-          autoFocus
+          ref={focusAfterList}
           value={typing}
           onChange={(event) => { setTyping(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && typing.trim()) {
+            if (isEnter(event) && typing.trim()) {
               event.preventDefault();
               setLog(typing.trim());
             }
-            if (event.key === 'Escape') setTyping(null);
+            if (isEscape(event)) setTyping(null);
           }}
           onBlur={() => {
             if (typing.trim()) setLog(typing.trim());
@@ -390,7 +400,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
                     onChange={(event) => { setDraft({ ...draft, values: Object.assign([...draft.values], { [i]: event.target.value }) }); }}
                     onBlur={() => { change(draft); }}
                     onKeyDown={(event) => {
-                      if (event.key !== 'Enter') return;
+                      if (!isEnter(event)) return;
                       event.preventDefault();
                       change(draft);
                     }}
@@ -424,7 +434,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
           onChange={(event) => { setFactor(event.target.value); }}
           onBlur={() => { change({ ...draft, factor }); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (isEnter(event)) {
               event.preventDefault();
               change({ ...draft, factor });
             }
@@ -437,13 +447,14 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
 }
 
 /** The column's plain-English description, saved when the field is left (5.1). */
-function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
+function Description({ hash, column, describedBy }: { hash: string; column: ColumnMeta; describedBy: string }) {
   const saved = column.description ?? '';
   return (
     <textarea
       className="ds-desc"
       rows={1}
       aria-label={`Description of ${column.name}`}
+      aria-describedby={describedBy}
       placeholder="Add a description"
       defaultValue={saved}
       onBlur={(event) => {
@@ -453,11 +464,12 @@ function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {
-        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (!isEnter(event) && !isEscape(event)) return;
         // The key is spent leaving the field, so it can't also press whatever takes focus next.
         event.preventDefault();
-        if (event.key === 'Escape') event.currentTarget.value = saved;
+        if (isEscape(event)) event.currentTarget.value = saved;
         event.currentTarget.blur();
+        event.currentTarget.closest('tr')?.querySelector('button')?.focus();
       }}
     />
   );

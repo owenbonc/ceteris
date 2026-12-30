@@ -2,18 +2,20 @@ import type { Dataset, Estimand } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
+  appMade,
   askOnAnotherDataset,
   chanceLines,
+  claimRun,
   changeClean,
   copiedFrom,
   countLine,
   estimandMarking,
   lock,
-  locks,
   modelLabel,
   pickDataset,
   promote,
-  rowsOf,
+  reopened,
+  rowMade,
   sampleChanges,
   threadOf,
   unlock,
@@ -111,6 +113,16 @@ describe('the model label (5.10)', () => {
     expect(modelLabel(user.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 
+  it('counts a row without a debatable control, which the user asked for, though the app made its run until the user estimates it (5.8, 5.10)', () => {
+    const story = standardRows().rowRun('t1', 'D', tenure, 7, 'HC1', { debatable: true }).promote('t1', 'D', 7);
+    expect(['A', 'S0', 'D'].map((id) => [appMade(story.log, id), rowMade(story.log, id)])).toEqual([[false, false], [true, true], [false, true]]);
+    story.claim('D', 8);
+    expect(rowMade(story.log, 'D')).toBe(false);
+    expect(rowMade(story.log, 'none')).toBe(false);
+    story.unlock('t1', 9).run('t1', 'B', female, 10).lock('t1', 'B', 11);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
   it('reads only its own estimand', () => {
     const story = threeRuns().estimand('t2', 6).run('t2', 'D', educ, 7).lock('t2', 'D', 8).unlock('t2', 9);
     story.lock('t1', 'B', 10);
@@ -122,18 +134,20 @@ describe('the lock the log records (rule 2)', () => {
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  const pick = ({ lockedRunId, lockLog }: { lockedRunId: string | null; lockLog: unknown[] }) => ({ lockedRunId, lockLog });
-
-  it('folds the log to the project’s lock, lock log and rows under any order of locks, switches, unlocks and rows', () => {
+  it('reopens as the project stood under any order of locks, switches, unlocks, rows and runs claimed', () => {
     for (let seed = 1; seed <= 400; seed++) {
       const next = random(seed);
       const choose = <T>(items: T[]): T | undefined => items[Math.floor(next() * items.length)];
       const story = threeRuns();
+      const models = story.project;
       for (let step = 0; step < 30; step++) {
         const now = `2026-12-12T15:00:00.${String(step).padStart(3, '0')}Z`;
         const locked = threadOf(story.project, 't1').lockedRunId;
         const kind = next();
-        if (kind < 0.5) {
+        if (kind < 0.1) {
+          const claim = { runId: choose(['A', 'B', 'C']) ?? 'A', n: next() < 0.2 ? 200 : 526, panel: choose([null, { unit: 'married', time: null }]) ?? null, now };
+          story.apply(claimRun(story.project, claim));
+        } else if (kind < 0.5) {
           const runId = choose(['A', 'B', 'C']) ?? 'A';
           story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now, log: story.log }));
         } else if (kind < 0.8) story.apply(unlock(story.project, { threadId: 't1', now }));
@@ -141,8 +155,13 @@ describe('the lock the log records (rule 2)', () => {
           const runId = choose(['A', 'B', 'C'].filter((r) => r !== locked)) ?? 'A';
           story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now, ...(next() < 0.5 && { standard: true as const }) }));
         }
-        expect(locks(story.log, 't1'), `seed ${String(seed)}, step ${String(step)}`).toEqual(pick(threadOf(story.project, 't1')));
-        expect(rowsOf(story.log, 't1', new Set(['A', 'B', 'C']))).toEqual(threadOf(story.project, 't1').robustness);
+        const at = `seed ${String(seed)}, step ${String(step)}`;
+        expect(reopened(story.project, story.log), at).toEqual(story.project);
+        // No write after its models went through: all is the log's but the steps, which only a lock in force adds.
+        const { reached } = threadOf(story.project, 't1');
+        const unsaved = reopened(models, story.log);
+        expect({ ...unsaved, threads: unsaved.threads.map((t) => ({ ...t, reached })) }, at).toEqual(story.project);
+        expect(threadOf(unsaved, 't1').reached, at).toEqual(threadOf(story.project, 't1').lockedRunId === null ? ['estimand'] : reached);
       }
     }
   });

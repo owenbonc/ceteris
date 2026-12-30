@@ -31,7 +31,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
   // Some of a file's rows still show their numbers in the whole file, past the count of them.
-  const lastRow = [...pages.values()].reduce((most, { positions }) => Math.max(most, (positions.at(-1) ?? 0) + 1), total);
+  const lastRow = [...pages.values()].reduce((most, page) => Math.max(most, (page.positions.at(-1) ?? 0) + 1), Math.max(total, (positions?.at(-1) ?? 0) + 1));
   const rowWidth = 32 + formatCount(lastRow).length * DIGIT;
   const widths = columns.map((_, c) => Math.max(COLUMN, PADDING + (longest[c] ?? 0) * DIGIT));
   const least = widths.reduce((sum, width) => sum + width, rowWidth);

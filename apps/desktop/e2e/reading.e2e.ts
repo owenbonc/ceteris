@@ -29,7 +29,7 @@ const recipe = (id: string, name: string, kind: 'interaction' | 'power', inputs:
   kind === 'power'
     ? { id, name, kind, inputs: [inputs[0] ?? ''], params: { power: 2 } }
     : { id, name, kind, inputs: [inputs[0] ?? '', inputs[1] ?? ''], params: {} };
-const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 
 /** One request to a second copy of the app's engine worker, for the hashes and row counts the seed needs. */
 const ask = <T>(type: string, payload: unknown) => page.evaluate(([t, p]) => (globalThis as PageGlobal).ask(t, p), [type, payload] as const) as Promise<T>;
@@ -63,10 +63,10 @@ async function startEngine() {
 async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: string): Promise<string> {
   const { meta, bytes } = await ask<{ meta: DatasetMeta; bytes: string }>('loadSample', { name: 'wage1' });
   const columns = meta.columns.map((c): ColumnMeta => (c.name === 'lwage' ? { name: 'lwage', kind: 'log', recipe: lwage } : c));
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, csv: meta.reading.csv, clean: [], terms });
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
   const created = createProject({ id: `reading-${name}`, name, track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms, overlap: [], recipeHistory: [] }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms, overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: meta.hash, now: at(2) });
   const term = terms.find((t) => t.name === focus);
   const estimand = {
@@ -83,7 +83,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
     step: 'check',
   });
   const { n } = await ask<{ n: number }>('estimate', { key, spec: model, smallSample: false, focus, recipes: { lwage } });
-  const run = { id: 'run1', threadId: 't1', createdAt: at(4), spec: model, pipelineHash: built.pipelineHash, recipeHash: built.recipeHash, tests: [] };
+  const run = { id: 'run1', threadId: 't1', createdAt: at(4), spec: model, pipelineHash: built.pipelineHash, recipeHash: built.recipeHash, panel: null, columnRecipes: { lwage }, tests: [] };
   const recorded = recordRun(project, { run, clean: [], terms, n, now: at(4) });
   const locked = lock(recorded.project, { threadId: 't1', runId: 'run1', openCards: [], now: at(8), log: recorded.entries });
   project = markLooked(locked.project, { runId: 'run1', at: at(8) });
@@ -96,8 +96,8 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   const { versions } = await ask<{ versions: ChannelInput<'project:save'>['versions'] }>('init', {});
   const file = path.join(dir, `${name}.ctrs`);
   await support.saveTo(ceteris, file);
-  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return file;
 }
 
@@ -222,7 +222,7 @@ test('with lwage, a product of two 0/1 variables of interest reads as the extra 
 
 test('with classical SEs and 526 rows, normality reads Not needed though Jarque-Bera rejects (P2.1)', async () => {
   test.setTimeout(180_000);
-  await readResult(await seed('classical', { outcome: 'wage', regressors: ['educ', 'exper', 'tenure'], se: 'classical' }, [], 'educ'), null);
+  await readResult(await seed('classical', { outcome: 'wage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'classical' }, [], 'educ'), null);
   await onCheck();
   const normality = page.getByRole('button', { name: /MLR\.6 Normality/ });
   await expect(normality).toContainText('Not needed: 526 rows', { timeout: 60_000 });
@@ -238,7 +238,7 @@ test('with classical SEs and 526 rows, normality reads Not needed though Jarque-
 test('with wage in levels and lexper logged, a square and an interaction read per 1% more exper, its level, as Check does (5.5)', async () => {
   test.setTimeout(240_000);
   const squared = [lexper, recipe('lsq', 'lexper_sq', 'power', ['lexper'])];
-  const square = await readResult(await seed('level-log-square', { outcome: 'wage', regressors: ['lexper', 'lexper_sq', 'educ', 'tenure'], se: 'HC1' }, squared, 'lexper'), false);
+  const square = await readResult(await seed('level-log-square', { outcome: 'wage', regressors: ['lexper', 'lexper_sq', 'educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }, squared, 'lexper'), false);
   await shoot('level-log-square');
   // Native statsmodels: t_test("0.01*lexper + 0.0479*lexper_sq") at the mean of lexper, 2.3945, is 0.003298.
   expect(square.headline).toMatch(/^\+0\.003 wage per 1% more exper at lexper = 2\.394 \(its mean\) · /);
@@ -246,7 +246,7 @@ test('with wage in levels and lexper logged, a square and an interaction read pe
   expect(square.rows[1]).toMatch(/^Effect of 1% more exper at lexper = 2\.394 \(its mean\)\n/);
   await close();
   const crossed = [lexper, recipe('lf', 'lexper_female', 'interaction', ['lexper', 'female'])];
-  const interaction = await readResult(await seed('level-log-interaction', { outcome: 'wage', regressors: ['lexper', 'female', 'lexper_female', 'educ', 'tenure'], se: 'HC1' }, crossed, 'lexper'), false);
+  const interaction = await readResult(await seed('level-log-interaction', { outcome: 'wage', regressors: ['lexper', 'female', 'lexper_female', 'educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }, crossed, 'lexper'), false);
   // Native statsmodels: 0.01 of lexper's coefficient is 0.01137, and of lexper's plus the interaction's 0.00206.
   expect(interaction.headline).toMatch(/^\+0\.011 wage per 1% more exper at female = 0, \+0\.002 at female = 1 · /);
   expect(interaction.rows).toEqual(expect.arrayContaining(['Effect of 1% more exper at female = 0', 'Effect of 1% more exper at female = 1']));

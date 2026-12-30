@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { builtFrom, datasetColumns } from '@ceteris/project';
-import { python, unzipTo } from '../main/projects/rerun.test-util';
+import { APART, python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatR2, formatStat, formatValue } from '../renderer/src/ui/format';
 import { launch, openFile, pickVariable, saveTo } from './support';
 
@@ -23,7 +23,7 @@ let server: Server;
 let feed: string;
 // What reached the stub release feed, as it arrived on the wire.
 const arrived: { url: string; headers: string; body: string }[] = [];
-// Every request the window and its engine worker made, as Playwright saw them.
+// What Playwright saw the page and its engine worker ask for after launch(), which can miss the engine's first files.
 const requested: string[] = [];
 const errors: string[] = [];
 // The page's text, attributes and accessibility tree on each screen before the lock, checked once the hidden numbers are known.
@@ -88,8 +88,8 @@ const look = async (where: string) => {
   beforeLock.push({ where, seen: `${await page.content()}\n${await page.locator('body').ariaSnapshot()}` });
 };
 
-// Text that describes a result rather than measuring it.
-const words = new Set(['reading', 'hypothesis', 'terms']);
+// Words that describe a result rather than measure it.
+const words = new Set(['estimator', 'reading', 'hypothesis', 'terms']);
 
 /** Every value results.json holds, the script gives: numbers to a relative 1e-8, everything else exactly. */
 function same(rerun: unknown, saved: unknown, where: string): void {
@@ -223,8 +223,17 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect.poll(() => readFile(zip).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
   const { project, results } = await saved();
   const hash = project.datasets[0]?.meta.hash ?? '';
-  expect(Object.keys(unzipSync(await readFile(zip))).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  const entries = unzipSync(await readFile(zip));
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(project.runs.length).toBeGreaterThanOrEqual(2);
+  // The do-file loads the data where the package holds it, and each run is in it with its command.
+  const doFile = new TextDecoder().decode(entries['analysis.do']);
+  expect(new TextDecoder().decode(unzipSync(await readFile(file))['analysis.do'])).toBe(doFile);
+  expect(doFile).toContain(`"data/" + "${hash}" + "/" + "wage1.csv"`);
+  expect(doFile.match(/^\* Run \d+: .*$/gm)).toHaveLength(project.runs.length);
+  expect(doFile.match(/^regress lwage .*vce\(robust\)$/gm)?.length).toBeGreaterThanOrEqual(1);
+  expect(doFile).not.toContain('isn\'t in the do-file');
+  expect(new TextDecoder().decode(entries['README.txt'])).toContain('do analysis.do');
   expect(project.runs.flatMap((r) => r.tests.map((t) => t.kind))).toEqual(expect.arrayContaining(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'nested']));
   expect(Object.keys(results).sort()).toEqual(project.runs.map((r) => r.id).sort());
 
@@ -266,7 +275,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
       ...[...coefs.map((c) => c.estimate), ...columns.flatMap((c) => c.ci)].flatMap(value),
       ...columns.map((c) => c.t).flatMap(stat),
       ...columns.map((c) => c.p).flatMap(p),
-      ...[result.r2, result.adjR2].flatMap(shownAs(formatR2)),
+      ...[result.r2, result.adjR2].filter((x) => x !== undefined).flatMap(shownAs(formatR2)),
       ...[f.stat, ...beside.map((t) => t.statistic)].flatMap(stat),
       ...[f.p, ...beside.map((t) => t.p)].flatMap(p),
     ];
@@ -279,7 +288,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const unzipped = path.join(dir, 'unzipped');
   await unzipTo(file, unzipped);
   // -W error fails on the script's own library-version warning.
-  python(['-I', '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
+  python([...APART, '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
   const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as Record<string, { result: EstimateResult; tests: TestResult[] }>;
   expect(Object.keys(rerun).sort()).toEqual(Object.keys(results).sort());
   for (const run of project.runs) {
@@ -294,9 +303,9 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
 
 test('the network log of that whole project: every request stays in the app but the one update check, which carries nothing of it', async () => {
   const { project, results } = await saved();
-  expect(requested.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
   expect(requested.filter((url) => !url.startsWith('app://ceteris/'))).toEqual([]);
   const log = (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter(Boolean);
+  expect(log).toContain('app://ceteris/pyodide/pyodide.asm.wasm');
   expect(log.filter((line) => !/^(main |answered |app:\/\/ceteris\/)/.test(line))).toEqual([]);
   expect(log.filter((line) => line.startsWith('main ')).map((line) => (JSON.parse(line.slice(5)) as { url: string }).url)).toEqual([feed]);
   expect(arrived).toHaveLength(1);

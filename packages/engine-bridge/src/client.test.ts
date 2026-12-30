@@ -1,4 +1,5 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
+import type { FrameKey } from '@ceteris/contracts';
 import type { RequestEnvelope } from '@ceteris/contracts/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineClient, EngineError, type Restore, type Waiting, type WorkerLike } from './client';
@@ -6,7 +7,7 @@ import { EngineClient, EngineError, type Restore, type Waiting, type WorkerLike 
 const hash = (c: string) => c.repeat(64);
 const key = { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') };
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
-const health = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
+const health = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
 
 type Answer = (request: RequestEnvelope) => unknown;
 
@@ -75,7 +76,7 @@ describe('EngineClient', () => {
   it('matches each response to its request by id, whatever order they come back in', async () => {
     const { engine, workers } = client(null);
     const init = engine.request('init', {});
-    const check = engine.request('healthCheck', { key });
+    const check = engine.request('healthCheck', { key, panel: null });
     const [first, second] = workers[0]?.held ?? [];
     if (!first || !second) throw new Error('both requests should be sent');
     workers[0]?.reply(ok(second, health));
@@ -86,7 +87,7 @@ describe('EngineClient', () => {
 
   it('turns an engine error into a typed EngineError with its message', async () => {
     const { engine } = client((request) => ({ ...fail(request, 'collinear'), error: { kind: 'collinear', message: 'educ and educ2 move together.', terms: ['educ', 'educ2'] } }));
-    const error: unknown = await engine.request('healthCheck', { key }).catch((e: unknown) => e);
+    const error: unknown = await engine.request('healthCheck', { key, panel: null }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).failure).toEqual({ kind: 'collinear', message: 'educ and educ2 move together.', terms: ['educ', 'educ2'] });
   });
@@ -94,7 +95,7 @@ describe('EngineClient', () => {
   it('tells the user in plain words that an answer broke its contract, and the console what broke, never a value', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine } = client((request) => ok(request, { ...health, duplicates: -61.25, constant: 'wage' }));
-    const error: unknown = await engine.request('healthCheck', { key }).catch((e: unknown) => e);
+    const error: unknown = await engine.request('healthCheck', { key, panel: null }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(EngineError);
     expect((error as EngineError).failure).toEqual({
       kind: 'internal',
@@ -108,9 +109,9 @@ describe('EngineClient', () => {
 
   it('tells the user in plain words that the engine hit a fault of its own, and only the console which', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const fault = 'ZeroDivisionError\n  File "refine.py", line 88, in restriction_test\n';
+    const fault = 'ZeroDivisionError\n  File "refine.py", line 88, in run_test\n';
     const { engine, workers } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault } }));
-    expect(await outcomes([engine.request('healthCheck', { key })])).toEqual([
+    expect(await outcomes([engine.request('healthCheck', { key, panel: null })])).toEqual([
       { kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
     ]);
     expect(logged.mock.lastCall?.join(' ')).toContain('healthCheck');
@@ -121,7 +122,7 @@ describe('EngineClient', () => {
   it('takes no words of the engine’s own about a fault: an answer that carries some breaks its contract, and neither the user nor the console gets them', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault: 'ValueError', message: 'no root near 61.25' } }));
-    expect(await outcomes([engine.request('healthCheck', { key })])).toEqual([
+    expect(await outcomes([engine.request('healthCheck', { key, panel: null })])).toEqual([
       { kind: 'stopped', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. Try again, or leave this step and come back: the engine starts afresh. The fault is in the app, not in your data, and your work is kept.' },
     ]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
@@ -130,7 +131,7 @@ describe('EngineClient', () => {
   it('refuses a malformed payload before it reaches the engine, in plain words', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client((request) => ok(request, health));
-    await expect(engine.request('healthCheck', { key: { ...key, dataset: '61.25' } })).rejects.toMatchObject({
+    await expect(engine.request('healthCheck', { key: { ...key, dataset: '61.25' }, panel: null })).rejects.toMatchObject({
       failure: { kind: 'internal', message: 'Ceteris couldn’t put this to the engine, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
     });
     expect(JSON.stringify(logged.mock.calls)).toContain('dataset');
@@ -141,7 +142,7 @@ describe('EngineClient', () => {
   it('names what broke by the message’s own fields, never by a column, which in a CSV without a header row is a value', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     logged.mockClear();
-    const spec = { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const };
+    const spec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
     const estimate = { key, spec, smallSample: false, focus: 'educ', recipes: {} };
     const answers: Record<string, unknown>[] = [
       { rowsLost: { 'Ana Secret': -1 }, mde: { value: 1, se: 'x', unit: 'level', at: { 'Ana Secret': 'much' } } },
@@ -167,11 +168,11 @@ describe('EngineClient', () => {
     logged.mockClear();
     const message = 'wages.csv can\'t be read as a CSV file.';
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'unreadable-file', message, fault: 'ParserError\n  File "io.py", line 50' } }));
-    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) });
+    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, saved: null, bytes: new Uint8Array([1]) });
     expect(await outcomes([refused])).toEqual([{ kind: 'unreadable-file', message }]);
     expect(logged.mock.calls).toHaveLength(1);
     const { engine: other } = client((request) => fail(request, 'unreadable-file'));
-    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
+    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, saved: null, bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
     expect(logged.mock.calls).toHaveLength(1);
     expect(logged.mock.lastCall?.join(' ')).toContain('ParserError\n  File "io.py", line 50');
   });
@@ -179,7 +180,7 @@ describe('EngineClient', () => {
   it('fails every request in plain words when a message is no answer at all, and starts afresh', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client(null);
-    const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
     workers[0]?.reply({ id: '1', ok: -61.25 });
     const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
     expect(await outcomes(pending)).toEqual([unread, unread]);
@@ -192,7 +193,7 @@ describe('EngineClient', () => {
 
   it('stops by restarting the worker at once: every waiting request fails as stopped, and the next goes to the new worker', async () => {
     const { engine, workers } = client(null);
-    const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
     engine.cancel();
     const stopped = { kind: 'cancelled', message: 'You stopped this before the engine answered. To run it again, ask again, or leave this step and come back: your work is kept.' };
     expect(await outcomes(pending)).toEqual([stopped, stopped]);
@@ -205,7 +206,7 @@ describe('EngineClient', () => {
 
   it('fails every waiting request in plain words when the worker dies, and starts a new one for the next', async () => {
     const { engine, workers } = client(null);
-    const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
     workers[0]?.onerror?.({ message: 'Uncaught RuntimeError: memory access out of bounds' } as ErrorEvent);
     expect(workers[0]?.terminated).toBe(true);
     const stopped = { kind: 'stopped', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' };
@@ -218,17 +219,17 @@ describe('EngineClient', () => {
   it('never leaves a request waiting behind an answer to one that isn’t: every request fails, and asking again starts afresh', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client(null);
-    const first = engine.request('healthCheck', { key });
+    const first = engine.request('healthCheck', { key, panel: null });
     const answered = { id: '1', ok: true, result: health };
     workers[0]?.reply({ id: 'started', ok: true, result: null });
     workers[0]?.reply(answered);
     expect(await first).toEqual(health);
-    const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
     workers[0]?.reply(answered);
     const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer, so it shows none. Try again') as string };
     expect(await outcomes(pending)).toEqual([unread, unread]);
     expect(JSON.stringify(logged.mock.lastCall)).toContain('no request that waits');
-    const again = engine.request('healthCheck', { key });
+    const again = engine.request('healthCheck', { key, panel: null });
     const [request] = workers[1]?.held ?? [];
     if (!request) throw new Error('the request should be sent to a new worker');
     workers[1]?.reply(ok(request, health));
@@ -237,7 +238,7 @@ describe('EngineClient', () => {
 
   it('keeps its worker when a Stop comes just after the answer, with nothing waiting', async () => {
     const { engine, workers } = client((request) => ok(request, health));
-    await engine.request('healthCheck', { key });
+    await engine.request('healthCheck', { key, panel: null });
     engine.cancel();
     expect(workers.map((w) => w.terminated)).toEqual([false]);
   });
@@ -247,7 +248,7 @@ describe('EngineClient', () => {
     const lost = engine.request('init', {});
     engine.cancel();
     await expect(lost).rejects.toMatchObject({ failure: { kind: 'cancelled' } });
-    const pending = engine.request('healthCheck', { key });
+    const pending = engine.request('healthCheck', { key, panel: null });
     workers[0]?.onerror?.({ message: 'a second failure' } as ErrorEvent);
     workers[0]?.reply('half a message');
     const [request] = workers[1]?.held ?? [];
@@ -265,7 +266,7 @@ describe('EngineClient', () => {
     it('says so after 10 seconds without an answer and never ends it itself; the answer takes the word back', async () => {
       vi.useFakeTimers();
       const { engine, workers, waits } = client(null);
-      const pending = engine.request('healthCheck', { key });
+      const pending = engine.request('healthCheck', { key, panel: null });
       vi.advanceTimersByTime(9_999);
       expect(waits).toEqual([]);
       vi.advanceTimersByTime(1);
@@ -285,7 +286,7 @@ describe('EngineClient', () => {
     it('says nothing after an answer that came sooner', () => {
       vi.useFakeTimers();
       const { engine, workers, waits } = client(null);
-      void engine.request('healthCheck', { key });
+      void engine.request('healthCheck', { key, panel: null });
       vi.advanceTimersByTime(5_000);
       const [request] = workers[0]?.held ?? [];
       if (!request) throw new Error('the request should be sent');
@@ -299,7 +300,7 @@ describe('EngineClient', () => {
       const { engine, workers, waits } = client(null);
       void engine.request('init', {});
       vi.advanceTimersByTime(6_000);
-      void engine.request('healthCheck', { key });
+      void engine.request('healthCheck', { key, panel: null });
       vi.advanceTimersByTime(4_000);
       expect(waits).toEqual(['starting']);
       const [first] = workers[0]?.held ?? [];
@@ -314,12 +315,12 @@ describe('EngineClient', () => {
       vi.useFakeTimers();
       const { engine, workers, waits } = client(null);
       const started = { id: 'started', ok: true, result: null };
-      engine.request('healthCheck', { key }).catch(() => undefined);
+      engine.request('healthCheck', { key, panel: null }).catch(() => undefined);
       workers[0]?.reply(started);
       vi.advanceTimersByTime(10_000);
       expect(waits).toEqual(['working']);
       engine.cancel();
-      void engine.request('healthCheck', { key });
+      void engine.request('healthCheck', { key, panel: null });
       vi.advanceTimersByTime(10_000);
       expect(waits).toEqual(['working', false, 'starting']);
       workers[1]?.reply(started);
@@ -362,19 +363,36 @@ describe('EngineClient', () => {
       if (!held.pipeline) return fail(request, 'missing-pipeline');
       return ok(request, health);
     };
-    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, firstRow: null, bytes: new Uint8Array([1]) } }));
-    const pipeline = vi.fn(() => Promise.resolve({ firstRow: 2, clean: [], terms: [] }));
+    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, firstRow: null, saved: null, bytes: new Uint8Array([1]) } }));
+    const pipeline = vi.fn(() => Promise.resolve({ firstRow: 2, csv: READING.csv, clean: [], terms: [] }));
     const { engine, workers } = client(answer, { dataset, pipeline });
-    expect(await engine.request('healthCheck', { key })).toEqual(health);
+    expect(await engine.request('healthCheck', { key, panel: null })).toEqual(health);
     expect(dataset).toHaveBeenCalledWith(hash('a'));
     expect(pipeline).toHaveBeenCalledWith(key);
     expect(workers[0]?.sent.map((r) => r.type)).toEqual(['healthCheck', 'loadDataset', 'healthCheck', 'applyPipeline', 'healthCheck']);
   });
 
+  it('re-sends both runs’ frames for a nested test, which reads the smaller run’s too', async () => {
+    const against = { runId: 'S', spec: { outcome: 'y', regressors: ['x'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: hash('d'), recipeHash: hash('e') };
+    const smaller = { dataset: key.dataset, pipeline: against.pipelineHash, recipes: against.recipeHash };
+    const answered = { test: 'nested', statistic: 4.2, df: [1, 520], p: 0.04, reading: 'z matters at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+    const held = new Set<string>();
+    const pipeline = vi.fn(({ pipeline: of }: FrameKey) => { held.add(of); return Promise.resolve({ firstRow: 2, csv: READING.csv, clean: [], terms: [] }); });
+    const answer: Answer = (request) => {
+      if (request.type === 'applyPipeline') return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: key.dataset, reading: READING, columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), effects: [], warnings: [] });
+      return [key, smaller].every((frame) => held.has(frame.pipeline)) ? ok(request, answered) : fail(request, 'missing-pipeline');
+    };
+    const { engine } = client(answer, { ...restoreNothing, pipeline });
+    const asked = engine.request('runTest', { key, spec: { ...against.spec, regressors: ['x', 'z'] }, smallSample: false, recipes: {}, test: { kind: 'nested', against } });
+    await asked.catch(() => undefined);
+    expect(pipeline.mock.calls.map(([frame]) => frame)).toEqual([key, smaller]);
+    expect(await outcomes([asked])).toEqual([answered]);
+  });
+
   it('gives up when the engine still lacks the dataset after one re-send', async () => {
     const restore: Restore = { ...restoreNothing, dataset: () => Promise.resolve({ type: 'loadSample', payload: { name: 'wage1' } }) };
     const { engine, workers } = client((request) => (request.type === 'loadSample' ? ok(request, { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('d'), reading: READING, columns: [] }, bytes: 'AQ==' }) : fail(request, 'missing-dataset')), restore);
-    await expect(engine.request('healthCheck', { key })).rejects.toMatchObject({ failure: { kind: 'missing-dataset' } });
+    await expect(engine.request('healthCheck', { key, panel: null })).rejects.toMatchObject({ failure: { kind: 'missing-dataset' } });
     expect(workers[0]?.sent.map((r) => r.type)).toEqual(['healthCheck', 'loadSample', 'healthCheck']);
   });
 });

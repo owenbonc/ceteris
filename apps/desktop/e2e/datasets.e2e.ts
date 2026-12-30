@@ -140,6 +140,16 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
   // The correlation table starts with the first six number columns, and the user's choice replaces them (5.3).
   const columns = page.getByRole('button', { name: 'Columns to correlate' });
   await expect(columns).toContainText('6 columns');
+  // Whole numbers and decimals in one column end under its heading's last letter (section 10).
+  const ragged = await page.evaluate(`[...document.querySelectorAll('.su-stats tr')].flatMap((row, _, [head]) => [...row.cells].flatMap((cell, i) => {
+    const end = (el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return text.getBoundingClientRect().right;
+    };
+    return i > 0 && cell.textContent && Math.abs(end(cell) - end(head.cells[i])) > 0.5 ? [cell.textContent + ' under ' + head.cells[i].textContent] : [];
+  }))`);
+  expect(ragged).toEqual([]);
   await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
   await columns.click();
   await page.getByRole('menuitemcheckbox', { name: 'wage', exact: true }).click();
@@ -166,7 +176,7 @@ const fileMenu = (label: string) =>
 async function saved(file: string, change?: (opened: OpenedProject) => Promise<void>): Promise<OpenedProject> {
   const opened = await invoke(page, 'project:open', { path: file, groupId: null, versions });
   await change?.(opened);
-  await invoke(page, 'project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:close', { projectId: opened.project.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   return opened;
 }
 
@@ -251,7 +261,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
     const locked = lock(project, { threadId: thread.id, runId: run.id, openCards: [], now: at, log });
     await invoke(page, 'project:appendLog', { projectId: project.id, entries: [...locked.entries, { type: 'look', at, runId: run.id, threadId: thread.id }] });
     await invoke(page, 'project:write', { project: locked.project });
-    await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: '', versions });
+    await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
   });
   await reopen(file);
 

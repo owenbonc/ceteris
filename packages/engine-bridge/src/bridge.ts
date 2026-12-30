@@ -6,7 +6,6 @@ import type {
   FrameKey,
   HelperRequest,
   HelperView,
-  LogEntry,
   LookEntry,
   Project,
   Run,
@@ -17,7 +16,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
+import { columnName, columnRecipes, datasetColumns, datasetOf, frameOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import { EngineError, type EngineClient, type EngineFailure } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility, withholds } from './mask';
 
@@ -41,9 +40,9 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
-  /** The loaded columns' recipes now, in frame names, which the engine reads them by. */
-  recipesNow: Record<string, ColumnRecipe>;
-  /** Those and every recipe the columns had before, which rule 5 hides through. */
+  /** The recipes the loaded columns had when the run was asked for, in frame names, which the engine reads them by (5.1). */
+  loaded: Record<string, ColumnRecipe>;
+  /** Every recipe the columns have now or had before, which rule 5 hides through and refuses instruments by (P2.3). */
   columns: BuiltColumn[];
   /** The columns the user released in the confirm step (5.1), under the run's frame names. */
   released: string[];
@@ -70,7 +69,7 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    recipesNow: columnRecipes(dataset.meta.columns, clean),
+    loaded: columnRecipes(frameOf(project, dataset, run).meta.columns, clean),
     columns: datasetColumns(dataset, clean),
     released: thread.released.map((column) => columnName(column, clean)),
   };
@@ -92,7 +91,7 @@ export class Bridge {
   readonly #revealed = new Map<string, Run>();
   // One fit in flight per run: a second caller waits for it, so a run is never fitted twice at once.
   readonly #holding = new Map<string, Promise<Held>>();
-  // By frame key, hidden set and releases: a built frame's content never changes.
+  // By frame key, hidden set and releases: a built frame's content never changes while its project is open.
   readonly #builtFromFocus = new Map<string, string[]>();
   // Withheld views that stand for a refused request, kept apart because the views themselves can't say so (rule 5).
   readonly #refused = new WeakSet<TestView>();
@@ -113,14 +112,16 @@ export class Bridge {
     this.#options.engine.cancel();
   }
 
-  /** Starts a project's session: a run with lookedAt or a look in the log was looked at before and stays visible. */
-  open(project: Project, log: LogEntry[]): void {
+  /** Starts a project's session: a run with lookedAt, which the store takes from the log, was looked at before and stays visible. */
+  open(project: Project): void {
     this.#session++;
     this.#held.clear();
     this.#revealed.clear();
     this.#holding.clear();
-    const looked = new Set(log.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
-    for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
+    this.#builtFromFocus.clear();
+    // A replaced engine holds no frames either, and any other failure meets the next request too.
+    this.#options.engine.request('forgetFrames', {}).catch(() => undefined);
+    for (const run of project.runs) if (run.lookedAt !== undefined) this.#revealed.set(run.id, run);
   }
 
   #visibility({ project, run }: RunContext): Visibility {
@@ -180,9 +181,8 @@ export class Bridge {
     const held = await this.#hold(context, session);
     const hidden = await this.#hidden(context, session);
     const terms = helperTerms(helper, context.run.spec.regressors);
-    const recipes = context.recipesNow;
-    const key = JSON.stringify([helper, recipes]);
-    const asked = held.helpers.get(key) ?? this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
+    const key = JSON.stringify(helper);
+    const asked = held.helpers.get(key) ?? this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes: context.loaded });
     held.helpers.set(key, asked);
     let result: HelperResult;
     try {
@@ -216,7 +216,12 @@ export class Bridge {
     await log({ type: 'look', at: this.#now(), runId, threadId: run.threadId });
     this.#live(session);
     this.#revealed.set(runId, run);
-    return runView(run, this.#visibility(context), result, hidden);
+    return runView(run, this.#visibility(context), result, hidden, context.recipes);
+  }
+
+  /** Whether the run's instruments are still judged: a recipe recorded after the look must not take back what was seen (rule 5). */
+  #judged({ run }: RunContext): boolean {
+    return run.spec.estimator.kind === '2sls' && !this.#revealed.has(run.id);
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {
@@ -229,9 +234,9 @@ export class Bridge {
       this.#live(session);
     }
     const held = this.#held.get(runId);
-    // A run's spec and snapshots never change; the estimand's small-sample rule can, only on (rule 10), and a retyped
-    // loaded column changes the recipes the detectable effect reads its unit from (5.5).
-    if (held && (held.context.smallSample || !context.smallSample) && sameValue(held.context.recipesNow, context.recipesNow)) return held;
+    // A run's spec, snapshots and columns' recipes never change; the estimand's small-sample rule can, only on (rule 10),
+    // and so can the recipes its instruments are judged by (P2.3).
+    if (held && (held.context.smallSample || !context.smallSample) && (!this.#judged(context) || sameValue(held.context.columns, context.columns))) return held;
     const fitting = this.#fit(context, session, held);
     this.#holding.set(runId, fitting);
     try {
@@ -242,7 +247,14 @@ export class Bridge {
   }
 
   async #fit(context: RunContext, session: number, held: Held | undefined): Promise<Held> {
-    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
+    const result = await this.#options.engine.request('estimate', {
+      ...keyed(context),
+      focus: context.focus,
+      recipes: context.loaded,
+      ...(context.run.spec.estimator.kind === '2sls' && {
+        recorded: this.#judged(context) ? context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })) : null,
+      }),
+    });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
     // again with it, so the file never holds one computed without it (rule 10).
@@ -261,14 +273,15 @@ export class Bridge {
   }
 
   /**
-   * A run's test. One the data can't give answers with the engine's reason, and so does a bad request among those the
-   * run lists already, so neither stops its run from estimating, opening or being reported (section 8).
+   * A run's test. One the data can't give answers with the engine's reason, and so does a bad request or a Hausman test
+   * with nothing to compare among those the run lists already, so none stops its run from estimating, opening or being
+   * reported (section 8).
    */
   async #runTest(context: RunContext, test: TestRequest, listed: boolean): Promise<TestResult> {
     try {
-      return await this.#options.engine.request('runTest', { ...keyed(context), test });
+      return await this.#options.engine.request('runTest', { ...keyed(context), test, recipes: context.loaded });
     } catch (error) {
-      if (refusedAs(error, 'no-test') || (listed && refusedAs(error, 'bad-request'))) return { test: test.kind, unavailable: error.message };
+      if (refusedAs(error, 'no-test', ...(listed ? (['bad-request', 'nothing-to-compare'] as const) : []))) return { test: test.kind, unavailable: error.message };
       throw error;
     }
   }
@@ -293,7 +306,7 @@ export class Bridge {
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
-    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session));
+    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session), context.recipes);
   }
 }
 
@@ -308,4 +321,4 @@ const underRule = ({ smallSample }: RunContext): { smallSample?: true } => (smal
 // the question asked, and says why.
 const faults: ReadonlySet<EngineFailure['kind']> = new Set(['internal', 'cancelled', 'stopped', 'missing-dataset', 'missing-pipeline', 'unreadable-file']);
 export const isRefusal = (error: unknown): error is EngineError => error instanceof EngineError && !faults.has(error.failure.kind);
-const refusedAs = (error: unknown, kind: 'no-test' | 'bad-request'): error is EngineError => error instanceof EngineError && error.failure.kind === kind;
+const refusedAs = (error: unknown, ...kinds: EngineError['failure']['kind'][]): error is EngineError => error instanceof EngineError && kinds.includes(error.failure.kind);

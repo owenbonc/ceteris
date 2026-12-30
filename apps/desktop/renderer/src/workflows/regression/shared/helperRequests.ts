@@ -1,10 +1,11 @@
-// Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
+// Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' own (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
 import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
+import { heldFor } from '@ceteris/project';
 
 /** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
-  recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
+  recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? heldFor(loaded, name);
 
 /** What a frame name is the log of, or null. */
 function insideLog(name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
@@ -50,7 +51,7 @@ function mayMove(name: string, term: string, recipes: TermRecipe[], loaded: Reco
   return [term, ...reach(term, kinds, recipes, loaded, name)].some((column) => !own.includes(column) && tangled(column)) && [name, ...reach(name, kinds, recipes, loaded)].some((column) => from.has(column));
 }
 
-/** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. Those that mayMove count too. */
+/** The model's other terms that move with name, as the engine's parts_moving_with finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. Those that mayMove count too. */
 function builtOn(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
   const level = insideLog(name, recipes, loaded);
   const made = factorsOf(level ?? name, recipes, loaded);
@@ -77,7 +78,7 @@ function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loa
 }
 
 /**
- * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
+ * loaded: the loaded columns' recipes, by frame name (columnRecipes); a loaded column reads exactly as the same
  * recipe built in Model, and one built in a form the builder doesn't make ("other") gets no helper. gap: the variable of
  * interest as the engine found it to be an extra gap (RunView.gap), read as one and never in percent (5.7).
  */

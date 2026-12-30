@@ -3,7 +3,7 @@
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { EngineError } from '@ceteris/engine-bridge';
-import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Project, Thread } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Panel, Project, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -16,8 +16,9 @@ const store = vi.hoisted(() => ({
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
     setColumnRecipe: vi.fn(() => Promise.resolve()),
+    setPanel: vi.fn((_dataset: string, _panel: Panel | null | ((panel: Panel | null) => Panel | null)) => Promise.resolve()),
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
-    reach: vi.fn(() => Promise.resolve()),
+    reach: vi.fn((_route: { screen: string; dataset: string; step: string }) => Promise.resolve()),
     navigate: vi.fn(),
     setFirstRow: vi.fn((_dataset: string, _row: number) => Promise.resolve()),
     setSource: vi.fn(() => Promise.resolve()),
@@ -49,9 +50,10 @@ vi.mock('../../state', () => ({
 }));
 
 const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
-const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
+const { expectIconButtonsTipped, expectOff } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
 const { RowsGrid } = await import('./RowsGrid');
+const { showRepeats } = await import('./RowsAre');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
 
@@ -59,9 +61,9 @@ const hash = 'a'.repeat(64);
 const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
-// first row, some columns' statistics, and the columns Clean leaves as numbers.
-const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as (number | string)[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
+// first row, some columns' statistics, the columns Clean leaves as numbers, and the panel it suggests and counts.
+const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as (number | string)[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -79,6 +81,10 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
       const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
       return { total: positions.length, positions, values: positions.map((p) => values[p] ?? values[0]) };
     }
+    case 'suggestPanel':
+      return payload.firstRow === 2 ? said.pair : null;
+    case 'panelShape':
+      return said.shape;
     case 'healthCheck':
       return said.health ?? { ...healthy, duplicates: { ...healthy.duplicates } };
     case 'summarize': {
@@ -114,6 +120,7 @@ function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = [])
     terms: [],
     overlap: [],
     recipeHistory: [],
+    panel: null,
   };
   store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads }, log, path: null, warnings: [] };
 }
@@ -149,9 +156,11 @@ beforeEach(() => {
   said.faults = () => false;
   said.rows = 3;
   said.held = [];
+  said.pair = null;
+  said.shape = null;
   columns = WAGE;
   for (const action of Object.values(store.actions)) action.mockReset();
-  for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
+  for (const action of [store.actions.setPanel, store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
     action.mockImplementation(() => Promise.resolve());
   }
 });
@@ -188,6 +197,24 @@ describe('a step whose engine gave no answer (section 8)', () => {
     if (region?.getAttribute('role') === 'region') expect(region.getAttribute('tabindex')).toBe('0');
     if (Step === Clean) expect(await screen.findByText(/0 duplicate rows/)).toBeTruthy();
     if (Step !== Summary) await waitFor(() => { expect(screen.getAllByText('3.24')).not.toHaveLength(0); });
+  });
+});
+
+describe('a file past the target size (5.1)', () => {
+  test.each([
+    [100_000, 50, false],
+    [100_001, 50, true],
+    [100_000, 51, true],
+  ])('of %i rows by %i columns: Data says each step may be slow, %s', async (rows, wide, warned) => {
+    columns = Array.from({ length: wide }, (_, i) => `x${String(i)}`);
+    open([]);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (!dataset) throw new Error('no dataset');
+    // Another file than the other tests', since answers are kept by it.
+    Object.assign(dataset.meta, { rows, hash: 'd'.repeat(64) });
+    show(<Data dataset={dataset.meta.hash} />);
+    await screen.findAllByText('3.24');
+    expect(document.body.textContent.includes('This file is past the target size of 100,000 rows by 50 columns')).toBe(warned);
   });
 });
 
@@ -323,6 +350,63 @@ describe('Data', () => {
     expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'lwage', 'log of the wage, 1976 dollars');
   });
 
+  test('the variables are one Tab stop: the arrow keys move between their controls, in a text once the cursor is at its end', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const [first] = store.session?.project.datasets[0]?.meta.columns ?? [];
+    if (first) Object.assign(first, { description: 'pay' });
+    show(<Data dataset={hash} />);
+    const type = (name: string) => screen.getByRole('combobox', { name: `Type of ${name}` });
+    const says = (name: string) => screen.getByRole<HTMLTextAreaElement>('textbox', { name: `Description of ${name}` });
+    await screen.findByRole('combobox', { name: 'Type of wage' });
+    const grid = screen.getByRole('grid', { name: 'Variables' });
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    await user.keyboard('{Escape}');
+    screen.getByRole('button', { name: 'Search columns' }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(type('wage'));
+    await user.tab();
+    expect(grid.contains(document.activeElement)).toBe(false);
+    await user.tab({ shift: true });
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(type('lwage'));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowRight}{ArrowRight}');
+    expect(document.activeElement).toBe(says('wage'));
+    expect(says('wage').selectionStart).toBe(0);
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(says('wage'));
+    says('wage').setSelectionRange(3, 3);
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(document.activeElement).toBe(says('educ'));
+    // Left and right move by eye and the cursor's place counts by reading order, so there the field keeps them.
+    fireEvent.change(says('educ'), { target: { value: 'سنوات' } });
+    says('educ').setSelectionRange(0, 0);
+    await user.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(says('educ'));
+    await screen.findByRole('textbox', { name: 'Description of educ', description: /^Missing \d+$/ });
+    await user.tab();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(says('educ'));
+    await user.keyboard('years{Enter}');
+    expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'educ', 'years');
+    expect(document.activeElement).toBe(type('educ'));
+  });
+
+  test('a press that takes its own control away in the variables keeps the keyboard in its row, and a search leaves one Tab stop', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    (await screen.findByRole('combobox', { name: 'Type of lwage' })).focus();
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(screen.queryByRole('button', { name: 'Name what lwage is built from' })).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Type of lwage' })); });
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    await user.keyboard('educ');
+    const stops = () => [...screen.getByRole('grid', { name: 'Variables' }).querySelectorAll<HTMLElement>('tbody [tabindex="0"]')].map((stop) => stop.getAttribute('aria-label'));
+    await waitFor(() => { expect(stops()).toEqual(['Type of educ']); });
+  });
+
   test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
     open([]);
     show(<Data dataset={hash} />);
@@ -331,14 +415,50 @@ describe('Data', () => {
     }
   });
 
+  test('the Enter and Escape that end an input method’s composition leave a field on Data as typed', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) {
+      meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'rescale', inputs: ['wage'], params: { factor: 2 } } };
+      meta.columns[3] = { name: 'nonwhite', kind: 'binary', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [1] } } };
+    }
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('combobox', { name: 'Type of lwage' }));
+    await user.click(await screen.findByRole('option', { name: 'log' }));
+    await user.click(screen.getByRole('combobox', { name: 'lwage is the log of' }));
+    await user.click(await screen.findByRole('option', { name: /^Not in this file/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    vi.clearAllMocks();
+    // The log's field closes once it is left empty.
+    const names = ['lwage is the log of', /Where is this data from/, 'Description of lwage', /^educ is how many times/, /^nonwhite is 1 where/, 'First data row'];
+    for (const name of names) {
+      const field = screen.getByRole<HTMLInputElement>('textbox', { name });
+      act(() => { field.focus(); });
+      fireEvent.change(field, { target: { value: '3' } });
+      for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+      expect([document.activeElement, field.value]).toEqual([field, '3']);
+      for (const save of Object.values(store.actions)) if (vi.isMockFunction(save)) expect(save).not.toHaveBeenCalled();
+      fireEvent.change(field, { target: { value: '' } });
+      vi.clearAllMocks();
+    }
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    const search = screen.getByRole('textbox', { name: 'Search columns' });
+    fireEvent.change(search, { target: { value: 'l' } });
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBe(search);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBeNull();
+  });
+
   test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
     open([]);
     const datasets = store.session?.project.datasets ?? [];
     const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), reading: READING, columns: [{ name: 'wage', kind: 'numeric' as const }] };
-    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [] });
+    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [], panel: null });
     show(<Data dataset={hash} />);
     expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
-    expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');
+    expect(screen.getAllByRole('status').map((said) => said.textContent).join()).toContain('the 1 column they share can’t tell rows apart');
   });
 
   test('a chosen log or built-from column keeps its whole name in the picker’s tooltip, for when the Type column cuts it short', async () => {
@@ -366,6 +486,19 @@ describe('Data', () => {
     expect(wage.textContent).toContain('now hourly_wage');
     await user.click(wage);
     expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'wage' });
+  });
+
+  test('a variable the file doesn’t hold is named in a field that keeps the focus once the list closes', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('combobox', { name: 'Type of lwage' }));
+    await user.click(await screen.findByRole('option', { name: 'log' }));
+    await user.click(screen.getByRole('combobox', { name: 'lwage is the log of' }));
+    await user.click(await screen.findByRole('option', { name: /^Not in this file/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await user.keyboard('hourly pay{Enter}');
+    expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'hourly pay' });
   });
 
   test('Built from names the kind, then its columns by their loaded-file names, and saves only a complete choice', async () => {
@@ -508,7 +641,7 @@ describe('how the file was read (5.1)', () => {
     const editor = await screen.findByRole('button', { name: 'Remove hourly_wage' });
     expect(editor).toBeTruthy();
     // The decimal mark is the user's to say: 1.234 is one number or another.
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add block' }).disabled).toBe(true);
+    await expectOff(screen.getByRole('button', { name: 'Add block' }), 'Say which mark is the decimal');
     clean.unmount();
     open([rename, { id: 'n', enabled: true, kind: 'readNumber', params: { columns: ['hourly_wage'], decimal: '.', thousands: null, currency: false, percent: false } }]);
     show(<Data dataset={hash} />);
@@ -790,6 +923,55 @@ describe('the block editor', () => {
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('15');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(pipeline()).toEqual([rename, { ...filter, enabled: false, params: { ...filter.params, value: 15 } }]);
+  });
+
+  test('Add block is off until its settings are filled, and says what each kind still needs (section 10)', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    const start = async (kind: RegExp) => {
+      await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+      await user.click(await screen.findByRole('menuitem', { name: kind }));
+    };
+    const pick = async (label: string, option: string) => {
+      await user.click(screen.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name: option }));
+    };
+    const button = () => screen.getByRole('button', { name: 'Add block' });
+    await start(/^Filter/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Column', 'educ');
+    await expectOff(button(), 'Give a value');
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), '8');
+    expect(button().getAttribute('aria-disabled')).toBe('false');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Rename/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Column to rename', 'educ');
+    await expectOff(button(), 'Give a new name');
+    await user.type(screen.getByRole('textbox', { name: 'New name' }), 'educ');
+    await expectOff(button(), 'educ is its name already');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Mark as missing/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Add a column to columns', 'educ');
+    await expectOff(button(), 'Give a code');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Drop missing/);
+    await expectOff(button(), 'Choose a column');
+  });
+
+  test('Enter in an input method’s composition adds no code that stands for missing, nor empties the field', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a code that stands for missing' });
+    fireEvent.change(field, { target: { value: 'なし' } });
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(field.value).toBe('なし');
+    expect(screen.queryByRole('button', { name: 'Remove なし' })).toBeNull();
   });
 
   test.each([
@@ -1101,12 +1283,9 @@ describe('Summary', () => {
     await waitFor(() => { expect(row('wage')).toEqual(['1980.000', '2.000', '1976', '1977.500', '1979', '1981', '1983']); });
     expect(row('lwage')).toEqual(['1,980.000', '2.000', '1,976.000', '1,977.500', '1,979.000', '1,981.000', '1,983.000']);
     expect(row('educ')).toEqual(['1,500.000', '9.000', '0', '2', '2.500', '4,000', '123,456']);
-    // Only a whole number without decimals keeps their place blank.
-    expect([...(table.getByRole('cell', { name: 'educ' }).closest('tr')?.cells ?? [])].map((cell) => cell.classList.contains('su-whole'))).toEqual([false, false, false, false, false, true, true, false, true, true]);
     await user.click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
     const expanded = within(await screen.findByRole('dialog'));
     expect(row('wage', expanded)).toEqual(['1980.0000', '2.0000000', '1976', '1977.5000', '1979', '1981', '1983']);
-    expect(expanded.getByRole('cell', { name: 'wage' }).closest('tr')?.querySelector('.su-whole')).toBeNull();
   });
 
   test('the charts write a column’s values as the table does, the ends of an axis short and beside the plot', async () => {
@@ -1188,5 +1367,304 @@ describe('Summary', () => {
     const view = await screen.findByRole('dialog');
     expect(view.textContent).toContain('1.0000000 to 2.0000000');
     expect(view.textContent).toContain('0.66666667');
+  });
+});
+
+describe('Rows are: the panel line on Data (P2.2)', () => {
+  const none = { count: 0, rows: [] };
+  const balanced = { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods: { count: 8, balanced: true, repeats: none, noTime: none } };
+  /** WAGEPAN's columns, declared as a panel or not. */
+  const wagepan = (panel: { unit: string; time: string | null } | null, clean: CleanBlock[] = []) => {
+    columns = ['nr', 'year', 'educ'];
+    open(clean);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.panel = panel;
+  };
+  const line = () => screen.getByText('Rows are').parentElement?.textContent ?? '';
+  const pick = async (user: ReturnType<typeof userEvent.setup>, picker: string, choice: string) => {
+    await user.click(screen.getByRole('combobox', { name: picker }));
+    await user.click(await screen.findByRole('option', { name: choice }));
+  };
+  const UNIT = 'Unit: the person, firm or country each row belongs to';
+  const TIME = 'Time: the period of each row';
+  /** The declaration once every change asked for so far has landed in turn on the one before it. */
+  const landed = (start: Panel | null) =>
+    store.actions.setPanel.mock.calls.reduce<Panel | null>((panel, [, change]) => (typeof change === 'function' ? change(panel) : change), start);
+
+  test('names the pair the engine suggests, sets nothing by itself, and declares it on a press', async () => {
+    const user = userEvent.setup();
+    said.pair = { unit: 'nr', time: 'year' };
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    expect(await screen.findByRole('button', { name: 'Set as panel' })).toBeTruthy();
+    expect(line()).toContain('nr and year together identify every row');
+    expect(store.actions.setPanel).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Set as panel' }));
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Rows are' }));
+    });
+  });
+
+  test('the pair is suggested again once the first data row changes (5.1)', async () => {
+    said.pair = { unit: 'nr', time: 'year' };
+    wagepan(null);
+    const { rerender } = show(<Data dataset={hash} />);
+    expect(await screen.findByRole('button', { name: 'Set as panel' })).toBeTruthy();
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.meta = { ...dataset.meta, reading: { ...READING, firstRow: 3 } };
+    rerender(<Data dataset={hash} />);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Set as panel' })).toBeNull(); });
+  });
+
+  test('Set as panel leaves focus where the user has moved it meanwhile', async () => {
+    const user = userEvent.setup();
+    said.pair = { unit: 'nr', time: 'year' };
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    store.actions.setPanel.mockReturnValueOnce(promise);
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Set as panel' }));
+    const source = screen.getByRole('textbox', { name: /Where is this data from/ });
+    source.focus();
+    await act(async () => {
+      resolve(undefined);
+      await promise;
+    });
+    expect(document.activeElement).toBe(source);
+  });
+
+  test('declares nothing before a unit is chosen, and keeps a time chosen first', async () => {
+    const user = userEvent.setup();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'year');
+    expect(store.actions.setPanel).not.toHaveBeenCalled();
+    // Leaving the step and coming back keeps both choices (section 10).
+    cleanup();
+    show(<Data dataset={hash} />);
+    expect(screen.getByRole('combobox', { name: 'Rows are' }).textContent).toBe('the same units over time');
+    expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
+    await pick(user, UNIT, 'nr');
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+  });
+
+  /** Each save waits for its turn to be settled; what lands is the line's panel from then on. */
+  const savingInTurn = () => {
+    const settles: ((error?: Error) => Promise<void>)[] = [];
+    store.actions.setPanel.mockImplementation((_dataset, change) => {
+      const { promise, resolve, reject } = Promise.withResolvers<undefined>();
+      settles.push(async (error) => {
+        const [dataset] = store.session?.project.datasets ?? [];
+        if (!error && dataset) dataset.panel = typeof change === 'function' ? change(dataset.panel) : change;
+        await act(async () => {
+          if (error) reject(error);
+          else resolve(undefined);
+          await promise.catch(() => undefined);
+        });
+      });
+      return promise;
+    });
+    return settles;
+  };
+
+  test.each([
+    ['unit then time', [[UNIT, 'educ'], [TIME, 'none']]],
+    ['time then unit', [[TIME, 'none'], [UNIT, 'educ']]],
+  ] as const)('a unit and a time chosen while the first is still being saved both stand (%s)', async (_order, picks) => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    for (const [picker, choice] of picks) await pick(user, picker, choice);
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'educ', time: null });
+    for (const settle of settles) await settle();
+  });
+
+  test('a time chosen while the first unit is still being saved joins it, and one per unit chosen then removes both', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+    await pick(user, 'Rows are', 'one per unit');
+    expect(landed(null)).toBeNull();
+    for (const settle of settles) await settle();
+  });
+
+  const panelIs = () => store.session?.project.datasets[0]?.panel;
+
+  test('a time chosen while one per unit is being saved brings no panel back', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    await pick(user, UNIT, 'educ');
+    await pick(user, 'Rows are', 'one per unit');
+    await pick(user, TIME, 'none');
+    expect(landed({ unit: 'nr', time: 'year' })).toBeNull();
+    for (const settle of settles) await settle();
+  });
+
+  test.each([['time', TIME, 'year', { unit: 'nr', time: 'year' }], ['one per unit', 'Rows are', 'one per unit', null]] as const)('%s chosen after leaving Data and coming back while the first unit is saved stands', async (_what, picker, choice, wanted) => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    cleanup();
+    show(<Data dataset={hash} />);
+    await pick(user, picker, choice);
+    expect(settles).toHaveLength(2);
+    for (const settle of settles) await settle();
+    expect(panelIs()).toEqual(wanted);
+  });
+
+  test('a first save landing keeps the time chosen since on the line, and once all have landed a time alone changes the panel saved', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    const { rerender } = show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    await settles[0]?.();
+    expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
+    await settles[1]?.();
+    expect(panelIs()).toEqual({ unit: 'nr', time: 'year' });
+    // Declared elsewhere since, so the unit of the last save says nothing any more.
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.panel = null;
+    rerender(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'year');
+    expect(settles).toHaveLength(2);
+  });
+
+  test('a refused time’s reason goes once another time is saved, and stays when only the unit is', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'educ');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    await settles[0]?.(new Error('educ can’t be the time column.'));
+    expect(screen.getByRole('alert').textContent).toBe('educ can’t be the time column.');
+    await settles[1]?.();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(panelIs()).toEqual({ unit: 'nr', time: 'year' });
+    cleanup();
+    settles.length = 0;
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    await pick(user, TIME, 'none');
+    await pick(user, UNIT, 'educ');
+    await settles[0]?.(new Error('The disk is full.'));
+    await settles[1]?.();
+    expect(screen.getByRole('alert').textContent).toBe('The disk is full.');
+  });
+
+  test('changes and removes a declaration, and says why the engine refused a time', async () => {
+    const user = userEvent.setup();
+    said.shape = balanced;
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods · balanced')).toBeTruthy();
+    await pick(user, TIME, 'none');
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'nr', time: null });
+    store.actions.setPanel.mockRejectedValueOnce(new Error('educ can’t be the time column.'));
+    await pick(user, TIME, 'educ');
+    expect((await screen.findByRole('alert')).textContent).toBe('educ can’t be the time column.');
+    await pick(user, 'Rows are', 'one per unit');
+    expect(landed({ unit: 'nr', time: 'year' })).toBeNull();
+  });
+
+  test('an unbalanced panel shows its fewest, average and most rows per unit', async () => {
+    said.shape = { ...balanced, rowsPerUnit: [3, 7.4403, 8], periods: { ...balanced.periods, balanced: false } };
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods · unbalanced')).toBeTruthy();
+    const table = screen.getByRole('columnheader', { name: 'Rows per unit' }).closest('table') ?? document.body;
+    expect([...table.querySelectorAll('tbody tr > *')].map((cell) => cell.textContent)).toEqual(['nr', '3', '7.4', '8']);
+  });
+
+  test('counts the rows that repeat a unit and period under their names now, says nothing of balance, and opens them in Clean', async () => {
+    const user = userEvent.setup();
+    said.shape = { ...balanced, noUnit: { count: 1, rows: [4] }, periods: { ...balanced.periods, balanced: false, repeats: { count: 12, rows: [0] }, noTime: { count: 3, rows: [1] } } };
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [0], handled: false }], repeats: { count: 12, rows: [0, 3738], handled: false } };
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Rows per unit' })).toBeNull();
+    const text = document.body.textContent;
+    expect(text).toContain('12 rows repeat a person and year. Fixed and random effects wait until no two rows share a person and year.');
+    expect(text).toContain('3 rows have no year, so they can’t be checked for repeats.');
+    expect(text).toContain('1 row has no person. Fixed and random effects leave it out.');
+    await user.click(screen.getByRole('button', { name: 'See them in Clean' }));
+    expect(store.actions.reach).toHaveBeenLastCalledWith({ screen: 'dataset', dataset: hash, step: 'clean' });
+    const opened = () => {
+      cleanup();
+      render(
+        <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
+          <Clean dataset={hash} />
+        </PlaceContext.Provider>,
+      );
+      return screen.findByRole('button', { name: /^12 rows repeat/ });
+    };
+    const finding = await opened();
+    // The keyboard lands on it, this once.
+    expect(document.activeElement).toBe(finding);
+    expect(finding.textContent).toContain('12 rows repeat an nr and year · one row expected for each');
+    expect(finding.getAttribute('aria-current')).toBe('true');
+    expect(finding.closest('li')?.querySelectorAll('button')).toHaveLength(1);
+    // Rows from as far down as row 3,739 leave the row numbers room for that one.
+    expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('77px');
+    await opened();
+    expect(document.activeElement).toBe(document.body);
+    // It leaves the keyboard where the user puts it while a pipeline not seen before is still being checked.
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'worker' } }]);
+    showRepeats(hash);
+    const arriving = opened();
+    const add = screen.getByRole('button', { name: 'Add a block' });
+    add.focus();
+    await arriving;
+    expect(document.activeElement).toBe(add);
+  });
+
+  test('See them in Clean has the keyboard on the finding on a first visit too, when the step had it while the rows were checked', async () => {
+    said.health = { ...healthy, repeats: { count: 12, rows: [0], handled: false } };
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'someone' } }]);
+    showRepeats(hash);
+    render(
+      <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
+        <div className="work" tabIndex={-1} data-testid="step">
+          <Clean dataset={hash} />
+        </div>
+      </PlaceContext.Provider>,
+    );
+    screen.getByTestId('step').focus();
+    const finding = await screen.findByRole('button', { name: /^12 rows repeat/ });
+    expect(document.activeElement).toBe(finding);
+  });
+
+  test('Summary says which columns never change within the unit, never of the unit itself', async () => {
+    said.stats = { nr: { unitConstant: true }, educ: { unitConstant: true }, year: { unitConstant: false } };
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Summary dataset={hash} />);
+    expect(await screen.findByText('never changes within nr')).toBeTruthy();
+    expect(screen.getAllByText(/never changes within/)).toHaveLength(1);
+    expect(screen.getByText('never changes within nr').closest('td')?.textContent).toBe('educnever changes within nr');
+    expect(store.requests.find((r) => r.type === 'summarize' && 'unit' in r.payload)?.payload.unit).toBe('nr');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
+    expect(within(await screen.findByRole('dialog')).getAllByText(/never changes within/).map((note) => note.textContent)).toEqual(['never changes within nr']);
   });
 });

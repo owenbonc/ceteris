@@ -1,6 +1,6 @@
 // The Export submenu (5.10): everything that leaves the app, in one place in the project's menu and the File menu.
 import type { ExportKind } from '@ceteris/contracts';
-import { threadOf } from '@ceteris/project';
+import { threadOf, withPrintedTests } from '@ceteris/project';
 import { actions, engine, type Session } from '../../state';
 import { attempt } from '../../ui/failure';
 import { MenuItem, MenuSeparator, SubMenu } from '../../ui/menu';
@@ -27,8 +27,12 @@ export async function exportAs(kind: ExportKind, session: Session, threadId: str
     case 'projectReport':
       return saveReport(await combined(session), project.name);
     case 'python': {
-      const { script } = await engine.request('exportPython', { project });
-      return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
+      const { script, helper } = await engine.request('exportPython', { project: withPrintedTests(project) });
+      return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script, helper });
+    }
+    case 'stata': {
+      const { script } = await engine.request('exportStata', { project: withPrintedTests(project) });
+      return window.ceteris.invoke('file:save', { name: 'analysis.do', kind: 'stata', content: script });
     }
     case 'package':
       return actions.exportPackage(async (latest) => reportHtml(await combined(latest), latest.project.name));
@@ -48,14 +52,17 @@ export function ExportMenu({ session, threadId }: { session: Session; threadId: 
           Report for this estimand
         </MenuItem>
       )}
-      <MenuItem icon="file" hint="Every estimand in one report, with the datasets and every model" disabled={!estimands} onClick={run('projectReport')}>
+      <MenuItem icon="file" hint={estimands ? 'Every estimand in one report, with the datasets and every model' : 'Off until the project has an estimand'} disabled={!estimands} onClick={run('projectReport')}>
         Combined project report
       </MenuItem>
-      <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels" onClick={run('python')}>
+      <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels, with ceteris_replication.py beside it" onClick={run('python')}>
         Python script
       </MenuItem>
+      <MenuItem icon="file" hint="analysis.do: reruns every model in Stata 17 or later" onClick={run('stata')}>
+        Stata do-file
+      </MenuItem>
       <MenuSeparator />
-      <MenuItem icon="down" hint="One .zip: the combined report, the script, the data as loaded and the log" onClick={run('package')}>
+      <MenuItem icon="down" hint="One .zip: the combined report, both scripts, the data as loaded and the log" onClick={run('package')}>
         Replication package
       </MenuItem>
     </SubMenu>

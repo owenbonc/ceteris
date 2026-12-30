@@ -10,17 +10,19 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Name } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeMark, TEST_NAMES, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
-import { CARDS, DIAGNOSED, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
+import { FewClusters, NoSeMark, TEST_NAMES, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision, type RowGroups } from '../shared';
+import { CARDS, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type CardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
 type Answered = Extract<TestView, { statistic: number }>;
 /** A test's view when it holds numbers. */
-const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'shown' && !('unavailable' in test) ? [test] : []);
+export const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'shown' && !('unavailable' in test) ? [test] : []);
 
 export type Evidence = {
   view: RunView | null;
+  /** Why the run's result never came. */
+  viewFailed: Failed | null;
   tests: Tests;
   diagnose: Diagnosed;
   focus: string;
@@ -31,6 +33,16 @@ export type Evidence = {
 
 /** What the run's inference rests on. */
 export const sesOf = (view: RunView): Ses => (view.seType !== 'classical' ? 'robust' : view.coefs.some((c) => c.hc3 !== undefined) ? 'hc3' : 'classical');
+
+/** What the SEs make of the error's spread, in the row of a card no test here checks. */
+export const spreadFinding = ({ seType, clusterBy }: RunView) =>
+  seType === 'classical' ? 'Classical SEs assume it' : seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Handled by robust SEs';
+
+/** The p a test's verdict follows, as a row gives it; '' while it has none. */
+export function pIn(test: Tests[Diagnostic], precision: Precision): string {
+  const [shown] = answered(test);
+  return shown ? `p ${pText(formats(precision).p(decidingP(shown)))}` : '';
+}
 
 /** The engine's full sentences for a card's tests: teaching text, so Detailed only. */
 export function readings(card: CardId, tests: Tests): string[] {
@@ -63,10 +75,10 @@ function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
   );
 }
 
-/** The statistic as it is written: F with its degrees of freedom for RESET, chi-squared for the LM tests and Jarque-Bera. */
-function written(test: Answered['test'], { statistic, df: dfs = [] }: { statistic: number; df?: number[] | undefined }, value: (x: number) => string): string {
+/** The statistic as it is written: F with its degrees of freedom for RESET, the robust Hausman test and the endogeneity test, chi-squared for the LM tests and Jarque-Bera. */
+export function written(test: Answered['test'], { statistic, df: dfs = [] }: { statistic: number; df?: number[] | undefined }, value: (x: number) => string): string {
   const df = dfs.map((d) => formatCount(d)).join(', ');
-  const name = test === 'reset' ? 'F' : 'χ²';
+  const name = ['reset', 'hausman', 'endogeneity'].includes(test) ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
@@ -79,7 +91,7 @@ const breakable = (name: string) =>
     </Fragment>
   ));
 
-function Waiting() {
+export function Waiting() {
   return (
     <div className="stack" aria-busy="true" aria-label="Running the checks">
       <Skeleton width="70%" height={16} />
@@ -88,14 +100,17 @@ function Waiting() {
   );
 }
 
-const Said = ({ items }: { items: NoNumbers[] }) =>
+export const Said = ({ items }: { items: NoNumbers[] }) =>
   items.map(({ lead, why }) => (
     <p key={lead} className="read check-said">
       <b>{lead}.</b> {why}
     </p>
   ));
 
-function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
+/** In place of what a card reads from the run's result while there is none. */
+export const NoView = ({ evidence: { viewFailed } }: { evidence: Evidence }) => (viewFailed ? <Said items={[withoutResult(viewFailed)]} /> : <Waiting />);
+
+export function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
   const failed = withoutNumbers(kinds, tests);
   return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;
 }
@@ -152,7 +167,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
 
 const withoutPlot = (diagnose: Diagnosed) => withoutDiagnose('The residual plot', diagnose);
 
-function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
+export function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
   if (diagnose.state === 'failed') return <Said items={withoutPlot(diagnose)} />;
   return (
@@ -178,15 +193,18 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
   );
 }
 
-export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
+export const highestVif = ({ vif }: DiagnoseResult) => vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
+
+/** unit: a panel model's, whose VIFs are its transformed regressors' (P2.2); varies: fixed effects also needs each to change within it. */
+export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, varies = false }: { evidence: Evidence; precision: Precision; unit?: string; varies?: boolean }) {
+  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose('VIF', diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
-  const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
+  const highest = highestVif(diagnose);
   const scale = Math.max(15, highest?.value ?? 0);
   const vif = (
     <section className="check-sec shrink">
-      <h3 className="check-lab">Variance inflation, by term</h3>
+      <h3 className="check-lab">Variance inflation, by term{unit !== undefined && ', on the transformed regressors'}</h3>
       <RowScroll label="Variance inflation, by term">
         <Table className="vif">
           <thead>
@@ -248,7 +266,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   return (
     <>
       <p className="read">
-        <b>No exact combination: the model estimated.</b>
+        <b>{varies ? `Every regressor changes within ${unit ?? ''}, and none is an exact combination: the model estimated.` : 'No exact combination: the model estimated.'}</b>
       </p>
       {highest && (
         <p className="tn">
@@ -271,7 +289,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   );
 }
 
-export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
+export function Mlr5({ evidence: { view, tests, diagnose }, groups, precision }: { evidence: Evidence; groups: RowGroups; precision: Precision }) {
   const id = useId();
   if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
@@ -295,6 +313,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
             <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
             <p className="small">
               No test picks the SE type <InfoLink entry="se" />
+              <FewClusters run={view} groups={groups} />
             </p>
           </div>
           <section className="check-sec shrink">
@@ -386,9 +405,9 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
 const MOST_FLAGGED = 10;
 
 /** The rows the engine names above its cut-off, as positions in its arrays, largest Cook's distance first. */
-function flagged(diagnose: DiagnoseResult): number[] {
-  const at = new Map(diagnose.rows.map((row, i) => [row, i]));
-  return diagnose.influential.rows.flatMap((row) => at.get(row) ?? []).sort((a, b) => (diagnose.cooks[b] ?? 0) - (diagnose.cooks[a] ?? 0));
+function flagged(rows: number[], influential: number[], cooks: number[]): number[] {
+  const at = new Map(rows.map((row, i) => [row, i]));
+  return influential.flatMap((row) => at.get(row) ?? []).sort((a, b) => (cooks[b] ?? 0) - (cooks[a] ?? 0));
 }
 
 /** A row's place in the original file, counted from 1 as a spreadsheet does. */
@@ -397,11 +416,13 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   const whyId = useId();
   if (!diagnose) return <Waiting />;
-  if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose("Cook's distance", diagnose)} />;
+  const { leverage, cooks, studentized, influential, noStudentized } = diagnose;
+  if (!leverage || !cooks || !studentized || !influential) return null;
   const f = formats(precision);
-  const rows = flagged(diagnose);
+  const rows = flagged(diagnose.rows, influential.rows, cooks);
   const shown = rows.slice(0, MOST_FLAGGED);
-  const { cutoff } = diagnose.influential;
+  const { cutoff } = influential;
   return (
     <>
       <p className="read">
@@ -415,8 +436,8 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
           <h3 className="check-lab">Cook's distance against leverage</h3>
           <Scatter
             label={`Scatter of each row's Cook's distance against its leverage, with a dashed cut-off at 4 divided by the number of rows. ${String(rows.length)} rows lie above it.`}
-            x={diagnose.leverage}
-            y={diagnose.cooks}
+            x={leverage}
+            y={cooks}
             xLabel="leverage"
             yLabel="Cook's distance"
             lines={[{ kind: 'level', at: cutoff, label: `4 / n = ${formatValue(cutoff)}` }]}
@@ -440,14 +461,14 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
               </thead>
               <tbody>
                 {shown.map((i) => {
-                  const studentized = diagnose.studentized[i];
+                  const residual = studentized[i];
                   return (
                     <tr key={i}>
                       <Td>{rowLabel(diagnose, i)}</Td>
-                      <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
-                      <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
-                      <Td num aria-describedby={studentized === null ? whyId : undefined}>
-                        {studentized === null ? <NoSeMark /> : f.value(studentized ?? NaN)}
+                      <Td num>{f.value(leverage[i] ?? NaN)}</Td>
+                      <Td num>{f.value(cooks[i] ?? NaN)}</Td>
+                      <Td num aria-describedby={residual === null ? whyId : undefined}>
+                        {residual === null ? <NoSeMark /> : f.value(residual ?? NaN)}
                       </Td>
                     </tr>
                   );
@@ -455,7 +476,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
               </tbody>
             </Table>
           </RowScroll>
-          {shown.some((i) => diagnose.studentized[i] === null) && <p id={whyId} className="small muted">{diagnose.noStudentized}</p>}
+          {shown.some((i) => studentized[i] === null) && <p id={whyId} className="small muted">{noStudentized}</p>}
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>

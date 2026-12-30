@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, groupedBy, modelLabel, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -19,16 +19,21 @@ import {
   ASKS,
   CoefTable,
   DataChanged,
+  Division,
+  FirstStageCard,
   Helpers,
   NoAnswer,
+  ReducedFormCard,
   ResultsTable,
   TestBuilder,
   TestList,
   answeredAt,
   askedAt,
+  Weak,
   atDummyValues,
   conclusionOf,
   formats,
+  estimatorOf,
   helperRequests,
   isRestrictionTest,
   levelOf,
@@ -47,6 +52,9 @@ import {
   type Read,
   type ShownCoef,
   type TestOf,
+  equationLine,
+  fewClusters,
+  type RowGroups,
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
@@ -95,10 +103,13 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
-  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const { clean, terms: recipes, meta } = frameOf(project, dataset, locked);
   const [tests, testLocked] = useRunTests(locked);
   const outcome = locked.spec.outcome;
-  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const iv = locked.spec.estimator.kind === '2sls' ? locked.spec.estimator : null;
+  const equation = equationLine(locked.spec);
+  const equationNames = [outcome, ...locked.spec.regressors, ...(iv?.instruments ?? [])];
+  const loaded = columnRecipes(meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const { view: shown, failed: unread, retry: readAgain } = useRunView(locked);
@@ -114,7 +125,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus, shown.gap), binary);
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(meta.columns, clean), focus, shown.gap), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -159,11 +170,14 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         reads={readsOf(coef, helpers, focus, binary)}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), dummies: binary, gap: shown.gap })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), dummies: binary, gap: shown.gap, unit: locked.spec.estimator.kind === 'fe' ? unitOf(locked.spec) : null })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
-        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...helpers.flatMap(({ view: of }) => (of.state === 'shown' && of.kind === 'average' ? Object.keys(of.at) : []))]}
+        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...[unitOf(locked.spec) ?? []].flat(), ...helpers.flatMap(({ view: of }) => (of.state === 'shown' && of.kind === 'average' ? Object.keys(of.at) : []))]}
         se={locked.spec.se}
+        moved={iv?.endogenous ?? null}
+        groups={groupedBy(locked)}
+        small={thread.smallSample && locked.spec.estimator.kind !== 'ols' ? locked.spec.estimator.kind : null}
         expected={direction}
         precision={precision}
       />
@@ -178,9 +192,10 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             name="Result"
             title={
               <span className="result-spec">
-                <span className="nm" title={isolated(`${outcome} on ${locked.spec.regressors.join(', ')}`, [outcome, ...locked.spec.regressors])}>
-                  <Sentence text={`${outcome} on ${locked.spec.regressors.join(', ')}`} names={[outcome, ...locked.spec.regressors]} />
+                <span className="nm" title={isolated(equation, equationNames)}>
+                  <Sentence text={equation} names={equationNames} />
                 </span>
+                {(dataset.panel || locked.panel || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorOf(locked)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>
@@ -219,7 +234,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               className="result-table"
               title="Full table"
               actions={
-                locked.spec.se !== 'classical' && (
+                shown && locked.spec.se !== 'classical' && (
                   <IconButton
                     icon="cols"
                     label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
@@ -239,7 +254,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
+                <ResultsTable columns={[{ run: locked, view: shown, focus }]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
               ) : unread !== null ? (
                 <p className="result-wait muted">The table shows once this model’s result has its answer.</p>
               ) : (
@@ -256,17 +271,17 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 name="Hypothesis tests"
                 title={
                   <>
-                    Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
+                    Hypothesis tests <span className="title-more muted">about {focus} · two-sided</span>
                   </>
                 }
                 actions={
                   <IconButton
                     icon="plus"
-                    label="New test"
+                    label={coef ? 'New test' : `New test, once the result on ${isolated(focus, [focus])} shows`}
                     aria-haspopup="dialog"
-                    disabled={!coef}
+                    aria-disabled={!coef}
                     onClick={() => {
-                      setBuilder('value');
+                      if (coef) setBuilder('value');
                     }}
                   />
                 }
@@ -280,7 +295,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               >
                 {shownTests.length > 0 ? (
                   <div className="spec-scroll">
-                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
+                    <TestList tests={shownTests} run={locked} binary={binary} />
                   </div>
                 ) : (
                   coef && (
@@ -324,6 +339,13 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               />
             )}
           </div>
+          {shown && iv && (
+            <>
+              <Division run={shown} {...iv} />
+              <FirstStageCard run={shown} endogenous={iv.endogenous} instruments={iv.instruments} classical={classical} />
+              <ReducedFormCard run={shown} instruments={iv.instruments} classical={classical} />
+            </>
+          )}
         </StepBody>
         <Margin>
           <Teach title="Reading the result">
@@ -334,6 +356,12 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             <Teach title="HC3 decides">
               The estimand has a model under 250 rows, so the conclusion follows HC3, the more cautious standard error, decided before you looked.
               {locked.spec.se !== 'HC3' && ` When ${seLabel} and HC3 disagree at 5 percent, the result is borderline.`} <InfoLink entry="se" />
+            </Teach>
+          )}
+          {iv && (
+            <Teach title="Two regressions behind 2SLS">
+              The first stage explains {iv.endogenous} by the instruments and the other regressors. The reduced form explains {outcome} by the same, and waited for the lock because with one
+              instrument the result is the one divided by the other. <InfoLink entry="firststage" />
             </Teach>
           )}
           <Teach title="Hypothesis tests">
@@ -388,7 +416,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} binary={binary} precision="full" />
+        <TestList tests={shownTests} run={locked} binary={binary} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView
@@ -398,7 +426,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable columns={[{ run: locked, view: shown, focus }]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
@@ -440,6 +468,9 @@ function Reading({
   focus,
   names,
   se,
+  moved,
+  small,
+  groups,
   expected,
   precision,
 }: {
@@ -453,9 +484,15 @@ function Reading({
   /** Every variable the line can name. */
   names: string[];
   se: Run['spec']['se'];
+  /** A 2SLS model's endogenous regressor. */
+  moved: string | null;
+  /** The estimator of a model with no HC3 to follow in a small-sample estimand (rule 10). */
+  small: 'fe' | 're' | '2sls' | null;
+  groups: RowGroups;
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
 }) {
+  const few = fewClusters(run);
   const verdicts = reads.map((read) => ({ read, verdict: conclusionOf(read.effect) }));
   const reasons = [...new Set(verdicts.flatMap(({ verdict }) => ('unavailable' in verdict ? [verdict.unavailable] : [])))];
   const isBorderline = ({ effect }: Read) => {
@@ -466,6 +503,14 @@ function Reading({
   const say = (text: string) => <Sentence text={text} names={names} />;
   return (
     <div className="result-read">
+      {run.firstStage?.weak && (
+        <p className="result-flag result-warn small">
+          <Icon name="alert" small />
+          <span>
+            <Weak /> <InfoLink entry="weak" />
+          </span>
+        </p>
+      )}
       <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : say(line)}</p>
       {reasons.map((why) => (
         <p key={why} className="small muted">
@@ -484,6 +529,22 @@ function Reading({
         {verdicts.some(({ verdict }) => verdict.followsHc3) && (
           <span className="result-flag">
             HC3 · under 250 rows <InfoLink entry="se" />
+          </span>
+        )}
+        {small && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small />
+            <span>
+              Small sample: a model here has under 250 rows, so read this {estimatorName(small, true)} model’s p value and interval with more care
+            </span>
+          </span>
+        )}
+        {few !== null && verdicts.some(({ verdict }) => !('unavailable' in verdict)) && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small />
+            <span>
+              Few {groups}: with only {few}, the clustered SEs tend to be too small, so the p value and interval may look surer than they are <InfoLink entry="se" />
+            </span>
           </span>
         )}
         {expected && (
@@ -508,6 +569,7 @@ function Reading({
           </Teach>
         );
       })}
+      {moved && <Teach>{say(`With instruments, the effect is the one for the units whose ${moved} the instruments move.`)}</Teach>}
     </div>
   );
 }

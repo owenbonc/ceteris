@@ -3,7 +3,7 @@ import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
 import { EngineError } from '@ceteris/engine-bridge';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as store from '../../workflows/regression/model/terms/fake-state.test-util';
@@ -42,6 +42,7 @@ const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 const question = 'What is the effect of education on wages?';
 const filled: Estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: null, expected: null };
@@ -142,7 +143,7 @@ describe('the Estimand page', () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: filled, now: at(3) }));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
     });
     store.seed(project, log);
@@ -154,7 +155,7 @@ describe('the Estimand page', () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } }, now: at(0) }));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
     });
     store.seed(project, log);
@@ -179,7 +180,7 @@ describe('the Estimand page', () => {
         apply(editEstimand(current(), { threadId, estimand: filled, now: at(2) }));
       }
       apply({ project: reach(current(), { threadId: 't3', step: 'model' }), entries: [] });
-      const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(3) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(4), log: [] }));
       apply({ project: current(), entries: [{ type: 'look', at: at(4), runId: 'A', threadId: 't1' }] });
@@ -422,7 +423,7 @@ describe('other terms built from the variable of interest', () => {
     explanations.level = 'detailed';
     engine();
     page(ready({ column: 'female' }));
-    expect(screen.getByTitle('Expected sign of female').querySelector('bdi')?.textContent).toBe('female');
+    expect(document.querySelector('.est-sign bdi')?.textContent).toBe('female');
     expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 
@@ -483,6 +484,20 @@ describe('other terms built from the variable of interest', () => {
     land();
     await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+', why: 'human capital' } });
+  });
+
+  test.each([
+    ['Question', 'textbox', 'text'],
+    ['Unit of observation', 'combobox', 'unit'],
+  ] as const)('Enter in an input method’s composition saves nothing from %s', async (name, role, key) => {
+    page({ ...filled, unit: null });
+    const before = store.project().threads[0]?.estimand;
+    const field = screen.getByRole(role, { name });
+    fireEvent.change(field, { target: { value: 'がくせい' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(store.project().threads[0]?.estimand).toEqual(before);
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => { expect(store.project().threads[0]?.estimand).toMatchObject({ [key]: 'がくせい' }); });
   });
 
   test('an edit whose save failed is saved by the next Enter, and never by an edit to another field', async () => {
@@ -548,7 +563,7 @@ describe('other terms built from the variable of interest', () => {
     full();
     await user.tab();
     cleanup();
-    const key = { threadId: 't1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
+    const key = { threadId: 't1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {} };
     const { project } = recordRun(store.project(), { run: { id: 'A', createdAt: at(5), ...key, tests: [] }, clean: [], terms: [], n: 526, now: at(5) });
     store.seed(project, []);
     store.actions.fail.mockClear();
@@ -588,7 +603,7 @@ describe('other terms built from the variable of interest', () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {
       apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(5), log: [] }));
       apply(unlock(current(), { threadId: 't1', now: at(6) }));

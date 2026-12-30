@@ -1,6 +1,6 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
-import type { LogEntry, Thread } from '@ceteris/contracts';
+import type { LogEntry } from '@ceteris/contracts';
 import { sameRef } from './variables';
 
 /** The reported model's label (5.10). */
@@ -34,36 +34,20 @@ export function copiedFrom(log: LogEntry[], threadId: string): { from: string; d
  * The app made the run for a standard robustness row (5.8): it leaves rows out, which only the app does (rule 3), or
  * the user hasn't estimated it since. Such a run is never the main model.
  */
-export const appMade = (log: LogEntry[], runId: string): boolean => {
+export const appMade = (log: LogEntry[], runId: string): boolean => everyRun(log, runId, forStandardRow);
+
+/** The app made the run for any robustness row, one without a debatable control included, and the user hasn't estimated it since. */
+export const rowMade = (log: LogEntry[], runId: string): boolean => everyRun(log, runId, (e) => e.debatable === true || forStandardRow(e));
+
+type RunEntry = Extract<LogEntry, { type: 'run' }>;
+const forStandardRow = ({ standard, spec }: RunEntry) => standard === true || (spec.excludeRows?.length ?? 0) > 0;
+const everyRun = (log: LogEntry[], runId: string, made: (entry: RunEntry) => boolean) => {
   const runs = log.filter((e) => e.type === 'run' && e.runId === runId);
-  return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
+  return runs.length > 0 && runs.every((e) => e.type === 'run' && made(e));
 };
 
 /** The estimand's own entries. */
 export const threadLog = (log: LogEntry[], threadId: string): LogEntry[] => log.filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-
-/** The estimand's lock and lock log as its entries made them (lock, unlock), which a reopen takes over the project's. */
-export function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
-  const lockLog = threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
-    if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
-    return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
-  });
-  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
-}
-
-/** The estimand's robustness rows as its entries made them (promote), by locked model, for the runs held: the project's. */
-export function rowsOf(log: LogEntry[], threadId: string, held: Set<string>): Thread['robustness'] {
-  const rows: Thread['robustness'] = {};
-  for (const e of threadLog(log, threadId)) {
-    if (e.type !== 'robustness' || !held.has(e.runId)) continue;
-    const under = (rows[e.lockedRunId] ??= []);
-    const row = { runId: e.runId, ...(e.standard && { standard: e.standard }) };
-    const at = under.findIndex((r) => r.runId === e.runId);
-    if (at < 0) under.push(row);
-    else under[at] = row;
-  }
-  return rows;
-}
 
 /** null until the estimand has a locked model. */
 export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {
@@ -152,9 +136,19 @@ function overlap(log: LogEntry[], target: string, source: string): number | null
   return shares.findLast((s) => s.of === target && s.in === source)?.share;
 }
 
+/** Every estimand the log has started and not removed (5.4). */
+export function estimandsIn(log: LogEntry[]): Set<string> {
+  const threads = new Set<string>();
+  for (const entry of log) {
+    if (entry.type === 'estimandCreated') threads.add(entry.threadId);
+    if (entry.type === 'estimandRemoved') threads.delete(entry.threadId);
+  }
+  return threads;
+}
+
 /** The report's opening count, for example "5 estimands: 2 planned, 3 exploratory" (5.10). */
 export function countLine(log: LogEntry[]): string {
-  const threads = new Set(log.flatMap((entry) => (entry.type === 'estimandCreated' ? [entry.threadId] : [])));
+  const threads = estimandsIn(log);
   const exploratory = [...threads].filter((id) => estimandMarking(log, id).kind === 'exploratory').length;
   return `${String(threads.size)} estimand${threads.size === 1 ? '' : 's'}: ${String(threads.size - exploratory)} planned, ${String(exploratory)} exploratory`;
 }

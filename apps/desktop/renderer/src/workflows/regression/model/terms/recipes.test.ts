@@ -37,6 +37,7 @@ const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 
 let ids = 0;

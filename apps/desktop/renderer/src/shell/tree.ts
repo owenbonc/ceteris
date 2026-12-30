@@ -16,8 +16,9 @@ import {
   type SidebarLayout,
   type SidebarSort,
 } from '@ceteris/contracts';
-import { datasetLabel, estimandMarking, openSteps } from '@ceteris/project';
+import { datasetLabel, estimandMarking, openSteps, removable, written } from '@ceteris/project';
 import type { Route } from '../state';
+import { stepScreen } from '../ui/place';
 
 export { datasetLabel };
 
@@ -131,6 +132,8 @@ export type EstimandEntry = {
   /** The steps under its row, which start at its page, Estimand. */
   steps: EstimandStep[];
   here: boolean;
+  /** Whether Remove is offered, and whether it asks first (5.4); null once anything was done under it. */
+  remove: 'asks' | 'now' | null;
 };
 export type ProjectTree = { datasets: DatasetEntry[]; estimands: EstimandEntry[]; inEstimands: boolean };
 
@@ -139,6 +142,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
     const found = hash === null ? undefined : project.datasets.find((d) => d.meta.hash === hash);
     return found ? datasetLabel(found.meta) : null;
   };
+  const first = log.find((e) => e.type === 'estimandCreated');
   const questionText = (threadId: string) => project.threads.find((t) => t.id === threadId)?.estimand.text ?? 'another estimand';
   return {
     datasets: project.datasets.map(({ meta }) => ({
@@ -147,10 +151,10 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
       steps: datasetStep.options.filter((s) => project.reached[meta.hash]?.includes(s)),
       here: route.screen === 'dataset' && route.dataset === meta.hash,
     })),
-    estimands: project.threads.map((thread, index) => {
+    estimands: project.threads.map((thread) => {
       const marking = estimandMarking(log, thread.id);
       // The question-first track moves on from the first estimand's page by loading its data (4.1).
-      const movedOn = thread.reached.includes('model') || (project.track === 'question-first' && index === 0 && thread.dataset !== null);
+      const movedOn = thread.reached.includes('model') || (project.track === 'question-first' && first?.threadId === thread.id && thread.dataset !== null);
       return {
         id: thread.id,
         question: thread.estimand.text,
@@ -164,6 +168,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
         writing: !movedOn,
         steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,
+        remove: !removable(log, thread.id) ? null : written(thread) ? 'asks' : 'now',
       };
     }),
     inEstimands: route.screen === 'estimand',
@@ -264,3 +269,17 @@ export function searchResults(
     .toSorted(([a], [b]) => a - b)
     .map(([, r]) => r);
 }
+
+/** The name a screen's place is kept under (ui/place). */
+export const screenKey = (route: Route): string => {
+  switch (route.screen) {
+    case 'start':
+      return 'start';
+    case 'settings':
+      return `settings/${route.page}`;
+    case 'dataset':
+      return stepScreen(route.dataset, route.step);
+    case 'estimand':
+      return `estimand/${route.threadId}/${route.step}`;
+  }
+};

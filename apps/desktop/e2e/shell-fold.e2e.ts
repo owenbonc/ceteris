@@ -2,7 +2,7 @@
 // seeded with the domain's own functions: one in a group with a run to check, two in no group.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -44,7 +44,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = reach(reach(project, { dataset: hash, step: 'clean' }), { dataset: hash, step: 'summary' });
   if (checked) {
     project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
@@ -53,7 +53,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
       now: at(0),
     }).project;
-    const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
+    const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: recipesOf(columns), tests: [] };
     project = step(recordRun(project, { run, clean: [], terms: [], n: 526, now: at(4) }));
     project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }
@@ -63,8 +63,8 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, `${id}.ctrs`);
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: id, as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: id, as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
 }
 
 /** Opens a seeded project as a double-click on its file would. */

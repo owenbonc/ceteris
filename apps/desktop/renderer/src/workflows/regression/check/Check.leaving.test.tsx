@@ -21,9 +21,11 @@ vi.mock('../../../state', () => ({
   useSettings: () => ({ explanations: 'concise', tipsDone: [] }),
   useTipsDone: () => [],
   onProjectClosed: () => undefined,
+  onKeepTyped: () => () => undefined,
   plainMessage: (error: unknown) => String(error),
+  failureKind: () => undefined,
   actions: store.actions,
-  engine: { request: store.request },
+  engine: { request: store.request, frame: () => store.request('applyPipeline') },
 }));
 
 const { TipProvider } = await import('../../../ui/buttons');
@@ -32,10 +34,11 @@ const { Check } = await import('./Check');
 
 const never = () => new Promise<never>(() => undefined);
 const hash = 'a'.repeat(64);
-const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
 const view: RunView = {
   runId: 'r1',
   visibility: 'hidden',
+  estimator: 'ols',
   n: 526,
   df: 523,
   rowsLost: {},
@@ -75,7 +78,7 @@ beforeEach(() => {
   store.session = {
     project: {
       ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T09:00:00.000Z' }),
-      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean: [], terms: [], overlap: [], recipeHistory: [] }],
+      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }],
       threads: [thread],
       runs: [run],
       pipelines: { [run.pipelineHash]: [] },

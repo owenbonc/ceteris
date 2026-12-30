@@ -134,6 +134,12 @@ button {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
+/* A control scrolled into view brings its focus ring with it. */
+button,
+input,
+textarea {
+  scroll-margin: 4px;
+}
 h1,
 h2,
 h3,

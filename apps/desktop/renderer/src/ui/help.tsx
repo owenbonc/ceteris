@@ -39,8 +39,8 @@ export const WHY: HelpEntry[] = [
   {
     id: 'se',
     title: "Standard errors",
-    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. The one exception is a robustness row under another SE type, which is judged by its own p. When observations come in groups (students in schools, workers in firms, repeated years of one unit), cluster-robust SEs by the grouping column are one of the types: name that column in Check's MLR.2 card and it suggests them, with a link to set them in Model, and Robustness adds a cluster-robust row. No test picks the type.",
-    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Rows in one group share shocks, so SEs that treat them as independent come out too small; cluster-robust SEs allow any correlation within a group. Choosing by a pretest distorts the final test.",
+    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. The one exception is a robustness row under another SE type, which is judged by its own p. When observations come in groups (students in schools, workers in firms, repeated years of one unit), cluster-robust SEs by the grouping column are one of the types: name that column in Check's MLR.2 card and it suggests them, with a link to set them in Model, and Robustness adds a cluster-robust row. On a dataset declared as a panel every model starts with SEs clustered by the unit, and fixed and random effects offer those, classical ones, and SEs clustered by a column that never changes within the unit, such as the region each firm stays in. No test picks the type.",
+    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Rows in one group share shocks, so SEs that treat them as independent come out too small; cluster-robust SEs allow any correlation within a group. With few groups, under about 40, they still tend to be too small, so the app warns under 40. A test can rest on fewer groups than the model: under clustered SEs, one that fewer than 10 identify tends to reject too often, and says so. Choosing by a pretest distorts the final test.",
     means: "If the model's own SEs and HC3 disagree at the 5 percent level, the reading calls the result borderline. A clustered model's conclusion and minimum detectable effect follow its cluster-robust SE, with the number of clusters minus 1 degrees of freedom, and the HC3 column shows only beside models that aren't clustered. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock. Clustering uses only the rows that have the grouping column, so a change into, out of or between cluster columns starts a new hidden result.",
     source: "Long and Ervin (2000).",
   },
@@ -55,7 +55,7 @@ export const WHY: HelpEntry[] = [
   {
     id: 'status',
     title: "Assumption statuses",
-    rule: "A testable assumption looks fine when its tests don't reject at 5 percent, and is violated when they do, except Normality, which looks fine on a rejection too, because your result never rests on it: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results. One the data can't test never shows looks fine; its best status is reasoned through.",
+    rule: "A testable assumption looks fine when its tests don't reject at 5 percent, and is violated when they do. Normality is violated only where your result rests on it: under fixed effects with classical SEs and under 250 rows. Otherwise it looks fine on a rejection too: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results. When fixed and random effects differ, a fixed effects model’s card looks fine, and so does a 2SLS model’s when OLS and 2SLS differ: that is consistent with the choice. An assumption the data can't test never shows looks fine; its best status is reasoned through.",
     why: "A pass on something that was never tested would be a fake test.",
     means: "Looks fine means no evidence against, not confirmed. Open assumptions never block the lock; the report lists them.",
     source: "Wooldridge, Introductory Econometrics, assumptions MLR.1 to MLR.6.",
@@ -67,6 +67,62 @@ export const WHY: HelpEntry[] = [
     why: "With no variation, or with an exact combination, the data can't tell the terms' effects apart, so there is no single set of estimates.",
     means: "Leave the column out, or drop one term of the combination; with dummies, the base group is left out for you. Terms that move closely together without being exact are a different matter: they cost precision, show as a VIF on Check, and are not a violation.",
     source: "Wooldridge, Introductory Econometrics, assumption MLR.3.",
+  },
+  {
+    id: 'estimator',
+    title: "Choosing the estimator on a panel",
+    rule: "On a dataset declared as a panel you choose between pooled OLS, fixed effects and random effects, and the app chooses none: there is no default, and no test changes your choice. Changing the estimator makes a new model, whose result waits for the lock.",
+    why: "The three rest on different assumptions about what is fixed about each unit. Fixed effects compares a unit with itself over time, so anything about it that doesn't change drops out. Random effects also compares units with each other, which is more precise, and is biased if what is fixed about a unit is related to your regressors; so is pooled OLS. Choosing whichever estimator a test prefers distorts the final result, as choosing standard errors by a test does.",
+    means: "Decide by reasoning about what is fixed about a unit (ability, management, geography) and whether it is related to your regressors. The card Fixed or random effects on Check tests whether the two sets of estimates differ (the Hausman test, and a version of it that holds under clustered standard errors). It shows before the lock as a statistic, its degrees of freedom and its p value: that says whether the two differ, with neither estimate and no sign. With the standard errors on screen it can give the size of the gap between the two, exactly when it compares one coefficient. If you have looked at one, that narrows down the other, so working it out is a look the app can't log.",
+    source: "Wooldridge, Introductory Econometrics, chapter 14; Hausman (1978); Mundlak (1978).",
+  },
+  {
+    id: 'within',
+    title: "What fixed effects can't estimate",
+    rule: "Fixed effects can't take a variable that never changes within a unit, or variables the unit effects make exact combinations of each other. The estimate stops and names each one with the reason.",
+    why: "Fixed effects uses only how a unit changes over time. A person's years of schooling that never change leave nothing to use. Experience that grows by one each year is, within a person, the same as the passing of time, so beside a dummy for every period it adds nothing they don't already hold.",
+    means: "Leave the variable out: its effect, together with everything else fixed about the unit, is already held constant. Or use random effects, which can estimate it but assumes that what is fixed about a unit is unrelated to your regressors. When your variable of interest is the one that never changes, fixed effects is off.",
+    source: "Wooldridge, Introductory Econometrics, chapter 14, assumption FE.3.",
+  },
+  {
+    id: 'instruments',
+    title: "What can be an instrument",
+    rule: "One regressor at a time can have instruments, and the model is then estimated by two-stage least squares (2SLS). A variable can't be an instrument when it is in the equation, when it is the outcome, is built from it or is what it is built from, when it is built from the regressor it stands in for, or when it is an exact combination of the other instruments and regressors. A term built from that regressor can't stay beside it either.",
+    why: "An instrument has to move the regressor and reach the outcome only through it. A variable that is another form of the regressor is as endogenous as the regressor is. One that holds the outcome would put it in the first stage, which shows before the lock, and give the result away.",
+    means: "Look for something that shifts the regressor for reasons that have nothing to do with the outcome, and say why on Check. Two endogenous regressors, or instruments with fixed or random effects, come later. SEs are HC1, classical or clustered, with the small-sample t and F of Stata's ivregress 2sls, small.",
+    source: "Wooldridge, Introductory Econometrics, chapter 15; SPEC rule 5.",
+  },
+  {
+    id: 'firststage',
+    title: "Why the first stage shows and the reduced form waits",
+    rule: "With instruments, the first stage (your regressor on the instruments) shows before the lock. The reduced form (your outcome on the instruments) shows with the result, once you lock the model.",
+    why: "The first stage holds no outcome, so it says nothing about the effect, and you need it to judge whether the instruments work. The reduced form gives the effect away: with one instrument, the 2SLS estimate is the reduced form divided by the first stage.",
+    means: "Judge the instruments by the first stage before you lock. An instrument that holds the outcome is refused, because it would bring the result into the first stage.",
+    source: "SPEC rule 5; Wooldridge, Introductory Econometrics, chapter 15.",
+  },
+  {
+    id: 'weak',
+    title: "Weak instruments and the rule of thumb of 10",
+    rule: "A first-stage F of the instruments of 10 or more counts as strong enough. Under 10 the relevance card (2SLS.3) reads violated, and the result opens with a warning.",
+    why: "Instruments that barely move the regressor leave 2SLS leaning toward OLS's estimate, with a standard error too small to trust, even in a large sample.",
+    means: "Look for an instrument that moves the regressor more; adding weak ones makes it worse. Weak isn't the same as unrelated, which is what 2SLS needs at the least. The 10 was worked out for the classical F, which stands beside the robust one.",
+    source: "Staiger and Stock (1997); Wooldridge, Introductory Econometrics, chapter 15.",
+  },
+  {
+    id: 'exclusion',
+    title: "Why instruments stop at reasoned through",
+    rule: "No test shows that an instrument is valid, so 2SLS.4 never reads looks fine. You answer two questions for each instrument, and the best status is reasoned through.",
+    why: "An instrument must reach the outcome only through your regressor and be unrelated to what the model leaves out, and what the model leaves out isn't in the data. With more instruments than one, the overidentification test asks only whether they agree: instruments that are wrong in the same way agree too.",
+    means: "Write down why each instrument is as good as random and has no other route to the outcome. A rejection by the test means at least one is wrong, or the model is.",
+    source: "Wooldridge, Introductory Econometrics, chapter 15, assumption 2SLS.4; Angrist and Pischke, Mostly Harmless Econometrics, chapter 4.",
+  },
+  {
+    id: 'endogeneity',
+    title: "OLS or 2SLS: the test that doesn't choose",
+    rule: "The endogeneity test asks whether OLS and 2SLS differ. It shows before the lock as an F and its p value, with no sign, and it never chooses the estimator.",
+    why: "It means something only if the instruments are valid and strong. Choosing whichever estimator a test prefers distorts the final result.",
+    means: "Choose by reasoning: whether something the equation leaves out drives both the regressor and the outcome. The test shows whether the two differ, with neither estimate and no sign. With the standard errors on screen it can give the exact size of the gap between the two. If you have looked at one, that narrows down the other, so working it out is a look the app can't log.",
+    source: "Wooldridge, Introductory Econometrics, chapter 15; Guggenberger (2010).",
   },
   {
     id: 'label',
@@ -134,7 +190,7 @@ export function RuleEntry({ entry }: { entry: HelpEntry }) {
 }
 
 /** The statuses entry carries the legend above its rule. */
-export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend /> : null);
+export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend handled /> : null);
 
 /** A small link beside a rule's effect that opens its entry in Help (section 10). */
 export function InfoLink({ entry }: { entry: string }) {
@@ -151,7 +207,7 @@ export function InfoLink({ entry }: { entry: string }) {
 }
 
 const STEPS: [string, string, string][] = [
-  ['Datasets', 'Data', "Load a file or a sample, say where it came from, and check each column's type. The plus on the Datasets heading loads another."],
+  ['Datasets', 'Data', "Load a file or a sample, say where it came from, check each column's type, and say whether its rows are the same units over time. The plus on the Datasets heading loads another."],
   ['', 'Clean', 'Read the health check, then add blocks that drop or mark rows. The original data never changes.'],
   ['', 'Summary', 'Look at summary statistics, distributions and correlations.'],
   [
@@ -159,7 +215,7 @@ const STEPS: [string, string, string][] = [
     'Estimand',
     'Its own row in the sidebar opens its page. Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.',
   ],
-  ['', 'Model', 'Drag variables into the equation and press Estimate. Test what belongs in the model.'],
+  ['', 'Model', "Drag variables into the equation and press Estimate. On a panel, choose the estimator first. For 2SLS, give a regressor instruments from its details card. Test what belongs in the model."],
   ['', 'Check', 'Open each assumption, then Lock and see result.'],
   ['', 'Result', 'Read the result and test hypotheses about it.'],
   ['', 'Robustness', 'See what changes under other reasonable choices.'],
@@ -170,12 +226,14 @@ const MOD = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl';
 
 const KEYS: [string[], string][] = [
   [[MOD, 'K'], 'Search projects, groups, estimands and datasets'],
+  // eslint-disable-next-line no-restricted-syntax -- the shortcut as Help lists it, not a key check
   [['Enter'], 'Add the focused variable to the equation; confirm a dialog'],
   [['Delete'], 'Remove the focused term'],
   [['Alt'], 'Move the focused term, with ← or →'],
   [['/'], 'Search the variables on Model'],
   [['Space'], "Open a variable's details"],
-  [['↑', '↓'], 'Previous or next assumption card'],
+  [['↑', '↓'], 'Previous or next assumption card, or row of Data’s variables'],
+  [['←', '→', '↑', '↓'], 'Move between the variables in Model’s tray'],
   [['Esc'], 'Close a panel, card or dialog'],
   [['Alt'], 'Move the focused sidebar section, with ↑ or ↓'],
   [['Shift', 'F10'], 'Open the sidebar’s menu, or the focused row’s, as a right-click does'],
@@ -322,7 +380,7 @@ export function About({ version, engine, update }: { version: string | null; eng
       </p>
       <p className="measure">
         Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section
-        data.
+        and panel data.
       </p>
       <dl className="rule">
         <dt>Version</dt>
@@ -345,8 +403,8 @@ export function About({ version, engine, update }: { version: string | null; eng
         <dd>An all-in-one tool for econometrics. MIT licence. Copyright (c) 2026 the Ceteris authors.</dd>
         <dt>Sample datasets</dt>
         <dd>
-          From the <span className="tn">wooldridge</span> Python package, MIT licence. WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS are bundled with the
-          app and work offline.
+          From the <span className="tn">wooldridge</span> Python package, MIT licence. WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN,
+          CRIME4, MROZ and CARD are bundled with the app and work offline.
         </dd>
         <dt>Textbook</dt>
         <dd>

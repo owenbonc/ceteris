@@ -1,11 +1,11 @@
-// The SE type chip (rule 10): HC1 by default, HC0 to HC3, classical, or clustered by a column the user picks. The SE
-// type is part of the model, so a change makes a new run.
-import type { SeType } from '@ceteris/contracts';
+// The SE type chip (rule 10): HC0 to HC3, classical, or clustered by a column the user picks. The SE type
+// is part of the model, so a change makes a new run.
+import { ESTIMATORS, type Estimator, type SeType } from '@ceteris/contracts';
+import { unitOf, type SeChoice } from '@ceteris/project';
 import { useState, type Ref } from 'react';
+import { OffButton } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
-
-export type SeChoice = { se: Exclude<SeType, 'cluster'> } | { se: 'cluster'; clusterBy: string };
 
 const TYPES = [
   { value: 'HC1', label: 'HC1', hint: 'Robust; the same as Stata’s , robust' },
@@ -28,16 +28,20 @@ export const seChoiceLabel = (choice: SeChoice): string => (choice.se === 'clust
 /** The columns a model can cluster by: grouping columns first (categorical, text, binary), then the rest. */
 export type ClusterColumns = { grouping: string[]; other: string[] };
 
-/** busy: while a change is being estimated; the chip keeps its focus and opens no menu. */
+/** busy: while a change is being estimated; off: why the type can't change. Either way the chip keeps its focus and opens no menu. */
 export function SeChip({
   value,
+  estimator,
   columns,
+  off = null,
   busy = false,
   ref,
   onChange,
 }: {
   value: SeChoice;
+  estimator: Estimator;
   columns: ClusterColumns;
+  off?: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
   onChange: (next: SeChoice) => void;
@@ -55,27 +59,35 @@ export function SeChip({
     </MenuItem>
   );
   const shown = seChoiceLabel(value);
+  const why = off ?? (busy ? 'Estimating…' : null);
+  const chip = (
+    <OffButton ref={ref} off={why} className="chip chip-button" aria-label={`Standard error type: ${shown}${off === null ? '. Change it' : ''}`}>
+      SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
+      <Icon name="chevd" small />
+    </OffButton>
+  );
+  const unit = unitOf({ estimator });
+  const above = unit !== null && value.se === 'cluster' && value.clusterBy !== unit;
   return (
     <Menu
       label="Standard error type"
       open={open}
       onOpenChange={(next) => {
-        setOpen(next && !busy);
+        setOpen(next && why === null);
       }}
-      trigger={
-        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={`Standard error type: ${shown}. Change it`}>
-          SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
-          <Icon name="chevd" small />
-        </button>
-      }
+      trigger={chip}
     >
-      {/* A clustered model ticks its column in the submenu instead. */}
+      {/* A clustered model ticks its column in the submenu instead, unless that is the panel's unit. */}
       <MenuChoices<SeType>
-        value={value.se}
+        value={above ? null : value.se}
         onChange={(se) => {
           if (se !== 'cluster') onChange({ se });
+          else if (unit !== null) onChange({ se, clusterBy: unit });
         }}
-        options={TYPES.map((t) => ({ ...t }))}
+        options={[
+          ...(unit === null ? [] : [{ value: 'cluster' as const, label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }]),
+          ...TYPES.filter((t) => ESTIMATORS[estimator.kind].se.includes(t.value)),
+        ]}
       />
       {columns.grouping.length + columns.other.length > 0 && (
         <>

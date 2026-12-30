@@ -3,6 +3,7 @@
 // panel (Detailed at 1280); a name past 14 characters is cut with an ellipsis and shows in full in its tooltip. The
 // points are a fixed illustration, never the user's data.
 import { useId, type ReactNode } from 'react';
+import { cx } from '../../../ui/buttons';
 
 export type Sign = '+' | '-' | '?';
 const SIGN: Record<Sign, string> = { '+': '+', '-': '−', '?': '?' };
@@ -10,7 +11,7 @@ const SIGN_WORD: Record<Sign, string> = { '+': 'raises', '-': 'lowers', '?': 'ha
 
 const W = 340;
 const LONGEST = 14;
-export const short = (name: string) => (name.length > LONGEST ? `${name.slice(0, LONGEST - 1)}…` : name);
+export const short = (name: string, longest = LONGEST) => (name.length > longest ? `${name.slice(0, longest - 1)}…` : name);
 
 // A fixed scatter in the unit square, from a small linear congruential generator, so every render draws the same picture.
 // Kept to three decimals, so no long run of digits in the drawing can read as a number the page holds back.
@@ -48,20 +49,20 @@ function Arrowhead({ id }: { id: string }) {
 }
 
 /** A label that keeps its full name in a tooltip when it had to be cut. */
-function Name({ name, suffix = '' }: { name: string; suffix?: string }) {
+function Name({ name, suffix = '', longest = LONGEST }: { name: string; suffix?: string; longest?: number }) {
   return (
     <>
-      {name.length > LONGEST && <title>{name}</title>}
-      {short(name) + suffix}
+      {name.length > longest && <title>{name}</title>}
+      {short(name, longest) + suffix}
     </>
   );
 }
 
-function Node({ x, y, w = 120, children, sub, lit = false }: { x: number; y: number; w?: number; children: ReactNode; sub?: string; lit?: boolean }) {
+function Node({ x, y, w = 120, children, sub, lit = false, dashed = false }: { x: number; y: number; w?: number; children: ReactNode; sub?: string; lit?: boolean; dashed?: boolean }) {
   const h = sub ? 46 : 34;
   return (
     <g>
-      <rect className={lit ? 'dg-node dg-lit' : 'dg-node'} x={x - w / 2} y={y - h / 2} width={w} height={h} rx={10} />
+      <rect className={cx('dg-node', lit && 'dg-lit', dashed && 'dg-dashed')} x={x - w / 2} y={y - h / 2} width={w} height={h} rx={10} />
       <text className="dg-text" x={x} y={sub ? y - 3 : y + 5} textAnchor="middle">
         {children}
       </text>
@@ -279,6 +280,60 @@ export function BadControlDiagram({ focus, outcome, control }: { focus: string; 
           </Node>
         }
       />
+    </Frame>
+  );
+}
+
+// Three nodes side by side leave each name fewer letters than the other diagrams' two.
+const NARROW = 11;
+const MOST_DRAWN = 3;
+
+/** Exclusion (2SLS.4): the instruments move the regressor, which moves the outcome; the two arrows that must not exist are dashed and crossed. */
+export function InstrumentDiagram({ instruments, endogenous, outcome }: { instruments: string[]; endogenous: string; outcome: string }) {
+  const head = useId();
+  const drawn = instruments.length > MOST_DRAWN ? instruments.slice(0, MOST_DRAWN - 1) : instruments;
+  const rows = [...drawn, ...(drawn.length < instruments.length ? [null] : [])];
+  const top = 100;
+  const last = top + (rows.length - 1) * 42;
+  const mid = (top + last) / 2;
+  const arrow = `url(#${head})`;
+  return (
+    <Frame
+      height={last + 96}
+      label={`${instruments.join(', ')} ${instruments.length === 1 ? 'points' : 'point'} to ${endogenous}, which points to ${outcome}. What the model leaves out points to ${endogenous} and to ${outcome}. Two dashed, crossed arrows must not exist: from an instrument straight to ${outcome}, and from what the model leaves out to an instrument.`}
+    >
+      <Arrowhead id={head} />
+      <path className="dg-edge dg-dashed dg-open" d={`M130 24C80 24 53 40 53 ${String(top - 19)}`} markerEnd={arrow} />
+      <path className="dg-edge dg-dashed dg-open" d={`M53 ${String(last + 17)}C53 ${String(last + 72)} 290 ${String(last + 72)} 290 ${String(mid + 20)}`} markerEnd={arrow} />
+      <line className="dg-edge" x1={204} y1={42} x2={180} y2={mid - 20} markerEnd={arrow} />
+      <line className="dg-edge" x1={256} y1={42} x2={282} y2={mid - 20} markerEnd={arrow} />
+      {rows.map((_, i) => (
+        <line key={i} className="dg-edge" x1={102} y1={top + i * 42} x2={127} y2={mid} markerEnd={arrow} />
+      ))}
+      <line className="dg-edge" x1={218} y1={mid} x2={242} y2={mid} markerEnd={arrow} />
+      <Node x={228} y={24} w={196} dashed>
+        what the model leaves out
+      </Node>
+      {rows.map((name, i) => (
+        <Node key={name ?? ''} x={53} y={top + i * 42} w={98}>
+          {name === null ? `${String(instruments.length - drawn.length)} more` : <Name name={name} longest={NARROW} />}
+        </Node>
+      ))}
+      <Node x={173} y={mid} w={90} lit>
+        <Name name={endogenous} longest={NARROW} />
+      </Node>
+      <Node x={290} y={mid} w={94}>
+        <Name name={outcome} longest={NARROW} />
+      </Node>
+      <Badge x={72} y={44}>
+        ×
+      </Badge>
+      <Badge x={150} y={last + 57}>
+        ×
+      </Badge>
+      <text className="dg-sub" x={168} y={last + 82}>
+        must not exist
+      </text>
     </Frame>
   );
 }

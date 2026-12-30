@@ -27,16 +27,19 @@ from exact import (
     nearly_flat_designs,
     nearly_level_designs,
 )
+from reference import PLAIN
 from scipy import stats
 from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression import wald as wald_module
+from ceteris_engine.regression import added_terms
+from ceteris_engine.regression.added_terms import CELLS, TERMS, white_regressors, with_powers
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
-from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import CELLS, TERMS, combined, missed, ols, settled, white_regressors, with_powers
+from ceteris_engine.regression.inference import combined
+from ceteris_engine.regression.least_squares import missed, ols, settled
+from ceteris_engine.regression.refine import helper, run_test
 
 
 class Judged(NamedTuple):
@@ -58,7 +61,8 @@ def judged() -> list[Judged]:
 
 
 def spec(regressors: list[str], se: str) -> dict:
-    return {"outcome": "y", "regressors": regressors, "se": se} | ({"clusterBy": "firm"} if se == "cluster" else {})
+    clustered = {"clusterBy": "firm"} if se == "cluster" else {}
+    return {"outcome": "y", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se, **clustered}
 
 
 def first_restriction(design: Design) -> tuple[list[tuple[str, float]], float]:
@@ -73,11 +77,11 @@ def engine_answer(design: Design, se: str) -> tuple[dict, dict]:
     test = {"kind": "linear", "combination": [{"term": t, "weight": w} for t, w in parts], "value": value}
     model = spec(regressors, se)
     try:
-        linear = restriction_test(frame, model, test, small_sample=True)
+        linear = run_test(frame, model, test, small_sample=True, **PLAIN)
     except EngineError as refused:
         assert refused.kind == "no-test"
         linear = {"unavailable": refused.message}
-    return estimate(frame, model, focus="x0", small_sample=True, recipes=[], columns={}), linear
+    return estimate(frame, model, focus="x0", small_sample=True, built={}), linear
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
@@ -270,7 +274,7 @@ def t_test(name: str, script: dict, frame: pd.DataFrame, term: str, weight: floa
     """The t test under HC1, with HC3's beside it, that weight times term's coefficient equals value."""
     if name == "engine":
         test = {"kind": "linear", "combination": [{"term": term, "weight": weight}], "value": value}
-        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True)
+        return run_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True, **PLAIN)
     return script["linear"](script["fit"](frame, "y", ["x0", "x1"], "HC1", small_sample=True), [(term, weight)], value)
 
 
@@ -308,7 +312,7 @@ def given_ses_off(y: np.ndarray, x: np.ndarray, groups: np.ndarray, se: str) -> 
     """The coefficients whose SE under se is given and isn't the exact one within two parts in a thousand."""
     design = Design("", y, x, groups, np.eye(x.shape[1] + 1), np.zeros(x.shape[1] + 1), 1.0)
     frame, regressors = framed(design)
-    coefs = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})["coefs"]
+    coefs = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, built={})["coefs"]
     exact = np.sqrt(Exact(design).variances(se).astype(float))
     return [
         (se, c["term"], c["se"], e) for c, e in zip(coefs, exact, strict=True) if abs(c.get("se", e) / e - 1) > 2e-3
@@ -444,7 +448,7 @@ def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_bil
     if name == "script":
         result = script["estimate"](script["fit"](frame, "y", regressors, "classical"), "x0", "level", [])
     else:
-        result = estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, recipes=[], columns={})
+        result = estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, built={})
     exact = Exact(design)
     left = float(1 - exact.r2())
     assert left == pytest.approx(1.59e-6, rel=1e-2)
@@ -464,7 +468,7 @@ def test_a_fit_that_is_exact_behind_near_copies_is_refused_whatever_residual_rou
         hidden += first.residuals @ first.residuals > EXACT_FIT * first.length**2
         assert settled(first, b).r2 <= 1
         with pytest.raises(EngineError, match="fit y exactly"):
-            estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, built={})
     assert hidden > 10
 
 
@@ -479,24 +483,26 @@ def test_a_row_fitted_exactly_behind_near_copies_is_refused_whatever_rounding_le
         first = ols(y, np.column_stack([np.ones(12), frame[regressors]]), "classical", None)
         hidden += not first.exact.any()
         with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
-            estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, built={})
     assert hidden > 10
 
 
 def test_a_fit_that_is_perfect_as_first_computed_is_refused_without_the_exact_product(monkeypatch):
     """A rescale of the outcome among the regressors: on a million rows the product would take a minute to say so."""
-    monkeypatch.setattr("ceteris_engine.regression.wald.missed", lambda *_: pytest.fail("the exact product was taken"))
+    monkeypatch.setattr(
+        "ceteris_engine.regression.least_squares.missed", lambda *_: pytest.fail("the exact product was taken")
+    )
     x, y = np.random.default_rng(0).normal(size=(2, 50))
     frame = pd.DataFrame({"x0": x, "x1": 3 * y + 1, "y": y})
     with pytest.raises(EngineError, match="fit y exactly"):
-        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, built={})
 
 
 def test_a_row_fitted_exactly_is_named_though_the_fit_is_perfect_too():
     y = np.random.default_rng(0).normal(size=50)
     frame = pd.DataFrame({"x0": (np.arange(50) == 0).astype(float), "x1": 3 * y + 1, "y": y})
     with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
-        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, built={})
 
 
 def test_a_fit_that_only_rounding_made_perfect_behind_near_copies_is_estimated():
@@ -505,7 +511,7 @@ def test_a_fit_that_only_rounding_made_perfect_behind_near_copies_is_estimated()
     a, y = np.array([-5.0, 5, 3, 3]), b + 2.0**-13 * (np.arange(4) == 0)
     design = Design("", y, np.column_stack([a, a + 2.0**-37 * b]), np.arange(4), np.eye(3), np.zeros(3), 1.0)
     frame, regressors = framed(design)
-    result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, built={})
     left = float(1 - Exact(design).r2())
     assert left == pytest.approx(5.4e-10, rel=1e-2)
     assert 1 - result["r2"] == pytest.approx(left, rel=TOLERANCE, abs=0)
@@ -517,7 +523,7 @@ def test_a_tiny_r_squared_is_the_exact_one():
     x, noise = x - x.mean(), noise - noise.mean()
     noise -= x * (x @ noise) / (x @ x)
     design = Design("", noise + 2.0**-24 * x, x[:, None], np.arange(50), np.eye(2), np.zeros(2), 1.0)
-    result = estimate(*framed(design)[:1], spec(["x0"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    result = estimate(*framed(design)[:1], spec(["x0"], "HC1"), focus="x0", small_sample=False, built={})
     r2 = float(Exact(design).r2())
     assert r2 < 1e-14
     assert result["r2"] == pytest.approx(r2, rel=1e-6, abs=0)
@@ -553,7 +559,7 @@ def test_a_slope_listed_before_near_copies_is_the_exact_one_though_it_has_no_se(
             coefs, model = script["estimate"](run, "x0", "level", [])["coefs"], run.model
         else:
             model = fit(frame, spec(regressors, "HC1"), small_sample=False).model
-            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, built={})
             coefs = result["coefs"]
         assert all("unavailable" in coef for coef in coefs)
         off = np.array([coef["estimate"] for coef in coefs[1:]]) - estimates[:k]
@@ -578,7 +584,7 @@ def test_a_slope_of_exactly_zero_listed_before_near_copies_is_given_as_zero(scri
         if name == "script":
             result = script["estimate"](script["fit"](frame, "y", regressors, "HC1"), "x0", "level", [])
         else:
-            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, built={})
         assert result["coefs"][1]["estimate"] == 0
 
 
@@ -1328,7 +1334,7 @@ def test_reset_says_at_most_one_power_adds_something_where_exact_arithmetic_rule
 def exact_fits(name: str, script: dict, monkeypatch) -> list[tuple[int, int]]:
     """The rows and terms of each exact fit made from here on."""
     calls = []
-    names = script["white_regressors"].__globals__ if name == "script" else vars(wald_module)
+    names = script["white_regressors"].__globals__ if name == "script" else vars(added_terms)
     exactly_added = names["exactly_added"]
     monkeypatch.setitem(names, "exactly_added", lambda *given: calls.append(given[0].shape) or exactly_added(*given))
     return calls
@@ -1432,7 +1438,7 @@ def test_the_exact_count_is_the_same_in_any_order_of_the_columns():
         for _ in range(4):
             shuffled = columns[:, rng.permutation(columns.shape[1])]
             found = [
-                wald_module.exactly_added(shuffled, design.y, *powers) for powers in (([1, 2], True), ([2, 3], False))
+                added_terms.exactly_added(shuffled, design.y, *powers) for powers in (([1, 2], True), ([2, 3], False))
             ]
             assert found == list(counts)
     assert len(seen) > 3, seen
@@ -1641,7 +1647,7 @@ def year_design(first: int, last: int) -> Design:
 def test_a_raw_year_beside_its_square_and_cube_has_the_exact_table(years, se):
     design = year_design(*years)
     exact, (frame, regressors) = Exact(design), framed(design)
-    result = estimate(frame, spec(regressors, se), focus="x2", small_sample=False, recipes=[], columns={})
+    result = estimate(frame, spec(regressors, se), focus="x2", small_sample=False, built={})
     assert result["df"] == (49 if se == "cluster" else 196)
     estimates, ses = exact.estimates().astype(float), np.sqrt(exact.variances(se).astype(float))
     coefs = result["coefs"][1:]
@@ -1650,7 +1656,7 @@ def test_a_raw_year_beside_its_square_and_cube_has_the_exact_table(years, se):
     # The cube's t never changes when the year is centered and scaled, and neither does the fit.
     middle = (frame.x0 - 1980) / 10
     centered = frame.assign(x0=middle, x1=middle**2, x2=middle**3)
-    other = estimate(centered, spec(regressors, se), focus="x2", small_sample=False, recipes=[], columns={})
+    other = estimate(centered, spec(regressors, se), focus="x2", small_sample=False, built={})
     cube, same = coefs[2], other["coefs"][3]
     assert [cube["t"], cube["p"], cube["estimate"], cube["se"]] == pytest.approx(
         [same["t"], same["p"], same["estimate"] / 1000, same["se"] / 1000], rel=1e-6
@@ -1664,7 +1670,7 @@ def test_a_raw_years_turning_point_and_marginal_effect_are_the_exact_ones(se):
     design = design._replace(x=design.x[:, :2])
     frame, regressors = framed(design)
     request = {"kind": "quadratic", "term": "x0", "square": "x1", "at": 1984}
-    result = helper(frame, spec(regressors, se), request, recipes=[], columns={}, small_sample=False)
+    result = helper(frame, spec(regressors, se), request, built={}, small_sample=False)
     b1, b2 = Exact(design._replace(restrictions=np.eye(2, 3, k=1), values=np.zeros(2))).estimates()
     gradient = [0.0, float(-1 / (2 * b2)), float(b1 / (2 * b2**2))]
     exact = Exact(design._replace(restrictions=np.array([gradient, [0, 1, 2 * 1984]]), values=np.zeros(2)))
@@ -1682,7 +1688,7 @@ def test_regressors_any_distance_apart_in_scale_keep_their_t_and_degrees_of_free
     a, b = rng.normal(size=(2, 300))
     frame = pd.DataFrame({"x0": a, "x1": b, "y": a + 0.2 * b + rng.normal(size=300), "firm": np.arange(300) // 5})
     alike, far = (
-        estimate(data, spec(["x0", "x1"], se), focus="x1", small_sample=False, recipes=[], columns={})
+        estimate(data, spec(["x0", "x1"], se), focus="x1", small_sample=False, built={})
         for data in (frame, frame.assign(x1=frame.x1 * apart))
     )
     assert alike["df"] == far["df"] == (59 if se == "cluster" else 297)

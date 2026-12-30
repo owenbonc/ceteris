@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -7,10 +7,12 @@ import { Button, IconButton, Tip, TipProvider } from './buttons';
 import { EmptyState, Panel } from './card';
 import { Hint, useHintDone } from './explain';
 import { ChoiceGroup, Select, TextField } from './fields';
+import { Menu, MenuItem } from './menu';
 import { Name } from './name';
 import { ExpandView, SidePeek } from './overlays';
 import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
 import { Table, Td, Th } from './table';
+import { expectOff } from './tips.testing';
 
 afterEach(() => {
   cleanup();
@@ -32,6 +34,52 @@ test('a cut name is heard whole, though it is drawn in parts', () => {
   render(<button><Name among={['hours_main', 'hours_main_sq']}>hours_main</Name>: 10 missing</button>);
   const name = screen.getByText('main').parentElement;
   expect([name?.children.length, name?.getAttribute('aria-label')]).toEqual([2, 'hours_main']);
+});
+
+test('a button that is off takes no press, keeps its focus and its reason through one, and both as it turns on (section 10)', async () => {
+  const pressed = vi.fn();
+  const draw = (off: string | null) => (
+    <TipProvider>
+      <Button off={off} onClick={pressed}>
+        Add row
+      </Button>
+    </TipProvider>
+  );
+  const { rerender } = render(draw('Once the result shows'));
+  const button = screen.getByRole('button', { name: 'Add row' });
+  await expectOff(button, 'Once the result shows');
+  const user = userEvent.setup();
+  await user.click(button);
+  await user.keyboard('{Enter} ');
+  expect(pressed).not.toHaveBeenCalled();
+  await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe('Once the result shows'); });
+  rerender(draw(null));
+  expect([document.activeElement, button.getAttribute('aria-disabled'), button.getAttribute('aria-description')]).toEqual([button, 'false', null]);
+  await waitFor(() => { expect(document.querySelector('.tip')).toBeNull(); });
+  await user.keyboard('{Enter}');
+  expect(pressed).toHaveBeenCalledOnce();
+});
+
+test('a press on a menu button that is off never opens its menu, though it turns on before the next frame (section 10)', async () => {
+  function AddRow({ off }: { off: string | null }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <Menu label="Add a row" open={open} onOpenChange={(next) => { setOpen(next && off === null); }} trigger={<Button off={off}>Add row</Button>}>
+        <MenuItem onClick={vi.fn()}>A run</MenuItem>
+      </Menu>
+    );
+  }
+  const { rerender } = render(<AddRow off="Once the result shows" />);
+  const button = screen.getByRole('button', { name: 'Add row' });
+  fireEvent.mouseDown(button);
+  fireEvent.mouseUp(button);
+  fireEvent.click(button);
+  rerender(<AddRow off={null} />);
+  // Two frames: base-ui opens a pressed menu in the next one.
+  await act(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  await userEvent.setup().click(button);
+  expect(await screen.findByRole('menu', { name: 'Add a row' })).toBeTruthy();
 });
 
 describe('Select', () => {

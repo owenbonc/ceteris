@@ -1,1 +1,1 @@
-"""The Regression (cross-section) workflow (4.4): estimate, diagnose and refine."""
+"""The regression workflow (4.4): estimators says what each estimator does, and refine tests and reads its models."""

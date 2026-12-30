@@ -95,6 +95,7 @@ test('a menu rebuilt for a new sidebar layout keeps File › Export enabled for 
     ['Report for This Estimand', false],
     ['Combined Project Report', true],
     ['Python Script', true],
+    ['Stata Do-File', true],
     ['Replication Package…', true],
   ]);
 });
@@ -105,6 +106,7 @@ test('the combined report stays disabled while the project has no estimand, as i
     ['Report for This Estimand', false],
     ['Combined Project Report', false],
     ['Python Script', true],
+    ['Stata Do-File', true],
     ['Replication Package…', true],
   ]);
 });

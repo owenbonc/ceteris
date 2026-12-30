@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, protocol, terms
 
@@ -66,6 +67,32 @@ def test_dummies_from_one_column_leave_out_the_base_and_missing_stays_missing():
     assert built["west"].tolist()[:3] == [0, 0, 1]
     assert built[["south", "west"]].iloc[3].isna().all()
     assert warnings == ["1 row matches no group of region, so it counts with the base group."]
+
+
+def test_dummies_made_beside_the_ones_the_data_holds_name_those_and_count_only_the_rest_with_the_base():
+    """d81 and d82 mark all of their years. half marks one of 1985's two rows, two a row of each of two years, more a
+    year the set has too, and score is 1 in 1985 but 2 elsewhere, so none stands for a group. again is d81 once more."""
+    frame = pd.DataFrame({"year": np.repeat([1980, 1981, 1982, 1983, 1984, 1985], 2)})
+    frame = frame.assign(
+        half=[0] * 10 + [1, 0],
+        two=[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        more=(frame.year >= 1984) * 1,
+        score=np.where(frame.year == 1985, 1, 2),
+        d81=frame.year == 1981,
+        d82=(frame.year == 1982) * 1.0,
+        again=frame.year == 1981,
+    )
+    groups = [{"id": f"y{year}", "name": f"year_{year}", "values": [year]} for year in (1983, 1984)]
+    years = recipe("dummies", "year_set", ["year"], {"dummies": groups, "base": [1980]})
+    assert terms.build_terms(frame, [years])[1] == [
+        "4 rows match no group of year_set: d81 and d82 mark them. Without those in the model they count with the base "
+        "group.",
+        "2 rows match no group of year_set, so they count with the base group.",
+    ]
+    one = frame[(frame.year < 1985) & (frame.year != 1982)].drop(index=3, columns="two")
+    assert terms.build_terms(one, [years])[1] == [
+        "1 row matches no group of year_set: d81 marks it. Without that in the model it counts with the base group.",
+    ]
 
 
 def test_a_dummy_for_a_group_the_data_doesnt_have_is_flagged():
@@ -136,7 +163,9 @@ def test_a_refused_log_reaches_the_app_as_a_typed_error_naming_the_column_and_ro
 
     dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, b"wage\n3.1\n0\n")["result"]["hash"]
     log = recipe("log", "lwage", ["wage"], {"dropNonPositive": False})
-    error = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": [log]})["error"]
+    error = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": [log]})[
+        "error"
+    ]
     assert (error["kind"], error["column"], error["rows"]) == ("log-nonpositive", "wage", 1)
 
 
@@ -145,6 +174,43 @@ def test_a_dummy_s_group_is_matched_as_the_column_holds_it_not_as_the_app_writes
     params = {"dummies": [{"id": "d", "name": "big", "values": ["9007199254740993"]}], "base": [9007199254740992]}
     built, warnings = terms.build_terms(pd.DataFrame({"id": ids}), [recipe("dummies", "ids", ["id"], params)])
     assert (built["big"].tolist(), warnings) == ([1, 0, 1], [])
+
+
+def dated(values: list[str], base: str) -> dict:
+    dummies = [{"id": value, "name": f"on {value}", "values": [value]} for value in values]
+    return recipe("dummies", "date", ["date"], {"dummies": dummies, "base": [base]})
+
+
+def test_a_date_written_two_ways_is_one_group_with_one_dummy():
+    dates = ["2020-01-31", "2020-01-31 00:00", "2020-02-29", "2020-02-29T00:00:00Z", None, "2020-03-31"]
+    frame = pd.DataFrame({"date": dates})
+    for written in dates[2:4]:
+        built, warnings = terms.build_terms(frame, [dated([written, "2020-03-31"], "2020-01-31")])
+        own = built[f"on {written}"]
+        assert (own.dropna().tolist(), own.isna().tolist(), warnings) == (
+            [0, 0, 1, 1, 0],
+            [False] * 4 + [True, False],
+            [],
+        )
+
+
+def test_a_files_own_dummy_of_a_date_written_two_ways_marks_the_rows_the_new_ones_leave_out():
+    dates = ["2020-01-31", "2020-02-29", "2020-02-29 00:00", "2020-03-31"]
+    frame = pd.DataFrame({"date": dates, "feb": [0, 1, 1, 0]})
+    _, warnings = terms.build_terms(frame, [dated(["2020-03-31"], "2020-01-31")])
+    assert warnings == [
+        "2 rows match no group of date: feb marks them. Without that in the model they count with the base group."
+    ]
+
+
+def test_two_groups_of_one_date_are_refused_and_two_that_are_no_dates_are_not():
+    frame = pd.DataFrame({"date": ["2020-01-31", "2020-02-29"]})
+    for values, base in ((["2020-01-31", "2020-01-31 00:00"], "2020-02-29"), (["2020-02-29 00:00"], "2020-02-29")):
+        with pytest.raises(EngineError, match="have the same values"):
+            terms.build_terms(frame, [dated(values, base)])
+    built, warnings = terms.build_terms(frame, [dated(["none", "2020-02-29"], "\0")])
+    assert (built["on none"].tolist(), built["on 2020-02-29"].tolist()) == ([0, 0], [0, 1])
+    assert warnings[0] == "on none matches no rows."
 
 
 def test_a_dummy_built_on_text_holds_once_clean_leaves_the_column_numbers():

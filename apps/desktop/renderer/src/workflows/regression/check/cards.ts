@@ -1,62 +1,74 @@
-// Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
-// and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
+// What Check's assumption cards (5.6) are read from: the catalogue of their ids, what the tests and the stored reasoning
+// say, and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
 import { TEST_NAMES } from '../shared/hypothesis';
-import type { CardState, DiagnoseResult, LogEntry, TestKind, TestView } from '@ceteris/contracts';
+import type { CardState, DiagnoseResult, EngineErrorBody, Estimator, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
-import type { Status } from '../../../ui/status';
 import { unmatchedIn } from './answers';
-
-export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
-/** MLR.4's reasoning cards, each saved on its own and reasoned through on its own. */
-export type ReasoningId = 'mlr4-omitted' | 'mlr4-measurement' | 'mlr4-proxy' | 'mlr4-bad';
 
 type Card = {
   name: string;
   /** A quiet line under the name, where the textbook's name hides what the card tests. */
   subtitle?: string;
-  /** The diagnostics a testable card's status follows. */
+  /** The diagnostics whose answers it reads. */
   tests: Diagnostic[];
-  /** What breaks if the assumption fails, in one line (5.6). */
-  fails: string;
 };
 
-export const CARDS: Record<CardId, Card> = {
-  mlr1: { name: 'MLR.1 Linear in parameters', subtitle: 'functional form (RESET)', tests: ['reset'], fails: 'the estimates describe the wrong shape, so they are biased' },
-  mlr3: { name: 'MLR.3 No perfect collinearity', tests: [], fails: "the model can't be estimated at all" },
-  mlr2: { name: 'MLR.2 Random sampling', tests: [], fails: 'cut on the outcome: biased. Cut on a regressor in the model: fine' },
-  mlr4: { name: 'MLR.4 Zero conditional mean', tests: [], fails: "the estimate is biased, and more data doesn't fix it" },
-  mlr5: {
-    name: 'MLR.5 Homoskedasticity',
-    tests: ['breuschPagan', 'white'],
-    fails: 'classical SEs and every test built on them are wrong. The estimates stay unbiased',
-  },
-  mlr6: { name: 'MLR.6 Normality', tests: ['jarqueBera'], fails: 'classical t and F tests are off in small samples' },
-  influence: { name: 'Influential points', tests: [], fails: '' },
-};
+// Project files hold these ids, so they never change.
+const CATALOGUE = {
+  mlr1: { name: 'MLR.1 Linear in parameters', subtitle: 'functional form (RESET)', tests: ['reset'] },
+  mlr2: { name: 'MLR.2 Random sampling', tests: [] },
+  mlr3: { name: 'MLR.3 No perfect collinearity', tests: [] },
+  mlr4: { name: 'MLR.4 Zero conditional mean', tests: [] },
+  mlr5: { name: 'MLR.5 Homoskedasticity', tests: ['breuschPagan', 'white'] },
+  mlr6: { name: 'MLR.6 Normality', tests: ['jarqueBera'] },
+  influence: { name: 'Influential points', tests: [] },
+  fe1: { name: 'FE.1 Linear, with a unit effect', tests: [] },
+  fe2: { name: 'FE.2 Random sampling', tests: [] },
+  fe3: { name: 'FE.3 Variation over time', tests: [] },
+  fe4: { name: 'FE.4 Strict exogeneity', tests: [] },
+  fe5: { name: 'FE.5 Homoskedasticity', tests: [] },
+  fe6: { name: 'FE.6 No serial correlation', tests: [] },
+  fe7: { name: 'FE.7 Normality', tests: ['jarqueBera'] },
+  re3: { name: 'RE.3 No perfect collinearity', tests: [] },
+  re4: { name: 'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors', tests: [] },
+  re5: { name: 'RE.5 Homoskedasticity', tests: [] },
+  hausman: { name: 'Fixed or random effects', subtitle: 'Hausman test', tests: ['hausman'] },
+  iv1: { name: '2SLS.1 Linear in parameters', tests: [] },
+  iv2: { name: '2SLS.2 Random sampling', tests: [] },
+  iv3: { name: '2SLS.3 Rank condition', subtitle: 'relevance', tests: [] },
+  iv4: { name: '2SLS.4 Exogenous instruments', subtitle: 'exclusion', tests: ['overid'] },
+  iv5: { name: '2SLS.5 Homoskedasticity', tests: [] },
+  endogeneity: { name: 'OLS or 2SLS', subtitle: 'endogeneity', tests: ['endogeneity'] },
+} satisfies Record<string, Card>;
+export type CardId = keyof typeof CATALOGUE;
+export const CARDS: Record<CardId, Card> = CATALOGUE;
+/** A stored card id's name, as the lock's list of open cards names it in the report. */
+export const cardName = (id: string): string => (id in CARDS ? CARDS[id as CardId].name : id);
 
-export const GROUPS: { name: string; cards: CardId[] }[] = [
-  { name: 'Specification', cards: ['mlr1', 'mlr3'] },
-  { name: 'Sample', cards: ['mlr2'] },
-  { name: 'Exogeneity', cards: ['mlr4'] },
-  { name: 'Inference', cards: ['mlr5', 'mlr6'] },
-  { name: 'Influence', cards: ['influence'] },
-];
+/** The reasoning saved and marked on its own: a whole card's, or one tab's of MLR.4, FE.4 or RE.4. 2SLS.4 keeps an answer for each instrument instead. */
+export type ReasoningId =
+  | 'mlr2' | 'mlr4-omitted' | 'mlr4-measurement' | 'mlr4-proxy' | 'mlr4-bad'
+  | 'fe1' | 'fe2' | 'fe4-omitted' | 'fe4-measurement' | 'fe4-bad' | 'fe4-feedback' | 'fe4-lagged' | 're4-unit'
+  | 'iv1' | 'iv2';
 
-/** The order the rows read in, which the side peek's arrows and the up and down keys follow. */
-export const ORDER: CardId[] = GROUPS.flatMap((g) => g.cards);
+export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman' | 'overid' | 'endogeneity';
 
-export const REASONING: { id: ReasoningId; name: string }[] = [
-  { id: 'mlr4-omitted', name: 'Omitted variables' },
-  { id: 'mlr4-measurement', name: 'Measurement error' },
-  { id: 'mlr4-proxy', name: 'Proxy variables' },
-  { id: 'mlr4-bad', name: 'Bad controls' },
-];
+/** The tests Check asks for, which are those its cards read. One instrument has nothing to disagree with, so no overidentification test. */
+export function testsOf(estimator: Estimator): Diagnostic[] {
+  switch (estimator.kind) {
+    case 'ols':
+      return ['reset', 'breuschPagan', 'white', 'jarqueBera'];
+    case 'fe':
+      return ['hausman', 'jarqueBera'];
+    case 're':
+      return ['hausman'];
+    case '2sls':
+      return estimator.instruments.length > 1 ? ['overid', 'endogeneity'] : ['endogeneity'];
+  }
+}
 
-export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
-/** Every diagnostic Check runs on the current run. */
-export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
-
-export type Failed = { state: 'failed'; message: string };
+/** kind: the engine's, when it answered with an error. */
+export type Failed = { state: 'failed'; message: string; kind?: EngineErrorBody['kind'] | 'cancelled' | 'stopped' };
 
 /** The diagnostics that have answered: each test's view, or what went wrong running it. */
 export type Tests = Partial<Record<TestKind, TestView | Failed>>;
@@ -64,22 +76,32 @@ export type Tests = Partial<Record<TestKind, TestView | Failed>>;
 /** The engine's diagnose result, or what went wrong running it; null until it answers. */
 export type Diagnosed = ({ state: 'shown' } & DiagnoseResult) | Failed | null;
 
-/** Whether each test rejects at 5 percent, or that the data can't give it; a test with neither has no verdict. */
-export type Verdicts = Partial<Record<TestKind, boolean | 'cant-test'>>;
+/** Whether a test rejects at 5 percent, or that the data can't give it. */
+type Verdict = boolean | 'cant-test';
+/** A test that hasn't answered with either has no verdict. */
+export type Verdicts = Partial<Record<TestKind, Verdict>>;
 
-/** The tests' verdicts, as the engine concludes them under rule 10. */
-export function verdictsOf(tests: Tests): Verdicts {
-  const verdicts: Verdicts = {};
-  for (const kind of DIAGNOSTICS) {
-    const test = tests[kind];
-    if (test?.state === 'shown') verdicts[kind] = 'unavailable' in test ? 'cant-test' : test.conclusion.significant;
-  }
-  return verdicts;
+/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed. A test with nothing to compare is one the data can't give. */
+function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
+  if (test.state === 'failed' && test.kind === 'nothing-to-compare') return 'cant-test';
+  if (test.state !== 'shown') return undefined;
+  return 'unavailable' in test ? 'cant-test' : test.conclusion.significant;
 }
+
+/** The verdicts of the tests that have one. */
+export const verdictsOf = (tests: Tests): Verdicts =>
+  Object.fromEntries(
+    Object.entries(tests).flatMap(([kind, test]) => {
+      const verdict = verdictOf(test);
+      return verdict === undefined ? [] : [[kind, verdict]];
+    }),
+  );
 
 export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
+
+export const withoutResult = (failed: Failed): NoNumbers => unfinished('This check', failed);
 
 export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
 
@@ -87,19 +109,16 @@ export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] 
 export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
   return kinds.flatMap((kind) => {
     const test = tests[kind];
-    if (test?.state === 'failed') return [unfinished(TEST_NAMES[kind], test)];
+    if (test?.state === 'failed') return [test.kind === 'nothing-to-compare' ? { lead: `${TEST_NAMES[kind]} has nothing to compare`, why: test.message } : unfinished(TEST_NAMES[kind], test)];
     if (test?.state === 'shown' && 'unavailable' in test) return [{ lead: `${TEST_NAMES[kind]} can't be run on this model`, why: test.unavailable }];
     return [];
   });
 }
 
-export const DIAGNOSED = { mlr3: 'VIF', influence: "Cook's distance" };
-
-export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
-  if (card === 'mlr3' || card === 'influence') return withoutDiagnose(DIAGNOSED[card], diagnose)[0];
+/** What stands in for a card's numbers when a test it follows has none: one that didn't finish before one that can't be run. */
+export function cardWithoutNumbers(card: CardId, tests: Tests): NoNumbers | undefined {
   const kinds = CARDS[card].tests;
-  const failed = kinds.filter((kind) => tests[kind]?.state === 'failed');
-  return withoutNumbers([...failed, ...kinds], tests)[0];
+  return withoutNumbers([...kinds.filter((kind) => tests[kind]?.state === 'failed'), ...kinds], tests)[0];
 }
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);
@@ -109,37 +128,8 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
   return stored(cards, id)?.status === 'reasoned' && unmatchedIn(cards, id) === null ? 'reasoned' : 'cant-test';
 }
 
-/**
- * A card's status on the current run (5.6). Untestable cards read only whether they were reasoned through, so no stored
- * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
- * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
- * on a rejection too, since no conclusion rests on normality: SEs are robust, HC3 leads (rule 10), or the sample is large.
- * MLR.3 looks fine once its VIFs have answered, and is not checked until then. Influence has none.
- */
-export function cardStatus(
-  card: CardId,
-  { cards, verdicts, diagnose, estimated }: { cards: CardState[]; verdicts: Verdicts; diagnose: Diagnosed; estimated: boolean },
-): Status | null {
-  if (card === 'influence') return null;
-  if (card === 'mlr2') return reasonedStatus(cards, card);
-  if (card === 'mlr4') return REASONING.every((r) => reasonedStatus(cards, r.id) === 'reasoned') ? 'reasoned' : 'cant-test';
-  if (!estimated || (card === 'mlr3' && diagnose?.state !== 'shown')) return 'not-checked';
-  const found = CARDS[card].tests.map((kind) => verdicts[kind]);
-  if (found.includes(true)) return card === 'mlr6' ? 'looks-fine' : 'violated';
-  if (found.includes(undefined)) return 'not-checked';
-  return found.includes('cant-test') ? 'cant-test' : 'looks-fine';
-}
-
-export const reasonedLine = (cards: CardState[]) =>
-  `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
-
-/** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
-export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
-  return ORDER.filter((card) => {
-    const status = cardStatus(card, context);
-    return status === 'not-checked' || status === 'cant-test';
-  });
-}
+/** Fixed and random effects, whose Check lists P2.2's cards in place of the MLR ones. */
+export type PanelKind = Extract<Estimator['kind'], 'fe' | 're'>;
 
 /** No result of the estimand has been shown yet: its next lock is its first look (4.3). */
 export const firstLook = (log: LogEntry[], threadId: string) => !threadLog(log, threadId).some((entry) => entry.type === 'look');

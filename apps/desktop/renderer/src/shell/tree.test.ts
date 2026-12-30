@@ -1,6 +1,6 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { LogEntry, Project, RecentProject } from '@ceteris/contracts';
-import { addDataset, askOnAnotherDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, setCard } from '@ceteris/project';
+import { addDataset, askOnAnotherDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, removeEstimand, setCard } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
 import { FRESH_VIEW, blockPassed, foldedTo, keptOrder, library, projectTree, rowStep, searchResults, sidebarWidth, slideBy, toggled, visited } from './tree';
 
@@ -127,7 +127,7 @@ describe('a folded section shows only what the user is working in', () => {
 describe("the open project's tree", () => {
   /** No others on every estimand's page (5.4). */
   const confirm = (p: Project) => p.threads.reduce((q, t) => setCard(q, { threadId: t.id, card: confirmCard(t) }), p);
-  const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
+  const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
 
   test('a dataset shows only the steps reached, in order, and marks the one the user is in', () => {
     const project = reach(reach(added.project, { dataset: hash, step: 'summary' }), { dataset: hash, step: 'data' });
@@ -163,9 +163,18 @@ describe("the open project's tree", () => {
     const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
     const route = { screen: 'start', groupId: null } as const;
     expect(projectTree(asked.project, asked.entries, route).estimands[0]?.writing).toBe(true);
-    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
+    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const picked = pickDataset(loaded.project, { threadId: 't', dataset: hash, now: at });
     expect(projectTree(picked.project, [...asked.entries, ...loaded.entries, ...picked.entries], route).estimands[0]?.writing).toBe(false);
+  });
+
+  test('on the question-first track, a new estimand is still being written once the first is removed (5.4)', () => {
+    const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
+    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+    const second = newEstimand(loaded.project, { threadId: 't2', text: '', dataset: hash, now: at });
+    const log = [...asked.entries, ...loaded.entries, ...second.entries];
+    const removed = removeEstimand(second.project, { threadId: 't', now: at, log });
+    expect(projectTree(removed.project, [...log, ...removed.entries], { screen: 'start', groupId: null }).estimands).toMatchObject([{ id: 't2', writing: true, remove: 'now' }]);
   });
 
   test('an estimand started after a look on its dataset carries the compass and says why', () => {
@@ -179,8 +188,8 @@ describe("the open project's tree", () => {
 
 test('a copy onto data sharing its source’s rows says the share of the data it was asked on', () => {
   const project = createProject({ id: 'c', name: 'C', track: 'data-first', now: at });
-  const wage1 = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
-  const second = { meta: { ...meta, name: 'wage2', hash: 'b'.repeat(64) }, clean: [], terms: [], overlap: [{ with: hash, share: 0.94, reverse: 0.9 }], recipeHistory: [] };
+  const wage1 = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+  const second = { meta: { ...meta, name: 'wage2', hash: 'b'.repeat(64) }, clean: [], terms: [], overlap: [{ with: hash, share: 0.94, reverse: 0.9 }], recipeHistory: [], panel: null };
   const wage2 = addDataset(wage1.project, { dataset: second, now: at });
   const first = newEstimand(wage2.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at });
   const copy = askOnAnotherDataset(first.project, { from: 't1', threadId: 't2', dataset: second.meta.hash, rename: {}, now: at, newId: () => 'copied' });

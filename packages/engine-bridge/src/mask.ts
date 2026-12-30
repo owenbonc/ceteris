@@ -1,5 +1,5 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
-import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
+import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TermRecipe, TestRequest, TestView, Visibility } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, NoSe, TestResult } from '@ceteris/contracts/engine';
 import { sameModel } from '@ceteris/project';
 
@@ -15,31 +15,40 @@ export function visibility(project: Project, run: Run, revealed: Iterable<Run>):
 /** All a column may show before the lock: its standard error, or why the data can't give it. */
 const seOnly = (column: { se: number } | NoSe) => ('unavailable' in column ? { unavailable: column.unavailable } : { se: column.se });
 
-export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>): RunView {
+/** The rows each variable costs, a built set of dummies' once under the columns it was built from: the same rows lack them all (5.2). */
+function rowsLost(lost: EstimateResult['rowsLost'], recipes: TermRecipe[]): RunView['rowsLost'] {
+  const builtOf = new Map(recipes.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => [d.name, r.inputs.join(' or ')] as const) : [])));
+  return Object.fromEntries(Object.entries(lost).map(([name, rows]) => [builtOf.get(name) ?? name, rows]));
+}
+
+export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>, recipes: TermRecipe[]): RunView {
   const coefs = result.coefs.map((coef): CoefView => {
     if (state === 'revealed' || !hidden.has(coef.term)) return { state: 'shown', ...coef };
     const errors = { term: coef.term, ...seOnly(coef), classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: seOnly(coef.hc3) }) };
     return state === 'estimate' ? { state: 'estimate', ...errors, estimate: coef.estimate } : { state: 'hidden', ...errors };
   });
-  const fit: FitView =
-    state === 'revealed'
-      ? { state: 'shown', r2: result.r2, adjR2: result.adjR2, f: result.f }
-      : state === 'estimate'
-        ? { state: 'estimate', r2: result.r2, adjR2: result.adjR2 }
-        : { state: 'hidden' };
+  const { r2, adjR2, f, panel, firstStage, reducedForm } = result;
+  const numbers = { r2, adjR2, ...(panel && { panel: { r2: panel.r2, unitShare: panel.unitShare } }) };
+  const fit: FitView = state === 'revealed' ? { state: 'shown', ...numbers, f } : state === 'estimate' ? { state: 'estimate', ...numbers } : { state: 'hidden' };
   return {
     runId: run.id,
     visibility: state,
+    estimator: result.estimator,
     n: result.n,
     df: result.df,
-    rowsLost: result.rowsLost,
+    rowsLost: rowsLost(result.rowsLost, recipes),
     binary: result.binary,
     ...(result.gap && { gap: result.gap }),
     seType: result.seType,
     ...(result.clusterBy !== undefined && { clusterBy: result.clusterBy }),
+    ...(result.clusters !== undefined && { clusters: result.clusters }),
     mde: result.mde,
     coefs,
     fit,
+    ...(panel && { panel: { units: panel.units, rowsPerUnit: panel.rowsPerUnit, belowMost: panel.belowMost, singletons: panel.singletons, absorbed: panel.absorbed } }),
+    ...(firstStage && { firstStage }),
+    // With one instrument the estimate is the reduced form over the first stage, so even its shown terms wait.
+    ...(state === 'revealed' && reducedForm && { reducedForm }),
   };
 }
 
@@ -50,6 +59,10 @@ export function testTerms(run: Run, test: TestRequest): string[] {
     case 'breuschPagan':
     case 'white':
     case 'jarqueBera':
+    case 'hausman':
+    case 'overid':
+    case 'endogeneity':
+      // Rule 5 shows the last three before the look: their statistics have no sign and name no coefficient.
       return [];
     case 'joint':
       return test.terms;

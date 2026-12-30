@@ -3,10 +3,10 @@ import type { Dataset, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, type Change } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openFile, pickVariable, pressNear, saveTo } from './support';
+import { invoke, launch, openFile, pickVariable, pressNear, saveTo, sentenceFaults } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -148,6 +148,12 @@ test('Next to Model appears once the reading and the expected sign are set and N
   await expect(built.getByRole('status')).toBeFocused();
   await expect(next()).toBeVisible();
   await shot('complete');
+  // The label and the question show the name whole and wrap; a name in a sentence sits on its line (section 10).
+  for (const [width, height] of [[1280, 820], [1024, 700], [1024, 640]] as const) {
+    await size(width, height);
+    expect.soft(await sentenceFaults(page, '.est-sign, .est-built-title, .est-built-why'), `at ${String(width)} × ${String(height)}`).toEqual({ cut: [], offLine: [] });
+  }
+  await size(1512, 945);
   await next().click();
   await expect(page.locator('.top-title')).toHaveText('Model');
   await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
@@ -179,6 +185,7 @@ const dataset = (name: string, bytes: Uint8Array, overlap: Dataset['overlap']): 
   terms: [],
   overlap,
   recipeHistory: [],
+  panel: null,
 });
 
 function story(): { project: Project; entries: LogEntry[] } {
@@ -208,7 +215,7 @@ function story(): { project: Project; entries: LogEntry[] } {
   }));
   project = setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) });
   project = reach(project, { threadId: 't1', step: 'model' });
-  const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 5, now: at(5) }));
   apply(lock(project, { threadId: 't1', runId: 'A', openCards: [], now: at(6), log: entries }));
   entries.push({ type: 'look', at: at(6), runId: 'A', threadId: 't1' });
@@ -232,8 +239,8 @@ test('an estimand set after another’s look says it is exploratory while it is 
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, 'later.ctrs');
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'later', file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: 'later', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   await openFile(ceteris, file);
   const exploratory = 'Exploratory. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “What is the effect of education on wages?”.';
   // It opens on its latest estimand, the one being written.
@@ -323,7 +330,7 @@ test('releasing a nested control shows its result before the lock, through the e
     project = change.project;
     entries.push(...change.entries);
   };
-  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   apply(newEstimand(project, { threadId: 's1', text, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 's1',
@@ -331,7 +338,7 @@ test('releasing a nested control shows its result before the lock, through the e
     now: at(0),
   }).project;
   project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
-  const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
+  const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));
   await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'schools', hash, name: 'schools.csv', bytes: schools });
@@ -339,8 +346,8 @@ test('releasing a nested control shows its result before the lock, through the e
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, 'schools.ctrs');
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'schools', file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: { python: '', helper: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: 'schools', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   await openFile(ceteris, file);
 
   // It opens on Model, the furthest step reached, with every school-level column hidden.
@@ -368,5 +375,55 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(estimate('size')).toHaveText(/\d/, { timeout: 60_000 });
   await expect(estimate('spend')).toHaveText(/^shows at the lock/);
   await expect(estimate('lspend')).toHaveText('shows at the lock');
+  expect(errors).toEqual([]);
+});
+
+test('Remove takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
+  const kept = 'Does spending per pupil raise scores?';
+  const gone = 'Do longer hours raise scores?';
+  const plus = () => sidebar().getByRole('button', { name: 'New estimand', exact: true }).click();
+  const menus = sidebar().getByRole('button', { name: /^Menu of/ });
+  await expect(menus).toHaveCount(0);
+
+  await plus();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('');
+  await sidebar().getByRole('button', { name: 'New estimand, being written' }).hover();
+  await menus.click();
+  await expect(sidebar().locator('.qsk')).toHaveCSS('background-image', /gradient/);
+  await shot('remove');
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await expect(menus).toHaveCount(0);
+  // It lands on the furthest step of the estimand left.
+  await expect(page.locator('.crumb')).toHaveText(kept);
+  await expect(page.locator('.top-title')).toHaveText('Model');
+
+  await plus();
+  await page.getByRole('textbox', { name: 'Question' }).fill(gone);
+  await sidebar().getByRole('button', { name: 'New estimand, being written' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /^Remove/ }).click();
+  const asked = page.getByRole('alertdialog', { name: 'Remove this estimand?' });
+  await expect(asked).toContainText(gone);
+  await shot('remove-asks');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(gone);
+  await sidebar().getByRole('button', { name: `Menu of ${gone}` }).click();
+  await page.getByRole('menuitem', { name: /^Remove/ }).click();
+  await asked.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(menus).toHaveCount(0);
+  await expect(page.locator('.crumb')).toHaveText(kept);
+
+  for (const [item, name] of [['Combined project report', 'report.html'], ['Python script', 'analysis.py'], ['Stata do-file', 'analysis.do']] as const) {
+    const file = path.join(dir, name);
+    await saveTo(ceteris, file);
+    await sidebar().getByRole('button', { name: 'Schools: project menu' }).click();
+    await page.getByRole('menuitem', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).click();
+    const text = () => readFile(file, 'utf8').catch(() => '');
+    await expect.poll(text, { timeout: 60_000 }).toContain(kept);
+    expect(await text()).not.toContain(gone);
+    if (name === 'report.html') expect(await text()).toContain('1 estimand: 1 planned, 0 exploratory');
+  }
+  const log = await readFile(path.join(dir, 'user-data', 'working', 'schools', 'log.jsonl'), 'utf8');
+  expect(log.match(/"estimandRemoved"/g)).toHaveLength(2);
   expect(errors).toEqual([]);
 });

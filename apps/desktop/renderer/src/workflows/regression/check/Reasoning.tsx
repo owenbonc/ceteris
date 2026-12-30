@@ -1,54 +1,61 @@
 // The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
 // and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
 // when the user marks it (rule 7).
-import type { CardState, Estimand, RunView, VariableRef } from '@ceteris/contracts';
+import { ESTIMATORS, type CardState, type Estimand, type RunView, type VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
-import { useState, type ReactNode } from 'react';
-import { actions } from '../../../state';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { actions, onKeepTyped } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Notice } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
+import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { isEnter, isEscape } from '../../../ui/keys';
 import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
-import { answersAbout, columnIn, debatableControls, settled, unmatchedIn, withAnswers } from './answers';
+import type { useInstrumentsLink } from '../model/instruments';
+import { answersAbout, columnIn, debatableOf, settled, unmatchedIn, withAnswers } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
-export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; unmatched: string | null; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
+/** answers: a list is changed in a function of the saved answers, since those on screen may miss one still being saved. */
+type Change = { answers?: Answers | ((saved: Answers) => Answers); reasoned?: boolean; note?: string };
+export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; unmatched: string | null; save: (change: Change) => void };
 
 /** The data's columns for a picker: each as loaded, which its answer keeps, under its name in the run's frame. */
 export type Columns = { value: string; label: string }[];
 const chosenIn = (columns: Columns, answer: unknown) => columns.find((c) => c.value === columnIn(answer)) ?? null;
 
 /** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
-export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId): Saved {
-  const stored = cards.find((c) => c.card === id);
-  const answers = stored?.answers ?? {};
-  const reasoned = reasonedStatus(cards, id) === 'reasoned';
-  const note = stored?.note ?? '';
+export function savedCard(threadId: string, cards: CardState[], id: ReasoningId): Saved {
+  const read = (from: CardState[]) => {
+    const stored = from.find((c) => c.card === id);
+    return { answers: stored?.answers ?? {}, reasoned: reasonedStatus(from, id) === 'reasoned', note: stored?.note ?? '' };
+  };
   return {
     id,
-    answers,
-    reasoned,
-    note,
+    ...read(cards),
     unmatched: unmatchedIn(cards, id),
     save(change) {
-      const given = { ...answers, ...change.answers };
-      const nextNote = (change.note ?? note).trim();
-      const card: CardState = {
-        card: id,
-        status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
-        answers: change.reasoned ? settled(id, given) : given,
-        ...(nextNote && { note: nextNote }),
-      };
-      attempt(actions.setCard(threadId, card));
+      attempt(
+        actions.setCard(threadId, (now) => {
+          const { answers, reasoned, note } = read(now);
+          const given = { ...answers, ...(typeof change.answers === 'function' ? change.answers(answers) : change.answers) };
+          const nextNote = (change.note ?? note).trim();
+          return {
+            card: id,
+            status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
+            answers: change.reasoned ? settled(id, given) : given,
+            ...(nextNote && { note: nextNote }),
+          };
+        }),
+      );
     },
   };
 }
@@ -61,7 +68,7 @@ const SIGNS = ['+', '-', '?'] as const;
 // A picker's "none" choice: column names are never empty (contracts' name schema).
 const NONE = '';
 
-function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
+export function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -70,7 +77,7 @@ function Question<T extends string>({ label, value, options, onChange }: { label
   );
 }
 
-const unsure = (
+export const unsure = (
   <>
     <Icon name="help" small />
     Unsure
@@ -81,28 +88,69 @@ const unsure = (
 export const Unmatched = ({ saved }: { saved: Saved }) =>
   saved.unmatched && <Notice>Saved under a name alone, so it can’t be matched to your data: {saved.unmatched}. Answer it again, then mark this card as reasoned through.</Notice>;
 
+function useKeepTyped(keep: () => void): void {
+  const latest = useRef(keep);
+  latest.current = keep;
+  // A layout effect, so a step left just before a close has asked by then.
+  useLayoutEffect(
+    () =>
+      onKeepTyped(() => {
+        latest.current();
+      }),
+    [],
+  );
+}
+
+/**
+ * A line of text that leaving it saves, trimmed, and Escape puts back as it was before the words just typed. kept: what
+ * is saved, as drawn, which may miss what this line itself saved last.
+ */
+export function useLine(id: string, kept: string, save: (text: string) => void): Pick<ComponentProps<'input'>, 'value' | 'onFocus' | 'onChange' | 'onKeyDown' | 'onBlur'> {
+  const [text, setText] = useDraft(usePlaceKey(), id, kept);
+  const before = useRef(text);
+  // What was last saved since the field took the focus, which kept, as drawn, may miss.
+  const sent = useRef<string | null>(null);
+  const keep = () => {
+    const now = text.trim();
+    if (sent.current === null ? text === before.current && now === kept : now === sent.current) return;
+    sent.current = now;
+    save(now);
+  };
+  useKeepTyped(keep);
+  return {
+    value: text,
+    onFocus: () => {
+      before.current = text;
+      sent.current = null;
+    },
+    onChange: (event) => {
+      setText(event.target.value);
+    },
+    onKeyDown: (event) => {
+      if (!isEscape(event) || text === before.current) return;
+      // The key is spent here, so it doesn't also close the card.
+      event.stopPropagation();
+      setText(before.current);
+    },
+    onBlur: keep,
+  };
+}
+
 /** The verdict a card's answers lead to, and the note the report carries beside it. */
-function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
-  const [draft, setDraft] = useDraft(usePlaceKey(), `note:${saved.id}`, saved.note);
+export function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
+  const note = useLine(`note:${saved.id}`, saved.note, (text) => {
+    saved.save({ note: text });
+  });
   return (
     <section className="check-verdict">
       {children && <p className="read">{children}</p>}
-      <TextField
-        label="Note for the report"
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-        }}
-        onBlur={() => {
-          if (draft.trim() !== saved.note) saved.save({ note: draft });
-        }}
-      />
+      <TextField label="Note for the report" {...note} />
     </section>
   );
 }
 
 /** The footer's primary until pressed: the symbol changes only when it is pressed, and pressing again takes the mark back. */
-export function MarkReasoned({ saved }: { saved: Saved }) {
+export function MarkReasoned({ saved }: { saved: Pick<Saved, 'reasoned' | 'save'> }) {
   return (
     <Button
       variant={saved.reasoned ? 'secondary' : 'primary'}
@@ -123,6 +171,8 @@ export function Selection({
   loaded,
   cleaned,
   columns,
+  unit,
+  outcome,
   fixInModel,
 }: {
   saved: Saved;
@@ -131,14 +181,20 @@ export function Selection({
   loaded: number;
   cleaned: number | null;
   columns: Columns;
+  /** The declared panel's unit, which is the group rows come in (P2.2). */
+  unit: string | null;
+  outcome: string;
   fixInModel: () => void;
 }) {
   const cut = pick(saved.answers.cut, ['none', 'x', 'y', 'unsure'] as const);
   const missing = pick(saved.answers.missing, ['no', 'yes', 'unsure'] as const);
   const grouping = chosenIn(columns, saved.answers.groups);
-  const groups = grouping?.label ?? null;
+  const groups = unit ?? grouping?.label ?? null;
+  const [fewest, , most] = view?.panel?.rowsPerUnit ?? [0, 0, 0];
+  const leaving = pick(saved.answers.leaving, ['no', 'yes', 'unsure'] as const);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
-  const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
+  // A panel estimator clusters by its unit or a column above it, and either answers the unit's grouping (P2.2).
+  const clustered = view?.seType === 'cluster' && groups !== null && (view.clusterBy === groups || ESTIMATORS[view.estimator].byUnit) && view.clusterBy;
   return (
     <>
       <SelectionDiagram />
@@ -174,6 +230,18 @@ export function Selection({
                     <Td num>{formatCount(view.n)}</Td>
                   </tr>
                 )}
+                {fewest < most && (
+                  <>
+                    <tr>
+                      <Td>Rows per unit: fewest</Td>
+                      <Td num>{formatCount(fewest)}</Td>
+                    </tr>
+                    <tr>
+                      <Td>Rows per unit: most</Td>
+                      <Td num>{formatCount(most)}</Td>
+                    </tr>
+                  </>
+                )}
               </tbody>
             </Table>
           </section>
@@ -203,16 +271,30 @@ export function Selection({
                 saved.save({ answers: { missing: next } });
               }}
             />
+            {fewest < most && (
+              <Question
+                label={`Are units missing periods for a reason related to ${outcome}?`}
+                value={leaving}
+                options={[
+                  { value: 'no', label: 'No' },
+                  { value: 'yes', label: 'Yes' },
+                  { value: 'unsure', label: unsure },
+                ]}
+                onChange={(next) => {
+                  saved.save({ answers: { leaving: next } });
+                }}
+              />
+            )}
             <div className="field">
               <span className="field-label">Do observations come in groups?</span>
-              <Select
+              {unit === null ? <Select
                 label="Do observations come in groups? The grouping column"
                 value={grouping?.value ?? NONE}
                 options={[{ value: NONE, label: 'No grouping column' }, ...columns]}
                 onChange={(next) => {
                   saved.save({ answers: { groups: next === NONE ? null : { column: next } } });
                 }}
-              />
+              /> : <p>Yes, by {unit}, the panel’s unit</p>}
             </div>
           </div>
         </div>
@@ -220,7 +302,7 @@ export function Selection({
         {groups !== null && (
           <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
             {clustered
-              ? `This model already uses cluster-robust SEs by ${groups}.`
+              ? `This model already uses cluster-robust SEs by ${clustered}.`
               : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
           </Notice>
         )}
@@ -235,7 +317,7 @@ export function Selection({
             </>
           ) : cut === 'none' ? (
             <>
-              {missing === 'no' ? (
+              {missing === 'no' && (fewest === most || leaving === 'no') ? (
                 <>
                   <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
                 </>
@@ -250,6 +332,12 @@ export function Selection({
             </>
           ) : null}
           {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+          {fewest < most && leaving === 'yes' && (
+            <>
+              {' '}
+              <b>Units that leave for a reason related to {outcome} select the sample on it:</b> the estimate is likely biased.
+            </>
+          )}
         </Verdict>
       </div>
     </>
@@ -281,22 +369,37 @@ function Fraction({ top, bottom }: { top: string; bottom: string }) {
   );
 }
 
-export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string; outcome: string }) {
+/** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). instrument: the way to an instrument for it; off until Model takes one. */
+export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Saved; focus: string; outcome: string; over?: string; instrument?: ReturnType<typeof useInstrumentsLink> }) {
   const candidates = candidatesOf(saved.answers);
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
   const [name, setName, clearName] = useDraft(usePlaceKey(), 'candidate', '');
-  const update = (next: Candidate[], selected = chosen?.name ?? null) => {
-    saved.save({ answers: { candidates: next, selected } });
-  };
-  const add = () => {
+  const questions = useRef<HTMLDivElement>(null);
+  const add = (shown: boolean) => {
     const trimmed = name.trim();
-    if (trimmed && !candidates.some((c) => c.name === trimmed)) update([...candidates, { name: trimmed, effect: '?', moves: '?' }], trimmed);
+    if (trimmed)
+      saved.save({
+        answers: (now) => {
+          const named = candidatesOf(now);
+          return {
+            ...(!named.some((c) => c.name === trimmed) && { candidates: [...named, { name: trimmed, effect: '?', moves: '?' }] }),
+            ...(shown && { selected: trimmed }),
+          };
+        },
+      });
     clearName();
     setNaming(false);
   };
+  useKeepTyped(() => {
+    if (naming && name.trim() !== '') add(true);
+  });
+  // Leaving the naming field closes it, which would move what is under the press away before the release.
+  const holdField = (event: MouseEvent) => {
+    if (naming) event.preventDefault();
+  };
   const guess = (change: Partial<Candidate>) => {
-    if (chosen) update(candidates.map((c) => (c === chosen ? { ...c, ...change } : c)));
+    if (chosen) saved.save({ answers: (now) => ({ candidates: candidatesOf(now).map((c) => (c.name === chosen.name ? { ...c, ...change } : c)) }) });
   };
   const bias = chosen && biasOf(chosen.effect, chosen.moves);
   const who = chosen?.name ?? 'the omitted variable';
@@ -311,8 +414,9 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
             className="chip chip-choice"
             aria-pressed={c === chosen}
             data-checked={c === chosen ? '' : undefined}
+            onMouseDown={holdField}
             onClick={() => {
-              update(candidates, c.name);
+              saved.save({ answers: { selected: c.name } });
             }}
           >
             {c.name}
@@ -328,13 +432,18 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
               setName(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') add();
-              if (event.key === 'Escape') {
+              if (isEnter(event)) add(true);
+              if (isEscape(event)) {
                 event.stopPropagation();
                 setNaming(false);
               }
             }}
-            onBlur={add}
+            onBlur={(event) => {
+              // The window lost the focus, not the field: the name is unfinished.
+              if (document.activeElement === event.currentTarget) return;
+              // Going on to the questions, the user answers them about the candidate on screen.
+              add(!questions.current?.contains(event.relatedTarget));
+            }}
           />
         ) : (
           <IconButton
@@ -347,11 +456,23 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
           />
         )}
       </div>
-      {candidates.length === 0 && <p className="small muted">Name a variable that affects {outcome} and moves with {focus} but isn't in the model, such as ability in a wage equation.</p>}
+      {candidates.length === 0 && (
+        <p className="small muted">
+          {over === undefined
+            ? `Name a variable that affects ${outcome} and moves with ${focus} but isn't in the model, such as ability in a wage equation.`
+            : `Name a variable that changes over time within ${over}, affects ${outcome} and moves with ${focus} but isn't in the model, such as health in a wage equation.`}
+        </p>
+      )}
       {chosen && (
         <>
           <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
-          <div className="duo">
+          {/* The key: a press begun on one candidate's question never ends on another's. */}
+          <div
+            key={chosen.name}
+            ref={questions}
+            className="duo"
+            onMouseDown={holdField}
+          >
             <Question
               label={sentence(`${chosen.name}'s effect on ${outcome}`)}
               value={chosen.effect}
@@ -417,6 +538,20 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
         <Icon name="alert" small />
         <span>With other regressors: approximate; the sign can flip.</span>
       </p>
+      {instrument && (
+        <p className="small check-instrument">
+          If you can’t measure it or hold it fixed, a variable that moves {focus} for unrelated reasons can stand in: {' '}
+          <Button aria-disabled={instrument.off} aria-describedby={instrument.off ? 'check-instrument-off' : undefined} onClick={instrument.off ? undefined : () => { instrument.open(focus); }}>
+            Use an instrument
+          </Button>
+          <InfoLink entry="instruments" />
+          {instrument.off && (
+            <span id="check-instrument-off" className="muted">
+              Choose Pooled OLS as the estimator on Model first.
+            </span>
+          )}
+        </p>
+      )}
       <Verdict saved={saved}>
         {bias === 'upward' ? (
           <>
@@ -438,7 +573,7 @@ const recordedOptions = RECORDED.map((value) => ({ value, label: value.charAt(0)
 export function Measurement({ saved, estimand, focus, outcome }: { saved: Saved; estimand: Estimand; focus: string; outcome: string }) {
   const how = (variable: VariableRef | null) => variable && pick(answersAbout(saved.answers.recorded, variable).how, RECORDED);
   const set = (variable: VariableRef | null, value: string) => {
-    if (variable) saved.save({ answers: { recorded: withAnswers(saved.answers.recorded, variable, { how: value }) } });
+    if (variable) saved.save({ answers: (now) => ({ recorded: withAnswers(now.recorded, variable, { how: value }) }) });
   };
   const x = how(estimand.focus);
   return (
@@ -512,7 +647,9 @@ const CONDITION = [
 ] as const;
 
 export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus: string; outcome: string; columns: Columns }) {
-  const [standsFor, setStandsFor] = useDraft(usePlaceKey(), 'stands-for', text(saved.answers.for) ?? '');
+  const standsFor = useLine('stands-for', text(saved.answers.for) ?? '', (name) => {
+    saved.save({ answers: { for: name || null } });
+  });
   const chosen = chosenIn(columns, saved.answers.proxy);
   const proxy = chosen?.label ?? null;
   const c1 = pick(saved.answers.c1, ['holds', 'fails', 'unsure'] as const);
@@ -521,17 +658,7 @@ export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus:
   return (
     <>
       <div className="duo">
-        <TextField
-          label="Standing in for"
-          placeholder="ability"
-          value={standsFor}
-          onChange={(event) => {
-            setStandsFor(event.target.value);
-          }}
-          onBlur={() => {
-            if (standsFor.trim() !== (text(saved.answers.for) ?? '')) saved.save({ answers: { for: standsFor.trim() || null } });
-          }}
-        />
+        <TextField label="Standing in for" placeholder="ability" {...standsFor} />
         <div className="field">
           <span className="field-label">Proxy</span>
           <Select
@@ -583,10 +710,10 @@ const badOptions = [
   { value: 'unsure', label: 'Unsure' },
 ];
 
-export function BadControls({ saved, cards, focus, outcome, controls }: { saved: Saved; cards: CardState[]; focus: string; outcome: string; controls: ControlRow[] }) {
+export function BadControls({ saved, focus, outcome, controls }: { saved: Saved; focus: string; outcome: string; controls: ControlRow[] }) {
   const answer = (row: ControlRow, question: 'channel' | 'caused') => pick(answersAbout(saved.answers.controls, row.about)[question], BAD);
   const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
-    saved.save({ answers: { controls: withAnswers(saved.answers.controls, row.about, { [question]: value }) } });
+    saved.save({ answers: (now) => ({ controls: withAnswers(now.controls, row.about, { [question]: value }) }) });
   };
   const said = (row: ControlRow, options: readonly string[]) =>
     (['channel', 'caused'] as const).some((question) => {
@@ -595,7 +722,7 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
     });
   const name = (row: ControlRow) => isolated(row.terms.join(', '), row.terms);
   const doubtful = controls.filter((row) => said(row, ['maybe', 'yes']));
-  const debatable = debatableControls(cards);
+  const debatable = debatableOf(saved.answers);
   const marked = (ref: VariableRef) => debatable.some((d) => sameRef(d, ref));
   // A control the user is unsure of can be marked debatable, which adds the estimate without it to Robustness (5.8).
   const markable = controls.flatMap((row) => (row.ref !== null && (said(row, ['maybe', 'unsure']) || marked(row.ref)) ? [{ row, ref: row.ref }] : []));
@@ -649,7 +776,12 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
               icon="pin"
               aria-pressed={marked(ref)}
               onClick={() => {
-                saved.save({ answers: { debatable: marked(ref) ? debatable.filter((d) => !sameRef(d, ref)) : [...debatable, ref] } });
+                saved.save({
+                  answers: (now) => {
+                    const others = debatableOf(now).filter((d) => !sameRef(d, ref));
+                    return { debatable: marked(ref) ? others : [...others, ref] };
+                  },
+                });
               }}
             >
               Mark {name(row)} as debatable

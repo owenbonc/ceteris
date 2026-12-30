@@ -43,7 +43,7 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     name is the file's in that message.
     """
     descriptions: dict[str, str] = {}
-    reading = {"firstRow": None, "renamed": [], "textNumbers": []}
+    reading = {"csv": None, "firstRow": None, "renamed": [], "textNumbers": []}
     empty, header = _EMPTY[fmt]
     try:
         if fmt == "dta":
@@ -148,6 +148,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
         _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
+        reading["csv"] = {"separator": separator, "encoding": encoding}
         if not any(map(filled, rows)):
             return pd.DataFrame(columns=names), reading
 
@@ -226,7 +227,7 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
     above = rows_above(rows, first_row)
     names, renamed = named(above)
     frame = pd.DataFrame(rows[len(above) :], columns=names, dtype=object)
-    reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
+    reading = {"csv": None, "firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
     for name in names:
         values = frame[name] = frame[name].mask(frame[name] == "")
         present = values.dropna()

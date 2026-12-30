@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -138,6 +138,22 @@ it('the queue exits with its command’s status', async () => {
   expect(await start(lock, 'kill -9 $$').exited).toMatchObject({ code: 137 });
   expect(await start(lock, 'echo ran').exited).toEqual({ code: 0, signal: null, out: 'ran\n' });
 });
+
+it.each([
+  [['--help'], 0],
+  [['-h'], 0],
+  [['--list', 'true'], 2],
+  [[], 2],
+])('%j prints the usage and ends at once while another suite holds the lock', async (args, code) => {
+  const { lock } = scratch();
+  const holder = start(lock, 'echo ready; exec sleep 30');
+  await poll(holder.out).toBe('ready\n');
+  const asked = spawnSync(queue, args, { env: { ...process.env, CETERIS_E2E_LOCK: lock }, encoding: 'utf8', timeout: 10_000 });
+  holder.child.kill('SIGTERM');
+  await holder.exited;
+  expect(asked.status).toBe(code);
+  expect(code ? asked.stderr : asked.stdout).toMatch(/^usage: scripts\/e2e-queue\.py command/);
+}, 20_000);
 
 it('two suites at once never overlap', async () => {
   const { lock, log } = scratch();

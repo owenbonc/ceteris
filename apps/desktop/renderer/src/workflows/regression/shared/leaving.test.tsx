@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // What Model, Result, Robustness, Compare and Report load, failing by hand: after the user has left, it says nothing on the next step.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { draftOf } from '@ceteris/project';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MAIN, fakeBridge, ready, setUp, show, type Kit } from '../result/fake.test-util';
@@ -58,7 +59,7 @@ const LOADS: [string, Step, 'runView' | 'hidden' | 'runTest'][] = [
 async function loading(step: Step, load: (typeof LOADS)[number][2]) {
   const { actions } = kit.store;
   const threadId = await ready(kit);
-  const { run } = await actions.estimate(threadId, MAIN);
+  const { run } = await actions.estimate(threadId, draftOf(MAIN));
   await actions.lock(threadId, run.id, []);
   await actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
   const { promise, reject } = Promise.withResolvers<never>();

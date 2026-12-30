@@ -13,10 +13,6 @@
 .rep-card .card-title {
   overflow-wrap: anywhere;
 }
-.rep-sub {
-  font-weight: 400;
-  margin-left: var(--space-2);
-}
 .rep-scroll {
   flex: 1;
   min-height: 0;
@@ -47,8 +43,12 @@
 }
 /* Only the columns that hold names may break inside a word, so a long name wraps and the short columns keep theirs whole. */
 .rep-sec .tbl th[scope='row'],
-.rep-models-table td:is(:nth-child(2), :nth-child(4)) {
+.rep-names {
   overflow-wrap: anywhere;
+}
+/* Room for a test's name, so only a long name breaks. */
+.rep-names {
+  min-width: 10ch;
 }
 .rep-sec h3 {
   font-size: var(--text-md);
@@ -103,6 +103,63 @@
 }
 .rep-table {
   overflow-x: auto;
+}
+.rep-copied {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+/* An SE type's heading wraps between its words, so its column is as wide as the longest. */
+.rep-block .rep-table thead th.num {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+.rep-of {
+  display: block;
+  font-weight: 400;
+}
+.rep-by-se .rep-of {
+  display: inline;
+}
+.rep-block .rep-fit > tr:first-child > * {
+  border-top: 1px solid var(--line);
+}
+.rep-block .rep-fit > tr > * {
+  border-bottom: 0;
+  padding-block: 3px;
+}
+.rep-by-se th[scope='row'],
+.rep-by-se .rep-effect {
+  font-weight: 400;
+  color: var(--ink);
+}
+.rep-by-se .rep-effect {
+  padding-top: var(--space-3);
+}
+.rep-fold > summary {
+  width: fit-content;
+  padding-block: var(--space-1);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+/* For the printed file alone: here the line opens. */
+.rep-fold-closed {
+  display: none;
+}
+/* The section has the cards' padding; the table tightens to its width as it does in its card on Result. */
+.rep-sec .stage-table {
+  container-type: inline-size;
+  padding: 0;
+}
+.rep-sec .stage-strength {
+  padding: var(--space-2) 0 0;
+  border: 0;
+}
+.rep-list li > p {
+  max-width: 75ch;
+}
+.rep-why {
+  white-space: pre-wrap;
 }
 /* In a narrow card the robustness table's gaps tighten, as the Robustness step's do, so five-digit numbers and the verdict beside them fit (5.10). */
 .rep-robust {

@@ -1,5 +1,5 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
-import type { ChannelInput, Project } from '@ceteris/contracts';
+import type { Analysis, ChannelInput, Project } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
-import { inWords, readNamed, serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
+import { HELPER, inWords, readNamed, serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
 import { libraryFile } from './library';
 import { workingCopies, type WorkingCopy } from './working';
 
@@ -48,12 +48,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return projectId;
   };
 
-  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, analysis.py and the versions. */
-  async function shared(projectId: string, analysis: string, versions: EngineVersions): Promise<Record<string, Uint8Array | string>> {
+  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, the scripts and the versions. */
+  async function shared(projectId: string, analysis: Analysis, versions: EngineVersions): Promise<Record<string, Uint8Array | string>> {
     const project = await working.project(projectId);
     const files: Record<string, Uint8Array | string> = {
       'log.jsonl': await working.raw(projectId, 'log.jsonl'),
-      'analysis.py': analysis,
+      'analysis.py': analysis.python,
+      [HELPER]: analysis.helper,
+      'analysis.do': analysis.stata,
       'versions.json': `${JSON.stringify({ app: version, ...versions }, null, 2)}\n`,
     };
     for (const { meta } of project.datasets) {
@@ -63,7 +65,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return files;
   }
 
-  async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
+  async function writeCtrs(projectId: string, target: string, analysis: Analysis, versions: EngineVersions): Promise<void> {
     const files = await shared(projectId, analysis, versions);
     files['recipe.json'] = await working.raw(projectId, 'recipe.json');
     files['results.json'] = await working.results(projectId);
@@ -72,7 +74,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   }
 
   /** Writes a linked project's file; a failure says what went wrong and that Save As keeps the work elsewhere (5.11). */
-  async function writeLinked(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
+  async function writeLinked(projectId: string, target: string, analysis: Analysis, versions: EngineVersions): Promise<void> {
     try {
       await writeCtrs(projectId, target, analysis, versions);
     } catch (error) {

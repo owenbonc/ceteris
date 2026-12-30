@@ -28,15 +28,15 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, io, summary, terms  # noqa: E402
-from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Table, TermRecipe  # noqa: E402
-from .regression import diagnose, estimate, refine  # noqa: E402
+from . import EngineError, built_from, clean, column_recipes, export, export_stata, io, panel_data, summary, terms  # noqa: E402
+from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
+from .regression import estimate, iv, panel, refine  # noqa: E402
+from .regression.estimators import SE_TYPES, estimator_of  # noqa: E402
+from .regression.instruments import Recipes  # noqa: E402
+from .regression.reading import built_by_name  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "xls", "dta")
-SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs")
-SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
-DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
-RESTRICTIONS = ("joint", "linear", "restrictions")
+SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4", "mroz", "card")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # shortcut: a fixed count of built frames, not a memory budget; measure memory with 100k-row datasets before raising it.
 _FRAMES_KEPT = 8
@@ -48,6 +48,8 @@ class _Dataset(NamedTuple):
     format: str
     # The first data row the load asked for, null for the one the file gives (5.1).
     asked: int | None = None
+    # Whether reading it chose its separator, rather than took the one a project holds.
+    chose: bool = True
 
 
 class _Frame(NamedTuple):
@@ -164,6 +166,10 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     name = _text(p, "name")
     fmt = _choice(p, "format", FORMATS)
     first_row = _first_row(p.get("firstRow"))
+    saved = None if p.get("saved") is None else _object(p, "saved")
+    chosen, shape = (_csv(saved), (_count(saved, "rows"), _list(saved, "columns"))) if saved else (None, None)
+    if saved and (chosen is not None) != (fmt == "csv"):
+        raise _bad("saved.csv", "a separator and an encoding for a CSV file and no other")
     digest = ""
     estimate.forget()
     try:
@@ -172,15 +178,36 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
         kept = _datasets.get(digest)
         # Null asks for the row the file itself gives, which a dataset kept from another first row isn't.
         same = kept is not None and first_row in (kept.asked, kept.table.reading["firstRow"])
-        table = kept.table if kept and same else io.read_file(data, fmt, name, first_row)
-        return _keep(digest, _Dataset(table, name, fmt, first_row))
+        same = same and (kept.table.reading["csv"] == chosen if saved else kept.chose)
+        if kept and same:
+            table, chose = kept.table, kept.chose
+        else:
+            table, chose = io.read_file(data, fmt, name, first_row, chosen), not saved
+        if shape and shape != (len(table.frame), list(table.frame)):
+            raise _other_data(name, *shape)
+        return _keep(digest, _Dataset(table, name, fmt, first_row, chose))
+    except EngineError as error:
+        if shape and error.kind == "unreadable-file":
+            raise _other_data(name, *shape) from error.__cause__
+        raise
     except MemoryError:
         # Kept before its columns were read, it would hold the memory the next file needs.
         _datasets.pop(digest, None)
+        _drop_frames(digest)
         raise EngineError(
             "unreadable-file",
             f"{name} is too large for the engine's memory. Try a file with fewer rows or columns.",
         ) from None
+
+
+def _other_data(name: str, rows: int, columns: list[str]) -> EngineError:
+    """A project's file that no longer gives the table its runs rest on, refused as one changed outside Ceteris is."""
+    shape = f"{rows:,} row{'s' * (rows != 1)} and {len(columns):,} column{'s' * (len(columns) != 1)}"
+    return EngineError(
+        "unreadable-file",
+        f"{name} no longer gives the {shape} it had when it was loaded. Every run on it would rest on other data, so "
+        "Ceteris won't use it.",
+    )
 
 
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
@@ -194,11 +221,20 @@ def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
 
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
     kept = _datasets.get(digest)
-    if kept and dataset.table.reading["firstRow"] != kept.table.reading["firstRow"]:
-        for key in [key for key in _frames if key[0] == digest]:
-            del _frames[key]
+    if kept and _how(dataset) != _how(kept):
+        _drop_frames(digest)
     _datasets[digest] = dataset
     return _meta(digest, dataset, dataset.table)
+
+
+def _drop_frames(digest: str) -> None:
+    for key in [key for key in _frames if key[0] == digest]:
+        del _frames[key]
+
+
+def _how(dataset: _Dataset) -> tuple[Any, Any]:
+    """How the file was read: from which row, and split and decoded how."""
+    return dataset.table.reading["firstRow"], dataset.table.reading["csv"]
 
 
 def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
@@ -207,16 +243,13 @@ def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
         "format": dataset.format,
         "rows": len(table.frame),
         "hash": digest,
-        "columns": io.column_meta(table),
+        "columns": column_recipes.column_meta(table),
         "reading": table.reading,
     }
 
 
 def _compare_rows(p: dict[str, Any]) -> dict[str, Any]:
-    rows = _list(p, "firstRows")
-    if len(rows) != 2:
-        raise _bad("firstRows", "a first data row for each dataset")
-    a, b = _read_from(_hash(p, "a"), rows[0]), _read_from(_hash(p, "b"), rows[1])
+    a, b = _read_as(_object(p, "a")), _read_as(_object(p, "b"))
     return {"share": io.compare_rows(a.table.frame, b.table.frame)}
 
 
@@ -225,7 +258,7 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     first_row = _first_row(p.get("firstRow"))
-    dataset = _read_from(digest, first_row)
+    dataset = _read_as(p)
     # The first data row goes into the hash, so a frame of one reading of a file never answers for another.
     key = (digest, content_hash(blocks if first_row in (None, 2) else [first_row, *blocks]), content_hash(recipes))
     if key not in _frames:  # the app sends a held frame's pipeline again as a step opens
@@ -246,8 +279,29 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _health_check(p: dict[str, Any]) -> Any:
+    if "panel" not in p:
+        raise _bad("panel", "the dataset's declaration or null")
+    declared = None if p["panel"] is None else _panel(p)
     held = _frame(p)
-    return clean.health_check(_dataset(_hash(_object(p, "key"), "dataset")).table.frame, held.blocks)
+    loaded = _dataset(_hash(_object(p, "key"), "dataset")).table.frame
+    repeats = {"count": 0, "rows": [], "handled": False}
+    if declared and declared["time"] is not None:
+        repeats = panel_data.repeated_rows(loaded, held.blocks, declared)
+    return clean.health_check(loaded, held.blocks) | {"repeats": repeats}
+
+
+def _forget_frames(_: dict[str, Any]) -> None:
+    """A frame's key doesn't say how its file was split, so none outlives the project it was built for."""
+    _frames.clear()
+
+
+def _suggest_panel(p: dict[str, Any]) -> Any:
+    return panel_data.suggest_panel(_read_as(p).table)
+
+
+def _panel_shape(p: dict[str, Any]) -> Any:
+    declared = _panel(p)
+    return panel_data.panel_shape(_frame(p).frame, declared)
 
 
 def _rows(p: dict[str, Any]) -> Any:
@@ -272,7 +326,14 @@ def _summarize(p: dict[str, Any]) -> Any:
     pairs = _list(p, "scatter")
     if not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(n, str) for n in pair) for pair in pairs):
         raise EngineError("bad-request", "Each scatter plot needs two column names.")
-    return summary.summarize(_frame(p).frame, columns, correlate, [(x, y) for x, y in pairs])
+    unit = _text(p, "unit") if "unit" in p else None
+    frame = _frame(p).frame
+    result = summary.summarize(frame, columns, correlate, [(x, y) for x, y in pairs])
+    if unit is not None:
+        constant = panel_data.constant_within(frame, [column["name"] for column in columns], unit)
+        for column in result["columns"]:
+            column["unitConstant"] = constant[column["name"]]
+    return result
 
 
 def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
@@ -281,50 +342,87 @@ def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
 
 def _estimate(p: dict[str, Any]) -> Any:
     held = _frame(p)
-    return estimate.estimate(
-        held.frame,
-        _spec(p, "spec"),
-        focus=_text(p, "focus"),
-        small_sample=_flag(p, "smallSample"),
-        recipes=held.recipes,
-        columns=_column_recipes(p),
+    spec, small_sample = _spec(p, "spec"), _flag(p, "smallSample")
+    focus, columns = _text(p, "focus"), _column_recipes(p)
+    read = {"focus": focus, "built": built_by_name(held.recipes, columns)}
+    if spec["estimator"]["kind"] == "2sls":
+        read["judged_by"] = _judged_by(p, held.recipes, columns)
+    return estimator_of(spec).estimate(held.frame, spec, small_sample=small_sample, **read)
+
+
+def _judge_instrument(p: dict[str, Any]) -> None:
+    held, spec, name = _frame(p), _spec(p, "spec"), _text(p, "instrument")
+    if spec["estimator"]["kind"] != "2sls" or name not in spec["estimator"]["instruments"]:
+        raise _bad("instrument", "one of the instruments of a 2SLS model")
+    iv.judge_instrument(held.frame, spec, name, _judged_by(p, held.recipes, _column_recipes(p)))
+
+
+def _fixed_effects_terms(p: dict[str, Any]) -> Any:
+    spec = _spec(p, "spec")
+    if spec["estimator"]["kind"] != "fe":
+        raise _bad("estimator", "fixed effects")
+    if "time" not in p:
+        raise _bad("time", _TIME.what)
+    _check(p["time"], _TIME, "time")
+    return panel.fixed_effects_terms(_frame(p).frame, spec, time=p["time"])
+
+
+def _same_estimator(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two specs' estimators are one, instruments being a set (5.10)."""
+    return all(a.get(key) == b.get(key) for key in {*a, *b} - {"instruments"}) and set(a.get("instruments", [])) == set(
+        b.get("instruments", [])
     )
+
+
+def _as_named(frame: pandas.DataFrame, spec: dict[str, Any], renamed: list[dict[str, str]]) -> pandas.DataFrame:
+    """The frame with the columns spec reads under spec's names, renamed saying what the frame calls some of them. The
+    others go, since a Rename can give one's name to another."""
+    if not renamed:
+        return frame
+    was = {each["name"]: each["was"] for each in renamed}
+    estimator = spec["estimator"]
+    names = {spec["outcome"], *spec["regressors"], *estimator.get("instruments", [])}
+    names |= {name for name in (estimator.get("unit"), spec.get("clusterBy")) if name is not None}
+    called = {was.get(name, name): name for name in names}
+    return frame[[column for column in frame.columns if column in called]].rename(columns=called)
 
 
 def _run_test(p: dict[str, Any]) -> Any:
     test = _item(p.get("test"), "test", _TESTS)
-    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
-    kind = test["kind"]
-    if kind in DIAGNOSTICS:
-        return diagnose.diagnostic_test(held.frame, spec, kind, small_sample=small_sample)
-    if kind in RESTRICTIONS:
-        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample)
+    spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
+    read = {"small_sample": small_sample, "built": built_by_name(held.recipes, columns)}
+    if test["kind"] != "nested":
+        return refine.run_test(held.frame, spec, test, **read)
     against = _object(test, "against")
     smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
     smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
-    smaller = _frame({"key": smaller_key})
-    return refine.nested_test(
-        held.frame,
-        spec,
-        smaller.frame,
-        _spec(against, "spec"),
-        against=_text(against, "runId"),
-        small_sample=small_sample,
-    )
+    smaller_spec = _spec(against, "spec")
+    smaller = _as_named(_frame({"key": smaller_key}).frame, smaller_spec, against.get("renamed", []))
+    if not _same_estimator(smaller_spec["estimator"], spec["estimator"]):
+        raise EngineError(
+            "bad-request", "The runs use different estimators or instruments, so an F test can't compare them."
+        )
+    return refine.nested_test(held.frame, spec, smaller, smaller_spec, against=against["runId"], **read)
 
 
 def _helper(p: dict[str, Any]) -> Any:
     request = _item(p.get("helper"), "helper", _HELPERS)
     spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
-    return refine.helper(held.frame, spec, request, recipes=held.recipes, columns=columns, small_sample=small_sample)
+    built = built_by_name(held.recipes, columns)
+    return refine.helper(held.frame, spec, request, small_sample=small_sample, built=built)
 
 
 def _diagnose(p: dict[str, Any]) -> Any:
-    return diagnose.diagnose(_frame(p).frame, _spec(p, "spec"))
+    frame, spec = _frame(p).frame, _spec(p, "spec")
+    return estimator_of(spec).diagnose(frame, spec)
 
 
 def _export_python(p: dict[str, Any]) -> dict[str, Any]:
-    return {"script": export.export_python(_object(p, "project"))}
+    return {"script": export.export_python(_object(p, "project")), "helper": export.replication()}
+
+
+def _export_stata(p: dict[str, Any]) -> dict[str, Any]:
+    return {"script": export_stata.export_stata(_object(p, "project"))}
 
 
 _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -333,15 +431,21 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "loadSample": _load_sample,
     "compareRows": _compare_rows,
     "applyPipeline": _apply_pipeline,
+    "forgetFrames": _forget_frames,
+    "suggestPanel": _suggest_panel,
+    "panelShape": _panel_shape,
     "healthCheck": _health_check,
     "rows": _rows,
     "summarize": _summarize,
     "builtFromFocus": _built_from_focus,
+    "fixedEffectsTerms": _fixed_effects_terms,
+    "judgeInstrument": _judge_instrument,
     "estimate": _estimate,
     "runTest": _run_test,
     "helper": _helper,
     "diagnose": _diagnose,
     "exportPython": _export_python,
+    "exportStata": _export_stata,
 }
 
 
@@ -352,12 +456,24 @@ def _dataset(digest: str) -> _Dataset:
     return dataset
 
 
-def _read_from(digest: str, first_row: Any) -> _Dataset:
-    """The dataset as read from first_row: two projects can hold one file and read it differently (5.1)."""
-    dataset = _dataset(digest)
-    if dataset.table.reading["firstRow"] != _first_row(first_row):
+def _read_as(p: dict[str, Any]) -> _Dataset:
+    """The dataset p names as it says the project reads it: two projects can hold one file and read it differently
+    (5.1)."""
+    dataset = _dataset(_hash(p, "dataset"))
+    if _how(dataset) != (_first_row(p.get("firstRow")), _csv(p)):
         raise EngineError("missing-dataset", "The engine holds this file read another way, so the app sends it again.")
     return dataset
+
+
+def _csv(p: dict[str, Any]) -> dict[str, str] | None:
+    """How p says a CSV file is split and decoded, None for another format."""
+    if p.get("csv") is None:
+        return None
+    csv = _object(p, "csv")
+    return {
+        "separator": _choice(csv, "separator", tuple(io.SEPARATORS)),
+        "encoding": _choice(csv, "encoding", io.ENCODINGS),
+    }
 
 
 def _first_row(value: Any) -> int | None:
@@ -487,7 +603,7 @@ _NONZERO = _Is(lambda value: _number(value) and value != 0, "a non-zero number")
 _COMBINATION = _Each({"term": _NAME, "weight": _NUMBER})
 _DUMMY: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "values": _Each(_CELL)}
 
-# The shapes of model.ts's cleanBlock, termRecipe, testRequest and helperRequest, by kind.
+# The shapes of model.ts's cleanBlock, termRecipe, testRequest, estimator and helperRequest, by kind.
 _BLOCK: dict[str, _Shape] = {"id": _NAME, "enabled": _FLAG}
 _BLOCKS: dict[str, dict[str, _Shape]] = {
     "dropMissing": _BLOCK | {"params": {"columns": _Each(_NAME)}},
@@ -523,13 +639,32 @@ _COLUMN_RECIPES: dict[str, dict[str, _Shape]] = {
     "rescale": {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
     "other": {"inputs": _Each(_NAME), "params": {}},
 }
-_TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
+_TESTS: dict[str, dict[str, _Shape]] = {
+    **{kind: {} for kind in ("reset", "breuschPagan", "white", "jarqueBera", "overid", "endogeneity")},
     "joint": {"terms": _Each(_NAME)},
     "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
     "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
     # The nested run's spec gets _spec's own checks where it is used.
-    "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
+    "nested": {
+        "against": {
+            "runId": _NAME,
+            "spec": {},
+            "pipelineHash": _HASH,
+            "recipeHash": _HASH,
+            "renamed?": _Each({"name": _NAME, "was": _NAME}),
+        }
+    },
+    "hausman": {"time?": _NAME},
 }
+_ESTIMATORS: dict[str, dict[str, _Shape]] = {
+    "ols": {},
+    "fe": {"unit": _NAME},
+    "re": {"unit": _NAME},
+    "2sls": {"endogenous": _NAME, "instruments": _Each(_NAME)},
+}
+_RECORDED: _Shape = {"name": _NAME, "inputs": _Each(_NAME)}
+_TIME = _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")
+_PANEL: _Shape = {"unit": _NAME, "time": _TIME}
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
     "gap": {"term": _NAME},
@@ -580,6 +715,25 @@ def _column_recipes(p: dict[str, Any]) -> dict[str, ColumnRecipe]:
     return recipes
 
 
+def _panel(p: dict[str, Any]) -> Panel:
+    declared = p.get("panel")
+    _check(declared, _PANEL, "panel")
+    if "time" not in declared or declared["time"] == declared["unit"]:
+        raise _bad("panel.time", "null or another column than the unit")
+    return declared
+
+
+def _judged_by(p: dict[str, Any], terms: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> Recipes | None:
+    """The recipes a 2SLS model's instruments are judged by, without which no first stage is shown, or None for a model
+    already looked at (P2.3)."""
+    if "recorded" in p and p["recorded"] is None:
+        return None
+    recorded = _list(p, "recorded")
+    for i, column in enumerate(recorded):
+        _check(column, _RECORDED, f"recorded[{i}]")
+    return Recipes(terms, columns, recorded)
+
+
 def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
     spec = _object(p, field)
     _text(spec, "outcome")
@@ -589,6 +743,13 @@ def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
         raise _bad("clusterBy", "a column exactly when the SE type is cluster")
     if "clusterBy" in spec:
         _text(spec, "clusterBy")
+    named = _item(spec.get("estimator"), "estimator", _ESTIMATORS)
+    estimator = estimator_of(spec)
+    if spec["se"] not in estimator.ses:
+        *others, last = estimator.ses
+        raise _bad("se", f"{', '.join(others)} or {last} for {estimator.models}")
+    if named["kind"] == "2sls" and named["endogenous"] not in spec["regressors"]:
+        raise _bad("estimator.endogenous", "one of the regressors")
     if "excludeRows" in spec and not all(
         isinstance(row, int) and not isinstance(row, bool) and row >= 0 for row in _list(spec, "excludeRows")
     ):

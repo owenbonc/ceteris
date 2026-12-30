@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -43,6 +43,9 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
+/** What a record keyed by column names holds for one: a column can be called constructor, which every object has too. */
+export const heldFor = <T>(record: Record<string, T>, name: string): T | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
+
 function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
   const named = (input: string) => columnName(input, clean);
   switch (recipe.kind) {
@@ -56,7 +59,7 @@ function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
   }
 }
 
-/** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
+/** The loaded columns' recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
 export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
   Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
 
@@ -112,3 +115,52 @@ export async function hiddenFrom(
     inferred.push(...fresh);
   }
 }
+
+/** The columns' recipes as a run keeps them (5.1), by loaded-file name. */
+export const recipesOf = (columns: readonly ColumnMeta[]): Run['columnRecipes'] => Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[c.name, c.recipe]] : [])));
+
+function withRecipe({ recipe: _recipe, ...column }: ColumnMeta, recipe: ColumnRecipe | undefined): ColumnMeta {
+  if (recipe?.kind === 'log') return { ...column, kind: 'log', recipe };
+  const kind = column.kind === 'log' ? 'numeric' : column.kind;
+  return recipe ? { ...column, kind, recipe } : { ...column, kind };
+}
+
+/** The dataset as the run read it: its Clean pipeline, term recipes and columns' recipes then. */
+export const frameOf = (project: Project, dataset: Dataset, run: Pick<Run, 'pipelineHash' | 'recipeHash' | 'columnRecipes'>): Dataset => ({
+  ...dataset,
+  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, heldFor(run.columnRecipes, c.name))) },
+  clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
+  terms: project.recipes[run.recipeHash] ?? dataset.terms,
+});
+
+/** A run's name for a variable under the dataset's names as they stand: renamed since the run, in Clean or as a built variable, by its new name. */
+export function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
+  const { clean, terms } = frameOf(project, dataset, run);
+  return (name) => {
+    const ref = refOf(name, dataset.meta.columns, clean, terms);
+    return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? name;
+  };
+}
+
+function estimatorNow(estimator: Estimator, now: (name: string) => string): Estimator {
+  if (estimator.kind === 'ols') return estimator;
+  if (estimator.kind === '2sls') return { ...estimator, endogenous: now(estimator.endogenous), instruments: estimator.instruments.map(now) };
+  return { ...estimator, unit: now(estimator.unit) };
+}
+
+/** The run's spec under the dataset's names as they stand: its outcome, terms, instruments, cluster and unit columns renamed since by their new names. */
+export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec {
+  const now = nameNow(project, dataset, run);
+  const { estimator } = run.spec;
+  const spec = {
+    ...run.spec,
+    outcome: now(run.spec.outcome),
+    regressors: run.spec.regressors.map(now),
+    estimator: estimatorNow(estimator, now),
+  };
+  return spec.se === 'cluster' ? { ...spec, clusterBy: now(spec.clusterBy) } : spec;
+}
+
+/** The loaded column a run calls name, or undefined when no loaded column has it. */
+export const loadedColumn = (project: Project, dataset: Dataset, run: Run, name: string) =>
+  dataset.meta.columns.find((c) => columnName(c.name, frameOf(project, dataset, run).clean) === name)?.name;

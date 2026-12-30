@@ -1,13 +1,13 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest, type Thread } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
-import { columnName, confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
+import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, lockInForce, modelLabel, startingModel, threadLog, threadOf, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { call } from '../../../main/ipc';
 import { asksWhySwitch } from '../workflows/regression/check/cards';
 import { projectFiles } from '../../../main/projects';
@@ -21,12 +21,21 @@ const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric
 const lookTime = '2026-12-12T15:00:00.000Z';
 /** The bridge's clock for each look, lookTime unless a test moves it. */
 let lookNow = lookTime;
+/** The lock and lock log an estimand's entries make, read here and not by the code under test. */
+function locks(log: LogEntry[], threadId: string) {
+  const lockLog = log.flatMap((e): Thread['lockLog'] => {
+    if (e.type === 'lock' && e.threadId === threadId) return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
+    return e.type === 'unlock' && e.threadId === threadId ? [{ at: e.at, runId: null, openCards: [] }] : [];
+  });
+  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
+}
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
 function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
+  let repeated = 0;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
   // How the engine types each column of the frame a pipeline builds; as loaded unless a test says.
   let types = (_clean: CleanBlock[]): ColumnMeta[] => columns;
@@ -49,7 +58,7 @@ function fakeEngine() {
         return { total: 1, positions: [0], values: [[pipeline]] };
       }
       case 'compareRows':
-        return { share: payload.a === file ? 0.94 : 0.5 };
+        return { share: (payload.a as { dataset: string }).dataset === file ? 0.94 : 0.5 };
       case 'applyPipeline':
         frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
         return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, reading: READING, columns: types(payload.clean as CleanBlock[]) }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
@@ -57,7 +66,20 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ownSignificant: true, conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
-        return { n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        const f = { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length] };
+        const stage = { coefs, f: { ...f, classical: { statistic: 1000, df: f.df, p: 1000 } } };
+        const own = {
+          ols: { r2: 1000, adjR2: 1000 },
+          fe: { r2: 1000, panel: { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1, unitShare: 0.5, absorbed: 25 } },
+          re: { r2: 1000, panel: { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1, unitShare: 0.5, r2: { within: 0.1, between: 0.1, overall: 0.1 } } },
+          '2sls': { firstStage: { ...stage, partialR2: 0.2, weak: false }, reducedForm: stage },
+        }[spec.estimator.kind];
+        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], ...own, f: { ...f, robust: true }, seType: spec.se, ...(spec.se === 'cluster' && { clusters: 545 }), mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+      }
+      case 'panelShape': {
+        const { time } = payload.panel as Panel;
+        const none = { count: 0, rows: [] };
+        return { units: 25, rowsPerUnit: [7, 8, 9], noUnit: none, periods: time === null ? null : { count: 8, balanced: false, repeats: { count: repeated, rows: [] }, noTime: none } };
       }
       case 'builtFromFocus':
         return { built: [], releasable: [] };
@@ -68,6 +90,8 @@ function fakeEngine() {
       }
       case 'helper':
         return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
+      case 'exportStata':
+        return { script: '* analysis\n' };
       default:
         throw new Error(`not implemented: ${type}`);
     }
@@ -77,6 +101,10 @@ function fakeEngine() {
     of: (type: string) => requests.filter((r) => r.type === type).map((r) => r.payload),
     observations(count: number) {
       n = count;
+    },
+    /** The rows panelShape finds repeating a unit and period. */
+    repeats(count: number) {
+      repeated = count;
     },
     /** What applyPipeline answers beside its meta and hashes. */
     says(said: typeof pipeline) {
@@ -211,7 +239,7 @@ function fakeMain() {
         if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
         // A project with no file keeps its working copy (5.11).
         if (saved.path !== null) {
-          const written = input.file as { analysis: string } | null;
+          const written = input.file as { analysis: unknown } | null;
           if (!written) throw new Error('A linked file closed without its script.');
           files.set(saved.path, structuredClone({ ...saved, analysis: written.analysis }));
           copies.delete(saved.project.id);
@@ -381,8 +409,8 @@ async function ready() {
 /** Where an estimate is asked for, so its model comes on screen (5.5). */
 const onModel = (threadId: string) => { store.actions.navigate({ screen: 'estimand', threadId, step: 'model' }); };
 /** No others on the estimand's page (5.4). */
-const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
-const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+const confirm = (threadId: string) => store.actions.setCard(threadId, () => confirmCard(threadOf(session().project, threadId)));
+const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
 
 describe('an engine that gives no answer', () => {
@@ -423,25 +451,26 @@ describe('an engine that gives no answer', () => {
   it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
     for (const kind of ['cancelled', 'stopped'] as const) {
-      let ends = 1;
-      engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
+      const ended = new Set<string>();
+      engine.intercept((type) => /^export/.test(type) && !ended.has(type) && !!ended.add(type), failing(kind));
       await store.actions.saveProject(false);
-      expect(main.sent('project:save').at(-1)?.analysis).not.toContain('No answer.');
+      expect([...ended].sort()).toEqual(['exportPython', 'exportStata']);
+      expect(JSON.stringify(main.sent('project:save').at(-1)?.analysis)).not.toContain('No answer.');
     }
-    let asked = 0;
-    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
+    const asked: string[] = [];
+    engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('cancelled'));
     await store.actions.saveProject(false);
-    expect(asked).toBe(2);
-    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+    expect(asked.sort()).toEqual(['exportPython', 'exportPython', 'exportStata', 'exportStata']);
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', helper: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
-    let asked = 0;
-    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('internal'));
+    const asked: string[] = [];
+    engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('internal'));
     await store.actions.saveProject(false);
-    expect(asked).toBe(1);
-    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+    expect(asked.sort()).toEqual(['exportPython', 'exportStata']);
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', helper: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
@@ -451,7 +480,7 @@ describe('an engine that gives no answer', () => {
       sent.push(await restore.dataset(file).catch((error: unknown) => error));
     });
     await store.actions.addDataset(wage1);
-    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } };
+    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } };
     expect(sent).toEqual([again, again]);
     expect(session().project.datasets).toHaveLength(2);
     // Once added, the project's own copy is what it is sent, and the bytes aren't kept twice.
@@ -472,7 +501,7 @@ describe('an engine that gives no answer', () => {
     await vi.waitFor(() => { expect(asked).toBe(2); });
     quick.resolve(undefined);
     await vi.waitFor(() => { expect(main.sent('project:addData').at(-1)?.hash).toBe(file); });
-    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } });
+    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } });
     held();
     slow.resolve(undefined);
     await Promise.all([first, second]);
@@ -519,18 +548,26 @@ describe('starting a project', () => {
     await store.actions.addDataset(wage1);
     await store.actions.addDataset(wage1);
     expect(engine.of('compareRows')).toEqual([
-      { a: file, b: sample, firstRows: [2, 2] },
-      { a: sample, b: file, firstRows: [2, 2] },
+      { a: { dataset: file, firstRow: 2, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 2, csv: READING.csv } },
     ]);
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
+  });
+
+  it('compares two datasets added at once with each other too (5.4)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    await Promise.all([store.actions.addDataset(wage1), store.actions.addDataset({ sample: 'wage1' })]);
+    const [first, second] = session().project.datasets;
+    expect(first?.overlap).toEqual([]);
+    expect(second?.overlap.map((o) => o.with)).toEqual([first?.meta.hash]);
   });
 
   it('sets a first data row in turn: after a step added just before, not at all, and before a dataset is compared with it (5.1)', async () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);
     expect(engine.of('compareRows').slice(-2)).toEqual([
-      { a: sample, b: file, firstRows: [2, 3] },
-      { a: file, b: sample, firstRows: [3, 2] },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 3, csv: READING.csv } },
+      { a: { dataset: file, firstRow: 3, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
     ]);
     const step = store.actions.changeClean(file, () => [{ id: 'd', enabled: true, kind: 'dropDuplicates', params: {} }]);
     await expect(store.actions.setFirstRow(file, 4)).rejects.toThrow('Clean has a step');
@@ -542,10 +579,10 @@ describe('starting a project', () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await store.actions.addDataset({ sample: 'wage1' });
     await store.actions.setFirstRow(file, 3);
-    expect(engine.of('loadDataset').at(-1)).toEqual({ name: 'wage1.csv', format: 'csv', firstRow: 3, bytes });
+    expect(engine.of('loadDataset').at(-1)).toEqual({ name: 'wage1.csv', format: 'csv', firstRow: 3, saved: null, bytes });
     expect(engine.of('compareRows').slice(-2)).toEqual([
-      { a: file, b: sample, firstRows: [3, 2] },
-      { a: sample, b: file, firstRows: [2, 3] },
+      { a: { dataset: file, firstRow: 3, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 3, csv: READING.csv } },
     ]);
     expect(session().project.datasets.map((d) => [d.meta.reading.firstRow, d.overlap])).toEqual([[3, [{ with: sample, share: 0.94, reverse: 0.5 }]], [2, []]]);
     expect(session().log.at(-1)).toMatchObject({ type: 'datasetReread', dataset: file, firstRow: 3 });
@@ -603,6 +640,36 @@ describe('starting a project', () => {
     expect(store.useLoadingDataset()).toBeNull();
   });
 
+  it.each([
+    ['opened again', (id: string) => store.actions.restoreProject(id)],
+    ['another one', () => store.actions.start({ question: 'Another question', dataset: null, groupId: null })],
+  ])('a dataset still being read as its project closes shows no skeleton in the next, %s (5.1, 5.11)', async (_, next) => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type, payload) => type === 'loadDataset' && payload.name === 'slow.csv', () => read);
+    const slow = store.actions.addDataset({ file: { name: 'slow.csv', format: 'csv', bytes } });
+    expect(store.useLoadingDataset()).toMatchObject({ name: 'slow.csv' });
+    const { id } = session().project;
+    await store.actions.closeProject();
+    expect(store.useLoadingDataset()).toBeNull();
+    await next(id);
+    expect(store.useLoadingDataset()).toBeNull();
+    resolve(undefined);
+    await slow;
+  });
+
+  it('a dataset a new project is started with keeps its skeleton as the open project closes (5.1)', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type, payload) => type === 'loadDataset' && payload.name === 'slow.csv', () => read);
+    const started = store.actions.start({ question: 'Another question', dataset: { file: { name: 'slow.csv', format: 'csv', bytes } }, groupId: null });
+    await store.actions.closeProject();
+    expect(store.useLoadingDataset()).toMatchObject({ name: 'slow.csv' });
+    resolve(undefined);
+    await started;
+    expect(store.useLoadingDataset()).toBeNull();
+  });
+
   it('reads the new dataset before closing the open project, so one it can’t read leaves that project open', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     const open = session();
@@ -620,7 +687,7 @@ describe('what the engine said', () => {
     engine.says(said);
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
     expect(await store.actions.changeClean(file, () => [block])).toMatchObject({ ...said, meta: { rows: 1 } });
-    expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
+    expect((await store.actions.estimate(threadId, draftOf(spec(['educ'])))).warnings).toEqual(said.warnings);
   });
 });
 
@@ -701,16 +768,18 @@ describe('built variables', () => {
 });
 
 describe('a column’s type', () => {
-  it('is saved on the dataset with no log entry, and the logs helper then reads the column as a log (5.1, 5.5)', async () => {
+  it('is saved on the dataset with no log entry, and read as a log by the next run, never by one asked for before (5.1, 5.5, 5.10)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const entries = session().log.length;
     await store.actions.setColumnType(file, 'lwage', { kind: 'log', of: 'wage' });
     expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
     expect(session().log).toHaveLength(entries);
-    expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
-    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } }]);
+    const next = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    expect(next).toMatchObject({ reopened: false, run: { columnRecipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } } });
+    for (const { id } of [run, next.run]) await store.actions.runHelper(id, { kind: 'logs', term: 'exper' });
+    expect(engine.of('helper').map((asked) => asked.recipes)).toEqual([{}, next.run.columnRecipes]);
   });
 
   it('names what a column is built from with no log entry and no run touched, and remembers it once cleared (5.1)', async () => {
@@ -728,6 +797,371 @@ describe('a column’s type', () => {
   });
 });
 
+describe('a dataset’s panel (P2.2)', () => {
+  const panel = { unit: 'exper', time: 'educ' };
+
+  it('is declared, changed and removed from the store, logged each time, and survives a Rename and a reopen (P2-2)', async () => {
+    await ready();
+    const dataset = session().project.datasets[0]?.meta.hash ?? '';
+    const declared = () => session().project.datasets[0]?.panel;
+    await store.actions.setPanel(dataset, panel);
+    await store.actions.renameColumn(dataset, 'exper', 'years');
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(declared()).toEqual(panel);
+    await store.actions.setPanel(dataset, { ...panel, time: null });
+    await store.actions.setPanel(dataset, null);
+    expect(declared()).toBeNull();
+    expect(session().log.flatMap((e) => (e.type === 'panelChange' ? [e.panel] : []))).toEqual([panel, { ...panel, time: null }, null]);
+  });
+
+  it('estimates nothing until an estimator is chosen, and each estimator’s run starts hidden after another’s look (P2-3)', async () => {
+    const threadId = await ready();
+    const dataset = session().project.datasets[0]?.meta.hash ?? '';
+    await store.actions.setPanel(dataset, { unit: 'exper', time: null });
+    const draft = (): ModelDraft => ({ outcome: 'lwage', regressors: ['educ'], ...startingModel(session().project, datasetOf(session().project, dataset), store.shownRun(threadId)) });
+    await expect(store.actions.estimate(threadId, draft())).rejects.toMatchObject({ refusal: { refused: 'no-estimator' }, message: 'Choose an estimator for this model first.' });
+    expect(engine.of('estimate')).toEqual([]);
+    expect(session().project.runs).toEqual([]);
+    const estimate = (kind: 'ols' | 'fe') => store.actions.estimate(threadId, { ...draft(), estimator: { kind } });
+    const pooled = await estimate('ols');
+    expect(pooled.run.spec).toMatchObject({ se: 'cluster', clusterBy: 'exper' });
+    expect((await store.actions.lock(threadId, pooled.run.id, [])).visibility).toBe('revealed');
+    const fixed = await estimate('fe');
+    expect(fixed.run.id).not.toBe(pooled.run.id);
+    expect(fixed.view).toMatchObject({ visibility: 'hidden', estimator: 'fe', fit: { state: 'hidden' } });
+    expect(fixed.view.coefs.find((c) => c.term === 'educ')?.state).toBe('hidden');
+    expect(draft().estimator).toEqual({ kind: 'fe' });
+  });
+
+  it('asks the engine about a time column first, and stores no declaration it refuses (P2.2)', async () => {
+    await ready();
+    const declared = () => session().project.datasets[0]?.panel;
+    await store.actions.renameColumn(file, 'educ', 'schooling');
+    const entries = session().log.length;
+    engine.intercept((type) => type === 'panelShape', () => Promise.reject(new EngineError({ kind: 'not-a-time', message: 'schooling isn’t a time.', column: 'schooling' })));
+    await expect(store.actions.setPanel(file, panel)).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'schooling' } });
+    expect(declared()).toBeNull();
+    expect(session().log).toHaveLength(entries);
+    // With no time column there is nothing to ask, and the frame's names are what the engine is asked under.
+    await store.actions.setPanel(file, { ...panel, time: null });
+    expect(declared()).toEqual({ ...panel, time: null });
+    engine.intercept(() => false, () => Promise.resolve());
+    await store.actions.setPanel(file, panel);
+    expect(declared()).toEqual(panel);
+    expect(engine.of('panelShape').at(-1)?.panel).toEqual({ unit: 'exper', time: 'schooling' });
+  });
+
+  it('a change to the panel is made on the one before it, still being checked when it was asked for (P2.2)', async () => {
+    await ready();
+    await store.actions.setPanel(file, panel);
+    const held = holding('panelShape');
+    const first = store.actions.setPanel(file, (now) => now && { ...now, unit: 'lwage' });
+    await held.asked;
+    const second = store.actions.setPanel(file, (now) => now && { ...now, time: null });
+    held.answer();
+    await Promise.all([first, second]);
+    expect(session().project.datasets[0]?.panel).toEqual({ unit: 'lwage', time: null });
+    expect(session().log.flatMap((e) => (e.type === 'panelChange' ? [e.panel] : [])).slice(1)).toEqual([{ ...panel, unit: 'lwage' }, { unit: 'lwage', time: null }]);
+  });
+
+  it('asks the panel about repeats only for the estimators they stop, so 2SLS on a panel never waits for it (P2.3)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const checks = engine.of('panelShape').length;
+    engine.intercept((type) => type === 'estimate', () => Promise.reject(new Error('Asked to estimate.')));
+    const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow('Asked to estimate.');
+    await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['exper'] });
+    expect(engine.of('panelShape')).toHaveLength(checks);
+    await estimate({ kind: 'fe' });
+    expect(engine.of('panelShape')).toHaveLength(checks + 1);
+  });
+
+  /** Holds the engine's next answer of this type: until resolves once it is asked for. */
+  function holding(type: string) {
+    const [asked, answer] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    let first = true;
+    engine.intercept((t) => t === type && first && !(first = false), () => { asked.resolve(undefined); return answer.promise.then(() => undefined); });
+    return { asked: asked.promise, answer: () => { answer.resolve(undefined); } };
+  }
+  const CHANGED = 'The panel declared on Data changed while this model was being estimated, so the model wasn’t kept.';
+
+  it.each([
+    ['declared', 'applyPipeline', null, panel, 'ols'],
+    ['declared', 'estimate', null, panel, 'ols'],
+    ['given another unit', 'estimate', panel, { unit: 'educ', time: null }, 'fe'],
+    ['given another time', 'estimate', { ...panel, time: null }, panel, 're'],
+    ['removed', 'panelShape', panel, null, 'fe'],
+    ['removed', 'estimate', panel, null, 'ols'],
+  ] as const)('a panel %s while the first estimate is at the engine (%s) keeps that model out of the project, and says so (P2.2, 5.4)', async (_what, at, before, after, estimator) => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, before);
+    const held = holding(at);
+    const refused = expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: estimator }, se: { se: 'classical' } })).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, after);
+    held.answer();
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+    expect(engine.of('estimate')).toHaveLength(at === 'estimate' ? 1 : 0);
+    // Nothing was chosen on the new declaration, so the next model starts as any first one on it does.
+    expect(startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toEqual(after ? null : { kind: 'ols' });
+  });
+
+  it('a panel declared while a later model is estimated, or a run chosen again, records neither on it (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    let held = holding('estimate');
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, panel);
+    held.answer();
+    await refused;
+    expect(session().project.runs.map((r) => r.id)).toEqual([run.id]);
+
+    // Another declaration is still being checked as the run is chosen again on this one.
+    held = holding('panelShape');
+    const changing = store.actions.setPanel(file, { ...panel, unit: 'lwage' });
+    await held.asked;
+    const again = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow(CHANGED);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    held.answer();
+    await Promise.all([changing, again]);
+    expect(types(session().log).filter((type) => type === 'run')).toHaveLength(1);
+  });
+
+  it('a panel declared while a run the engine has yet to give is chosen again says so, and shows no other run (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const later = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    store.actions.showRun(threadId, later.run.id);
+    const held = holding('estimate');
+    const again = expect(store.actions.estimate(threadId, draftOf(run.spec))).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, panel);
+    held.answer();
+    await again;
+    expect(store.shownRun(threadId)?.id).toBe(later.run.id);
+  });
+
+  it('a panel changed while a robustness row is estimated keeps the row, which stands on the locked model (P2.2, 5.8)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const fixed: ModelSpec = { ...spec(['educ']), estimator: { kind: 'fe', unit: 'exper' }, se: 'cluster', clusterBy: 'exper' };
+    const locked = (await store.actions.estimate(threadId, draftOf(fixed))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const held = holding('estimate');
+    const row = store.actions.estimateAlternative(threadId, locked, { ...spec(['educ']), estimator: fixed.estimator, se: 'classical' }, true);
+    await held.asked;
+    await store.actions.setPanel(file, null);
+    held.answer();
+    expect(await row).toMatchObject({ spec: { estimator: fixed.estimator, se: 'classical' }, panel });
+    expect(session().project.runs).toHaveLength(2);
+  });
+
+  it('the panel of another dataset declared while a model is estimated keeps the model (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.addDataset({ sample: 'wage1' });
+    const held = holding('estimate');
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await held.asked;
+    await store.actions.setPanel(sample, { unit: 'exper', time: null });
+    held.answer();
+    expect((await estimating).reopened).toBe(false);
+  });
+
+  it('keeps pooled OLS as the choice when it reopens a run made before the panel was declared (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, panel);
+    const start = () => startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId));
+    expect(start().estimator).toBeNull();
+    const again = await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } });
+    expect(again).toMatchObject({ run: { id: run.id }, reopened: true });
+    expect(start()).toEqual({ estimator: { kind: 'ols' }, se: { se: 'HC1' } });
+    expect(session().project.runs).toHaveLength(1);
+    // Chosen once, it isn't logged again.
+    const entries = session().log.length;
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    expect(session().log).toHaveLength(entries);
+  });
+
+  it('records the panel each model was asked for under, whatever is declared after it (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } });
+    await store.actions.setPanel(file, panel);
+    expect(startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toBeNull();
+    await store.actions.estimate(threadId, { ...draftOf(spec(['exper'])), estimator: { kind: 'ols' } });
+    await store.actions.setPanel(file, null);
+    expect(session().log.flatMap((e) => (e.type === 'run' ? [e.panel] : []))).toEqual([null, panel]);
+    expect(session().project.runs.map((r) => r.panel)).toEqual([null, panel]);
+  });
+
+  it('records the recipes the columns had when the model was asked for, whatever they are named when its answer comes (5.1)', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise);
+    const estimate = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.setColumnRecipe(file, 'educ', { kind: 'power', inputs: ['exper'], params: { power: 2 } });
+    answer.resolve(undefined);
+    expect((await estimate).run.columnRecipes).toEqual({});
+  });
+
+  it('records the choice when the same model is asked for on the panel while the user’s row of it, asked for before, is still coming (P2.2, 5.8)', async () => {
+    const threadId = await ready();
+    const locked = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const answers = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    let asked = 0;
+    engine.intercept((type) => type === 'estimate' && asked < 2, () => answers[asked++]?.promise ?? Promise.resolve());
+    const hc3 = { ...spec(['educ']), se: 'HC3' as const };
+    const row = store.actions.estimateAlternative(threadId, locked, hc3);
+    await vi.waitFor(() => { expect(asked).toBe(1); });
+    await store.actions.setPanel(file, panel);
+    const chosen = store.actions.estimate(threadId, draftOf(hc3));
+    await vi.waitFor(() => { expect(asked).toBe(2); });
+    answers[0]?.resolve(undefined);
+    expect((await row)?.panel).toBeNull();
+    answers[1]?.resolve(undefined);
+    expect((await chosen).run.panel).toEqual(panel);
+    expect(session().project.runs.map((r) => r.panel)).toEqual([null, panel]);
+  });
+
+  it('logs a model once, asked for twice on a panel before its answer comes (5.10)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const answer = Promise.withResolvers<undefined>();
+    let asked = 0;
+    engine.intercept((type) => type === 'estimate' && ++asked > 0, () => answer.promise);
+    const twice = [1, 2].map(() => store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } }));
+    await vi.waitFor(() => { expect(asked).toBe(2); });
+    answer.resolve(undefined);
+    await Promise.all(twice);
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(1);
+  });
+
+  it('gives a robustness row the run already made of its model, whatever a column neither reads was named between them (5.8, 5.10)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    await store.actions.setColumnRecipe(file, 'exper', { kind: 'power', inputs: ['tenure'], params: { power: 2 } });
+    const hc3 = { ...spec(['educ']), se: 'HC3' as const };
+    const b = (await store.actions.estimate(threadId, draftOf(hc3))).run.id;
+    await store.actions.lock(threadId, a, []);
+    expect((await store.actions.estimateAlternative(threadId, a, hc3, true))?.id).toBe(b);
+  });
+
+  it('gives a robustness row the recipes of the locked model it stands beside, whatever the columns are named now (5.8)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.setColumnRecipe(file, 'educ', { kind: 'power', inputs: ['exper'], params: { power: 2 } });
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true);
+    expect(row?.columnRecipes).toEqual({});
+  });
+
+  it('shows a run chosen again after the panel was declared, though the save fails, and says so (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.setPanel(file, panel)).rejects.toThrow('Your change is still here');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id }, reopened: true });
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
+  });
+
+  it('logs the choice of a run asked for twice at once only once (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, panel);
+    await Promise.all([1, 2].map(() => store.actions.estimate(threadId, draftOf(spec(['educ'])))));
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(2);
+  });
+
+  it('says a run chosen again after the declaration wasn’t recorded when the log refuses it, until another try goes through (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, panel);
+    const release = main.hold('project:appendLog', () => true);
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('couldn’t write to this project’s log, so nothing was changed');
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'run' }]); });
+    release(new Error('disk full'));
+    await refused;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id } });
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(2);
+  });
+
+  it('estimates fixed or random effects by no route while rows repeat a unit and period; pooled OLS estimates (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    engine.repeats(6);
+    const byUnit = { se: 'cluster', clusterBy: 'exper' } as const;
+    const pooled: ModelSpec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, ...byUnit };
+    const locked = (await store.actions.estimate(threadId, draftOf(pooled))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const { project, log } = session();
+    const refused = { refusal: { refused: 'repeated-periods', rows: 6 }, message: '6 rows repeat a unit and period, so fixed and random effects can’t be estimated. Fix them in Clean, or use pooled OLS.' };
+    for (const kind of ['fe', 're'] as const)
+      for (const se of [byUnit, { se: 'classical' } as const]) {
+        const model: ModelSpec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind, unit: 'exper' }, ...se };
+        await expect(store.actions.estimate(threadId, draftOf(model))).rejects.toMatchObject(refused);
+        await expect(store.actions.estimateAlternative(threadId, locked, model, true)).rejects.toMatchObject(refused);
+      }
+    expect(engine.of('estimate').map((p) => (p.spec as ModelSpec).estimator.kind)).not.toContain('fe');
+    expect(engine.of('estimate').map((p) => (p.spec as ModelSpec).estimator.kind)).not.toContain('re');
+    expect(session().project).toEqual(project);
+    expect(session().log).toEqual(log);
+    // The rows fixed in Clean, both estimate.
+    engine.repeats(0);
+    await store.actions.estimate(threadId, draftOf({ ...pooled, estimator: { kind: 'fe', unit: 'exper' } }));
+    expect(engine.of('estimate').at(-1)?.spec).toEqual({ ...pooled, estimator: { kind: 'fe', unit: 'exper' } });
+  });
+});
+
+describe('a robustness row’s panel', () => {
+  const panel = { unit: 'exper', time: 'educ' };
+  const under = (kind: 'fe' | 're', unit: string): ModelSpec => ({ outcome: 'lwage', regressors: ['educ'], estimator: { kind, unit }, se: 'cluster', clusterBy: unit });
+
+  it('is the locked model’s own: fixed or random effects by any other unit are refused, and nothing is kept (P2.2)', async () => {
+    const threadId = await ready();
+    const locked = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const refusedBy = async (unit: string, refused: string) => {
+      const { project, log } = session();
+      const asked = engine.of('estimate').length;
+      for (const kind of ['fe', 're'] as const) await expect(store.actions.estimateAlternative(threadId, locked, under(kind, unit), true)).rejects.toMatchObject({ refusal: { refused } });
+      expect(engine.of('estimate')).toHaveLength(asked);
+      expect(session()).toMatchObject({ project, log });
+    };
+    await refusedBy('exper', 'no-panel');
+    await store.actions.setPanel(file, panel);
+    await refusedBy('educ', 'other-unit');
+    // By the declared unit it is estimated, its repeats checked first.
+    const checked = engine.of('panelShape').length;
+    expect((await store.actions.estimateAlternative(threadId, locked, under('fe', 'exper'), true))?.spec).toEqual(under('fe', 'exper'));
+    expect(engine.of('panelShape')).toHaveLength(checked + 1);
+  });
+
+  it('stays the locked fixed effects model’s unit once another is declared (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const locked = (await store.actions.estimate(threadId, draftOf(under('fe', 'exper')))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    await store.actions.setPanel(file, { unit: 'educ', time: null });
+    await expect(store.actions.estimateAlternative(threadId, locked, under('re', 'educ'), true)).rejects.toMatchObject({ refusal: { refused: 'other-unit' } });
+    expect((await store.actions.estimateAlternative(threadId, locked, under('re', 'exper'), true))?.spec).toEqual(under('re', 'exper'));
+  });
+});
+
 describe('the Estimand page’s release', () => {
   it('writes the release and its log entry in one action, and the tick back the same way (5.4)', async () => {
     const threadId = await ready();
@@ -741,11 +1175,74 @@ describe('the Estimand page’s release', () => {
   });
 });
 
+describe('Remove on an estimand (5.4)', () => {
+  const removals = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'estimandRemoved');
+
+  it('logs it, then takes it out of the project, the scripts and the screen, which goes to the latest estimand left', async () => {
+    const threadId = await ready();
+    await store.actions.newEstimand('Do women earn less?', file);
+    const second = session().project.threads[1]?.id ?? '';
+    expect(store.useRoute()).toMatchObject({ threadId: second });
+    await store.actions.removeEstimand(second);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+    const kept = main.copies.get(session().project.id);
+    expect(kept?.log.at(-1)).toMatchObject({ type: 'estimandRemoved', threadId: second });
+    expect(kept?.project.threads.map((t) => t.id)).toEqual([threadId]);
+    await store.actions.saveProject(false);
+    for (const type of ['exportPython', 'exportStata'] as const) expect(JSON.stringify(engine.of(type).at(-1)?.project)).not.toContain('Do women earn less?');
+  });
+
+  it('leaves the user where they are when it wasn’t the one open, and goes to the dataset’s furthest step when none is left', async () => {
+    const threadId = await ready();
+    store.actions.navigate({ screen: 'settings', page: 'general' });
+    await store.actions.newEstimand('', file);
+    const second = session().project.threads[1]?.id ?? '';
+    store.actions.navigate({ screen: 'dataset', dataset: file, step: 'data' });
+    await store.actions.removeEstimand(second);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+    await store.actions.removeEstimand(threadId);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+  });
+
+  it('a log that can’t be written changes nothing, and a project that can’t be saved after it says so with the estimand gone', async () => {
+    const threadId = await ready();
+    const before = session();
+    const release = main.hold('project:appendLog', removals);
+    const removing = store.actions.removeEstimand(threadId);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(removals)).toBe(true); });
+    expect(session()).toEqual(before);
+    release(new Error('disk full'));
+    await expect(removing).rejects.toThrow('nothing was changed');
+    expect(session()).toEqual(before);
+    main.writesFail(new Error('disk full'));
+    await store.actions.removeEstimand(threadId);
+    expect(store.useFailure()).toContain('The estimand is removed all the same');
+    expect(session().project.threads).toEqual([]);
+    expect(store.useRoute()).toMatchObject({ screen: 'dataset' });
+    main.writesFail(null);
+  });
+
+  it('a model still at the engine isn’t kept for an estimand removed meanwhile, and the app says so', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand was removed while its model was being estimated, so the model wasn’t kept.');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.removeEstimand(threadId);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+  });
+});
+
 describe('the Estimand page’s Add a term', () => {
   it('hides the column it names with the variable of interest until the lock (rule 5, 5.4)', async () => {
     const threadId = await ready();
     await store.actions.addBuiltFrom(file, 'exper', 'educ');
-    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run, view } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     expect(view.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'hidden' });
     const shown = await store.actions.lock(threadId, run.id, []);
     expect(shown.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'shown' });
@@ -755,12 +1252,12 @@ describe('the Estimand page’s Add a term', () => {
 describe('runs', () => {
   it('records a new model as a run, and reopens it for the same spec with no new run and no new entry (5.10)', async () => {
     const threadId = await ready();
-    const { run, view, reopened } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run, view, reopened } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     expect(view).toMatchObject({ runId: run.id, visibility: 'hidden', fit: { state: 'hidden' } });
     expect(reopened).toBe(false);
     expect(types(session().log).at(-1)).toBe('run');
     const before = session().log.length;
-    const again = await store.actions.estimate(threadId, spec(['exper', 'educ']));
+    const again = await store.actions.estimate(threadId, draftOf(spec(['exper', 'educ'])));
     expect(again.run).toEqual(run);
     expect(again.reopened).toBe(true);
     expect(session().log).toHaveLength(before);
@@ -770,7 +1267,7 @@ describe('runs', () => {
 
   it('estimated twice at once, a new model is one run, which both answers show (5.10)', async () => {
     const threadId = await ready();
-    const both = await Promise.allSettled([store.actions.estimate(threadId, spec(['educ', 'exper'])), store.actions.estimate(threadId, spec(['exper', 'educ']))]);
+    const both = await Promise.allSettled([store.actions.estimate(threadId, draftOf(spec(['educ', 'exper']))), store.actions.estimate(threadId, draftOf(spec(['exper', 'educ'])))]);
     const [run] = session().project.runs;
     expect(session().project.runs).toHaveLength(1);
     expect(both).toMatchObject([
@@ -786,10 +1283,10 @@ describe('runs', () => {
     const fitted = Promise.withResolvers<undefined>();
     let asked = 0;
     engine.intercept((type) => type === 'estimate' && ++asked > 0, () => fitted.promise.then(() => undefined));
-    const first = store.actions.estimate(threadId, spec(['educ']));
+    const first = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(asked).toBe(1); });
     await store.actions.changeClean(session().project.datasets[0]?.meta.hash ?? '', () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]);
-    const second = store.actions.estimate(threadId, spec(['educ']));
+    const second = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(engine.of('applyPipeline').length).toBeGreaterThan(1); });
     fitted.resolve(undefined);
     expect((await second).run.id).toBe((await first).run.id);
@@ -799,25 +1296,25 @@ describe('runs', () => {
 
   it('reopens the run after a Rename of a column it doesn’t read; a Rename of one it reads, or a recode, makes a new run (5.5, 5.10)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.changeClean(file, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]);
     const before = session().log.length;
-    const again = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const again = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     expect(again).toMatchObject({ run, reopened: true });
     expect(session().log).toHaveLength(before);
     expect(session().project.runs).toHaveLength(1);
     await store.actions.changeClean(file, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
-    expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
+    expect(await store.actions.estimate(threadId, draftOf(spec(['schooling', 'exper'])))).toMatchObject({ reopened: false });
     expect(session().project.runs).toHaveLength(2);
     await store.actions.changeClean(file, (clean) => [...clean, { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['exper'], values: [-99] } }]);
-    expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
+    expect(await store.actions.estimate(threadId, draftOf(spec(['schooling', 'exper'])))).toMatchObject({ reopened: false });
     expect(session().project.runs).toHaveLength(3);
   });
 
   it('turns on the HC3 rule once a run has under 250 observations, and refits under it (rule 10)', async () => {
     const threadId = await ready();
     engine.observations(200);
-    const { view } = await store.actions.estimate(threadId, spec(['educ']));
+    const { view } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(engine.of('estimate').map((p) => p.smallSample)).toEqual([false, true]);
     expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
@@ -827,7 +1324,7 @@ describe('runs', () => {
 
   it('starts a new estimand when the variable of interest changes after the first estimate (5.4)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const { estimand } = session().project.threads[0] ?? {};
     if (!estimand) throw new Error('no estimand');
     await store.actions.editEstimand(threadId, { ...estimand, focus: { column: 'exper' } });
@@ -845,7 +1342,7 @@ describe('runs', () => {
 
   it('starts a new estimand when the reading changes after the first estimate (5.4)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const { estimand } = session().project.threads[0] ?? {};
     if (!estimand) throw new Error('no estimand');
     await store.actions.editEstimand(threadId, { ...estimand, reading: 'association' });
@@ -905,7 +1402,7 @@ describe('the Estimand page’s edits (5.4)', () => {
   it('a new outcome asked for while the first estimate is being recorded starts a new estimand', async () => {
     const threadId = await ready();
     const release = main.hold('project:appendLog', (input) => (input.entries as LogEntry[]).some((e) => e.type === 'run'));
-    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'run' }]); });
     const editing = store.actions.editEstimand(threadId, { outcome: { column: 'exper' } });
     release();
@@ -922,7 +1419,7 @@ describe('the Estimand page’s edits (5.4)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = false;
     engine.intercept((type) => type === at && (asked = true), () => answer.promise.then(() => undefined));
-    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const refused = expect(estimating).rejects.toThrow('The estimand changed while this model was being estimated, so the model wasn’t kept.');
     await vi.waitFor(() => { expect(asked).toBe(true); });
     await store.actions.editEstimand(threadId, change);
@@ -931,7 +1428,7 @@ describe('the Estimand page’s edits (5.4)', () => {
     expect(session().project.runs).toEqual([]);
     expect(types(session().log)).not.toContain('run');
     expect(session().project.threads).toMatchObject([{ id: threadId, estimand: change }]);
-    expect((await store.actions.estimate(threadId, { ...spec([]), outcome: 'lwage', regressors: ['exper', 'educ'] })).reopened).toBe(false);
+    expect((await store.actions.estimate(threadId, draftOf({ ...spec([]), outcome: 'lwage', regressors: ['exper', 'educ'] }))).reopened).toBe(false);
   });
 
   it('a variable of interest cleared before the first estimate’s fit is asked for says so, and asks for none', async () => {
@@ -939,7 +1436,7 @@ describe('the Estimand page’s edits (5.4)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = false;
     engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => answer.promise.then(() => undefined));
-    const refused = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The estimand changed while');
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
     await vi.waitFor(() => { expect(asked).toBe(true); });
     await store.actions.editEstimand(threadId, { focus: null });
     answer.resolve(undefined);
@@ -952,7 +1449,7 @@ describe('the Estimand page’s edits (5.4)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = false;
     engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
-    const refused = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The estimand changed while');
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
     await vi.waitFor(() => { expect(asked).toBe(true); });
     await store.actions.pickDataset(threadId, sample);
     answer.resolve(undefined);
@@ -965,7 +1462,7 @@ describe('the Estimand page’s edits (5.4)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = false;
     engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
-    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(asked).toBe(true); });
     await store.actions.editEstimand(threadId, { reading: 'association', unit: 'worker' });
     answer.resolve(undefined);
@@ -982,7 +1479,7 @@ describe('the Estimand page’s edits (5.4)', () => {
 
   it('a new variable of interest after the first estimate starts a new estimand with the rest of the page as it stands', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const writes = main.sent('project:write').length;
     const release = main.hold('project:write', () => true);
     const edits = [store.actions.editEstimand(threadId, { unit: 'worker' }), store.actions.editEstimand(threadId, { focus: { column: 'exper' } })];
@@ -1002,7 +1499,7 @@ describe('the Estimand page’s edits (5.4)', () => {
 describe('locking', () => {
   it('logs the lock, then the look, and shows the result only once the look is on disk (rule 5)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
     const release = main.hold('project:appendLog', isLook);
     let shown = false;
@@ -1050,7 +1547,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   /** A locked model whose data then changed, with too few rows for the next, so the small-sample rule fits every model again. */
   async function moved() {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.changeClean(file, () => [duplicates]);
     engine.observations(200);
@@ -1060,7 +1557,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   it.each(['stopped', 'cancelled', 'internal'] as const)('a refit that gets no answer (%s) leaves the new model on screen and the old one unlocked (5.5, rule 10)', async (kind) => {
     const { threadId, old } = await moved();
     engine.intercept(isRefit, noAnswer(kind));
-    await expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('No answer.');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('No answer.');
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
     expect(store.shownRun(threadId)?.id).not.toBe(old);
     expect(lockOf(threadId)).toBeNull();
@@ -1070,7 +1567,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     const { threadId } = await moved();
     const refit = vi.fn(() => new Promise<void>(() => undefined));
     engine.intercept(isRefit, refit);
-    void store.actions.estimate(threadId, spec(['educ']));
+    void store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(refit).toHaveBeenCalled(); });
     answers();
     await crash();
@@ -1082,7 +1579,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   it('records the new model and the unlock in one append, so neither is ever on disk alone (rule 2)', async () => {
     const { threadId } = await moved();
     const from = main.sent('project:appendLog').length;
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const [recorded] = main.sent('project:appendLog').slice(from).map((s) => types(s.entries as LogEntry[]));
     expect(recorded?.[0]).toBe('run');
     expect(recorded).toContain('unlock');
@@ -1091,21 +1588,21 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   it('a model reopened on changed data leaves the old one locked, and on screen, when the unlock can’t be logged (rule 2)', async () => {
     const threadId = await ready();
     await store.actions.changeClean(file, () => [duplicates]);
-    const { run: reopened } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run: reopened } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.changeClean(file, () => []);
-    const { run: locked } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run: locked } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, locked.id, []);
     await store.actions.changeClean(file, () => [duplicates]);
     const from = main.sent('project:appendLog').length;
     const fail = main.hold('project:appendLog', () => true);
-    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     estimating.catch(() => undefined);
     await vi.waitFor(() => { expect(main.sent('project:appendLog').length).toBeGreaterThan(from); });
     fail(new Error('the disk is full'));
     await expect(estimating).rejects.toThrow('the disk is full');
     expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([locked.id, locked.id]);
 
-    await expect(store.actions.estimate(threadId, spec(['educ']))).resolves.toMatchObject({ reopened: true, run: { id: reopened.id } });
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ reopened: true, run: { id: reopened.id } });
     expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([null, reopened.id]);
   });
 
@@ -1115,7 +1612,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     const gate = Promise.withResolvers<undefined>();
     const refit = vi.fn(() => gate.promise);
     engine.intercept(isRefit, refit);
-    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await vi.waitFor(() => { expect(refit).toHaveBeenCalled(); });
     expect(store.shownRun(threadId)?.id).toBe(old);
     gate.resolve(undefined);
@@ -1126,9 +1623,9 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   /** Run 1 (HC3) and Run 3 beside the locked Run 2 (HC1), in a project just opened again, so no run was put on screen. */
   async function reopenedOnRun2() {
     const threadId = await ready();
-    const { run: one } = await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
-    const { run: two } = await store.actions.estimate(threadId, spec(['educ']));
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run: one } = await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } });
+    const { run: two } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.lock(threadId, two.id, []);
     await crash();
     return { threadId, one: one.id, two: two.id };
@@ -1137,7 +1634,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   it('a run reopened in the lock’s place shows after the locked one, never a third between them (5.5)', async () => {
     const { threadId, one, two } = await reopenedOnRun2();
     const release = main.hold('project:write', () => true);
-    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing(threadId, 'the one in force'));
     await vi.waitFor(() => { expect(lockOf(threadId)).toBeNull(); });
     expect(store.shownRun(threadId)?.id).toBe(two);
     release();
@@ -1148,7 +1645,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   it('a run reopened in the lock’s place shows though only its save fails, which is said (5.11)', async () => {
     const { threadId, one } = await reopenedOnRun2();
     main.writesFail(new Error('the disk is full'));
-    await expect(store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true })).resolves.toMatchObject({ reopened: true });
+    await expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing(threadId, 'the one in force'))).resolves.toMatchObject({ reopened: true });
     expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([null, one]);
     expect(store.useFailure()).toContain('the disk is full');
   });
@@ -1159,7 +1656,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     const release = main.hold('project:appendLog', added);
     const adding = store.actions.newEstimand(question, file);
     await vi.waitFor(() => { expect(main.sent('project:appendLog').some(added)).toBe(true); });
-    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing(threadId, 'the one in force'));
     await new Promise((settle) => setTimeout(settle, 20));
     release();
     await Promise.all([adding, estimating]);
@@ -1167,9 +1664,190 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(lockOf(threadId)).toBeNull();
   });
 
+  /** The lock an estimate sets out to change: none, one another has taken the place of since, or the one in force. */
+  const changing = (threadId: string, which: 'none' | 'an earlier one' | 'the one in force') => ({
+    changes: { none: null, 'an earlier one': 0, 'the one in force': lockInForce(threadOf(session().project, threadId)) }[which],
+  });
+
+  it.each<[data: string, equation: string, which: Parameters<typeof changing>[1], off: boolean]>([
+    ['the same data', 'the same equation', 'none', false],
+    ['the same data', 'the same equation', 'an earlier one', false],
+    ['the same data', 'the same equation', 'the one in force', false],
+    ['the same data', 'another equation', 'none', false],
+    ['the same data', 'another equation', 'an earlier one', false],
+    ['the same data', 'another equation', 'the one in force', true],
+    ['changed data', 'the same equation', 'none', true],
+    ['changed data', 'the same equation', 'an earlier one', true],
+    ['changed data', 'the same equation', 'the one in force', true],
+    ['changed data', 'another equation', 'none', true],
+    ['changed data', 'another equation', 'an earlier one', true],
+    ['changed data', 'another equation', 'the one in force', true],
+  ])('an estimate on %s, of %s, that sets out to change the lock “%s” takes the lock off: %s; never one made meanwhile (4.3, 5.5)', async (data, equation, which, off) => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, ['mlr4']);
+    if (data === 'changed data') await store.actions.changeClean(file, () => [duplicates]);
+    const draft: ModelDraft = { ...draftOf(spec(['educ'])), se: { se: equation === 'another equation' ? 'HC3' : 'HC1' } };
+
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, draft, changing(threadId, which));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, ['mlr4', 'mlr5']);
+    resolve(undefined);
+    await estimating;
+    answers();
+    expect(lockOf(threadId)).toBe(run.id);
+
+    const before = session().log.length;
+    // Its model is a run by now, so the same estimate reopens it.
+    await store.actions.estimate(threadId, draft, changing(threadId, which));
+    expect(lockOf(threadId)).toBe(off ? null : run.id);
+    expect(types(session().log.slice(before))).toEqual(off ? ['unlock'] : []);
+  });
+
+  it('a lock made again in the same millisecond as the one an estimate changes is another lock, and stays (4.3, 5.5)', async () => {
+    const { threadId, two } = await reopenedOnRun2();
+    const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(lookTime);
+    onTestFinished(() => { clock.mockRestore(); });
+    const relock = async () => {
+      await store.actions.unlock(threadId);
+      await store.actions.lock(threadId, two, []);
+    };
+    await relock();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing(threadId, 'the one in force'));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await relock();
+    resolve(undefined);
+    await estimating;
+    expect(lockOf(threadId)).toBe(two);
+  });
+
+  it('a run reopened that changes nothing writes nothing, though an earlier save failed (5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.noteRun(run.id, 'first')).rejects.toThrow('the disk is full');
+    const writes = main.sent('project:write').length;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ reopened: true });
+    expect(main.sent('project:write')).toHaveLength(writes);
+    expect(store.useFailure()).toBeNull();
+  });
+
+  it('a run reopened in the place of a lock taken off meanwhile saves what that unlock couldn’t (5.11)', async () => {
+    const { threadId } = await reopenedOnRun2();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing(threadId, 'the one in force'));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.unlock(threadId)).rejects.toThrow('the disk is full');
+    main.writesFail(null);
+    const [writes, logged] = [main.sent('project:write').length, session().log.length];
+    resolve(undefined);
+    await estimating;
+    expect(main.sent('project:write')).toHaveLength(writes + 1);
+    expect(session().log).toHaveLength(logged);
+  });
+
+  it('a run reopened as a choice of pooled OLS that has too few rows switches the small-sample rule on with it, for every model shown from then on (P2.2, rule 10)', async () => {
+    const threadId = await ready();
+    const { run: other } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    await crash();
+    // The engine counts fewer rows than when the run was made, which only a fake one can.
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id }, reopened: true });
+    expect(session().log.at(-1)).toMatchObject({ type: 'run', runId: run.id, smallSample: true });
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    for (const id of [run.id, other.id]) expect((await store.actions.runView(id)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+  });
+
+  it('a run reopened that switches the small-sample rule on is answered under it, and every other model is fitted again before that (rule 10)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    await crash();
+    engine.observations(200);
+    const { view } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    expect(engine.requests.filter((r) => isRefit(r.type, r.payload))).toHaveLength(2);
+  });
+
+  it('a standard row’s model is newly estimated when it becomes the user’s, and a row without a control reopens (5.8, 5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, run.id, []);
+    const hc0: ModelSpec = { ...spec(['educ', 'exper']), se: 'HC0' };
+    const standard = await store.actions.estimateAlternative(threadId, run.id, hc0, true);
+    const without = await store.actions.estimateAlternative(threadId, run.id, spec(['educ']));
+    await expect(store.actions.estimate(threadId, draftOf(hc0))).resolves.toMatchObject({ run: { id: standard?.id }, reopened: false });
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: without?.id }, reopened: true });
+  });
+
+  it('a row without a control that the app records while the user’s own estimate of its model is at the engine reopens (5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, run.id, []);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && !asked && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    const row = await store.actions.estimateAlternative(threadId, run.id, spec(['educ']));
+    resolve(undefined);
+    await expect(estimating).resolves.toMatchObject({ run: { id: row?.id }, reopened: true });
+  });
+
+  it('a run locked while an estimate that reopens it waits its turn is answered revealed (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const locks = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
+    const release = main.hold('project:appendLog', locks);
+    const locking = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(locks)).toBe(true); });
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await new Promise((settle) => setTimeout(settle, 20));
+    release();
+    await locking;
+    await expect(estimating).resolves.toMatchObject({ run: { id: run.id }, reopened: true, view: { visibility: 'revealed' } });
+  });
+
+  it('a model made before the panel, chosen on it in the locked one’s place, records the choice and the unlock in one append, or neither (P2.2, rule 2)', async () => {
+    const threadId = await ready();
+    const { run: before } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const { run: locked } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, locked.id, []);
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    const choose = () => store.actions.estimate(threadId, draftOf(spec(['educ'])), changing(threadId, 'the one in force'));
+    const from = main.sent('project:appendLog').length;
+    const refuse = main.hold('project:appendLog', () => true);
+    const refused = choose().then(() => 'chosen', plain);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').length).toBeGreaterThan(from); });
+    refuse(new Error('the disk is full'));
+    expect(await refused).toContain('the disk is full');
+    const chosenOn = () => session().project.runs.find((r) => r.id === before.id)?.panel;
+    expect([lockOf(threadId), store.shownRun(threadId)?.id, chosenOn()]).toEqual([locked.id, locked.id, null]);
+
+    const next = main.sent('project:appendLog').length;
+    await choose();
+    expect(main.sent('project:appendLog').slice(next).map((s) => types(s.entries as LogEntry[]))).toEqual([['run', 'unlock']]);
+    expect([lockOf(threadId), store.shownRun(threadId)?.id, chosenOn()]).toEqual([null, before.id, { unit: 'exper', time: null }]);
+  });
+
   it('an app-made row the user estimates themselves isn’t shown when the log refuses it (rule 2)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, run.id, []);
     const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true);
     await store.actions.promote(threadId, run.id, row?.id ?? '', true);
@@ -1177,7 +1855,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     const claims = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
     const from = main.sent('project:appendLog').filter(claims).length;
     const refuse = main.hold('project:appendLog', claims);
-    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC0' }).then(() => 'shown', plain);
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC0' } }).then(() => 'shown', plain);
     await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(claims).length).toBeGreaterThan(from); });
     refuse(new Error('the disk is full'));
     expect(await estimating).toContain('the disk is full');
@@ -1188,9 +1866,34 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  it('part only as 5.5 says over seeded orders of estimates, steps to Check while one runs, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
+  const PANEL = { unit: 'exper', time: null };
+  const CLUSTERED = { se: 'cluster', clusterBy: PANEL.unit } as const;
+  const IV = { kind: '2sls' as const, endogenous: 'educ', instruments: ['exper'] };
+  /** Each world's equations, by the terms or estimator that tell them apart, the SE types it gives them and their fit's numbers. */
+  const WORLDS: Record<string, { panel: Panel | null; models: Record<string, { of: Pick<ModelDraft, 'regressors' | 'estimator'>; ses: SeChoice[]; fit: string[] }> }> = {
+    'no panel': {
+      panel: null,
+      models: {
+        educ: { of: { regressors: ['educ'], estimator: { kind: 'ols' } }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+        'educ, exper': { of: { regressors: ['educ', 'exper'], estimator: { kind: 'ols' } }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+      },
+    },
+    'a panel': {
+      panel: PANEL,
+      models: {
+        pooled: { of: { regressors: ['educ'], estimator: { kind: 'ols' } }, ses: [CLUSTERED, { se: 'HC1' }], fit: ['r2', 'adjR2'] },
+        fe: { of: { regressors: ['educ'], estimator: { kind: 'fe' } }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        re: { of: { regressors: ['educ'], estimator: { kind: 're' } }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        '2sls': { of: { regressors: ['educ'], estimator: IV }, ses: [CLUSTERED, { se: 'HC1' }], fit: [] },
+      },
+    },
+  };
+
+  it.each(Object.keys(WORLDS))('part only as 5.5 says, on %s, over seeded orders of estimates, a panel changed or steps to Check while one runs, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async (name) => {
     type Known = { id: string; terms: string; se: string; data: number };
-    const ends = { fault: 0, died: 0, moved: 0, waited: 0 };
+    const world = WORLDS[name];
+    if (!world) throw new Error('no world');
+    const ends = { fault: 0, died: 0, moved: 0, waited: 0, redeclared: 0 };
     for (let seed = 1; seed <= 60; seed++) {
       engine = fakeEngine();
       main = fakeMain();
@@ -1200,6 +1903,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
       const next = random(seed);
       const choose = <T>(items: T[]): T => items[Math.floor(next() * items.length)] as T;
       const threadId = await ready();
+      if (world.panel) await store.actions.setPanel(file, world.panel);
       // What the lock, the screen and the looks have to be, kept beside the store: known, the models in the order made.
       const known: Known[] = [];
       const looked = new Set<string>();
@@ -1221,17 +1925,28 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         const kind = next();
         if (away && (kind < 0.55 || next() < 0.3)) back();
         if (kind < 0.55) {
-          const terms = choose([['educ'], ['educ', 'exper']]);
-          const se = choose(['HC1', 'HC3'] as const);
+          const terms = choose(Object.keys(world.models));
+          const model = world.models[terms];
+          if (!model) throw new Error('no model');
+          const choice = choose(model.ses);
+          const { se } = choice;
           const changes = next() < 0.5;
-          const end = choose(['answer', 'answer', 'refused', 'stopped', 'cancelled', 'died'] as const);
+          const end = choose(['answer', 'answer', 'refused', 'stopped', 'cancelled', 'died', ...(world.panel ? (['redeclared'] as const) : [])] as const);
           if (next() < 0.3) engine.observations(200);
           let refits = 0;
           const hung = Promise.withResolvers<null>();
           const before = session().project.runs.length;
           const small = threadOf(session().project, threadId).smallSample;
           if (end === 'refused') engine.intercept((type) => type === 'estimate', noAnswer());
-          else if (end !== 'answer') {
+          else if (end === 'redeclared') {
+            // Its time column alone, so every model stays the one it was.
+            let once = false;
+            engine.intercept((type) => type === 'estimate' && !once && (once = true), () => {
+              ends.redeclared += 1;
+              const { panel: declared } = datasetOf(session().project, file);
+              return store.actions.setPanel(file, { ...PANEL, time: declared?.time ? null : 'educ' });
+            });
+          } else if (end !== 'answer') {
             // Whatever is asked after the model itself: the refits, and the view of the model once they are done.
             engine.intercept((type) => type === 'estimate' && session().project.runs.length > before, () => {
               refits += 1;
@@ -1240,8 +1955,8 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
               return new Promise<void>(() => undefined);
             });
           }
-          said.push(`${end} ${terms.join('+')} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
-          const estimating = store.actions.estimate(threadId, { ...spec(terms), se }, { changes }).then(() => true, () => false);
+          said.push(`${end} ${terms} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
+          const estimating = store.actions.estimate(threadId, { outcome: 'lwage', ...model.of, se: choice }, changing(threadId, changes ? 'the one in force' : 'none')).then(() => true, () => false);
           if (next() < 0.4) {
             away = true;
             said.push('to Check');
@@ -1249,9 +1964,9 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
           }
           const settled = await Promise.race([estimating, hung.promise]);
           answers();
-          const kept = known.find((k) => k.terms === terms.join() && k.se === se && k.data === data);
+          const kept = known.find((k) => k.terms === terms && k.se === se && k.data === data);
           const made = session().project.runs.length > before ? session().project.runs.at(-1) : undefined;
-          const now: Known | undefined = made ? { id: made.id, terms: terms.join(), se, data } : settled ? kept : undefined;
+          const now: Known | undefined = made ? { id: made.id, terms, se, data } : settled ? kept : undefined;
           if (made && now) known.push(now);
           if (now) {
             if (locked && (locked.data !== data || (changes && (locked.terms !== now.terms || locked.se !== se)))) {
@@ -1303,12 +2018,14 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         expect(locks(session().log, threadId).lockedRunId, at).toBe(lock);
         // Not after every step: a view fits again what a refit left, so a fault's state is also met by the next step.
         if (next() < 0.5) {
-          for (const { id, terms, data: on } of known) {
+          for (const { id, terms, se, data: on } of known) {
             const view = await store.actions.runView(id);
-            const seen = known.some((k) => looked.has(k.id) && k.terms === terms && k.data === on);
+            // Clustering decides the rows a model uses, so it shows no estimate of one that doesn't (rule 10).
+            const seen = known.some((k) => looked.has(k.id) && k.terms === terms && (k.se === 'cluster') === (se === 'cluster') && k.data === on);
             const focus = view.coefs.find((c) => c.term === 'educ') ?? {};
-            const open = Object.keys({ ...focus, ...view.fit }).filter((key) => ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'].includes(key));
-            expect(open.sort(), at).toEqual((looked.has(id) ? ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'] : seen ? ['estimate', 'r2', 'adjR2'] : []).sort());
+            const open = Object.entries({ ...focus, ...view.fit }).flatMap(([key, value]) => (value === undefined ? [] : [key])).filter((key) => ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f', 'panel'].includes(key));
+            const fit = world.models[terms]?.fit ?? [];
+            expect(open.sort(), at).toEqual((looked.has(id) ? ['estimate', 't', 'p', 'ci', 'conclusion', ...fit, 'f'] : seen ? ['estimate', ...fit] : []).sort());
           }
         }
       }
@@ -1318,6 +2035,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(ends.died).toBeGreaterThan(3);
     expect(ends.moved).toBeGreaterThan(20);
     expect(ends.waited).toBeGreaterThan(20);
+    if (world.panel) expect(ends.redeclared).toBeGreaterThan(20);
   }, 60_000);
 });
 
@@ -1327,13 +2045,13 @@ describe('the run on screen, which Model and Check share', () => {
   it('is the run last estimated, reopened or locked, and stays on the locked run through an unlock', async () => {
     const threadId = await ready();
     expect(store.shownRun(threadId)).toBeNull();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
     expect(shown(threadId)).toBe(b.id);
     // Reopening an older model shows it.
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     expect(shown(threadId)).toBe(a.id);
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     // The review's sequence: relocking A, then unlocking, leaves A on screen, not the latest run.
     await store.actions.lock(threadId, a.id, []);
     expect(shown(threadId)).toBe(a.id);
@@ -1349,10 +2067,10 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('is the locked run after an unlock off Model, where a model that answered meanwhile still comes on screen (5.5)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     await store.actions.lock(threadId, a.id, []);
     store.actions.navigate({ screen: 'estimand', threadId, step: 'result' });
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
     await store.actions.unlock(threadId);
     expect(shown(threadId)).toBe(a.id);
     onModel(threadId);
@@ -1361,9 +2079,9 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('a model that answered off Model is forgotten when the project closes', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     store.actions.navigate({ screen: 'estimand', threadId, step: 'check' });
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.lock(threadId, a.id, []);
     await store.actions.saveProject(false);
     const { path } = session();
@@ -1375,13 +2093,13 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('a lock made in one estimand opens nothing over Check of another (5.6)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     await store.actions.newEstimand('Another question', file);
     const other = session().project.threads[1]?.id ?? '';
     await store.actions.editEstimand(other, { ...threadOf(session().project, threadId).estimand, text: 'Another question' });
     await confirm(other);
     onModel(other);
-    await store.actions.estimate(other, spec(['educ']));
+    await store.actions.estimate(other, draftOf(spec(['educ'])));
     store.actions.navigate({ screen: 'estimand', threadId: other, step: 'check' });
     await store.actions.lock(threadId, a.id, []);
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: other, step: 'check' });
@@ -1389,23 +2107,34 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('an unlock with another run on screen puts the locked run back, so the next lock locks it', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     await store.actions.lock(threadId, a.id, []);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
     expect(shown(threadId)).toBe(b.id);
     await store.actions.unlock(threadId);
     expect(shown(threadId)).toBe(a.id);
   });
 
-  it("falls back to the locked run, else the latest, when the run shown isn't in the estimand", async () => {
+  it('stays through an unlock that a change to the equation makes, since the next model comes from it (4.3, 5.10)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
-    store.actions.showRun(threadId, 'gone');
-    expect(shown(threadId)).toBe(b.id);
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     await store.actions.lock(threadId, a.id, []);
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
+    await store.actions.unlock(threadId, { edited: true });
+    expect([session().project.threads[0]?.lockedRunId, shown(threadId)]).toEqual([null, b.id]);
+  });
+
+  it("stays as it is when asked for a run that isn't in the estimand", async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
+    store.actions.showRun(threadId, a.id);
     store.actions.showRun(threadId, 'gone');
     expect(shown(threadId)).toBe(a.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, b.id);
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(b.id);
     // A run of another estimand is never this one's.
     await store.actions.newEstimand(question, session().project.datasets[0]?.meta.hash ?? null);
     const other = session().project.threads[1]?.id ?? '';
@@ -1415,12 +2144,12 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('is never a run the app made for a robustness row, which can never be locked: reopened after an unlock, it is the model the user locked (5.6, rule 3)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const rows = [
       { model: { ...spec(['educ', 'exper']), se: 'HC0' as const }, standard: true as const },
       { model: { ...spec(['educ', 'exper']), excludeRows: [0] }, standard: true as const },
-      // A row without a control the user marked debatable: theirs, but no model they put on screen.
+      // A row without a control the user marked debatable, which they never estimated themselves.
       { model: spec(['educ']), standard: undefined },
     ];
     const made = [];
@@ -1436,10 +2165,12 @@ describe('the run on screen, which Model and Check share', () => {
     await store.actions.closeProject();
     await store.actions.openProject(path);
     expect(shown(threadId)).toBe(a);
-    // Put on screen by hand, a row the app made is passed over, and lock refuses it.
-    for (const row of made.slice(0, 2)) {
+    // Put on screen by hand, a row the app made is passed over, and lock refuses a standard one.
+    for (const row of made) {
       store.actions.showRun(threadId, row);
       expect(shown(threadId)).toBe(a);
+    }
+    for (const row of made.slice(0, 2)) {
       // The store is imported afresh for each test, so its error class is matched by name.
       await expect(store.actions.lock(threadId, row, [])).rejects.toMatchObject({ name: 'AppMadeRunError', runId: row });
     }
@@ -1449,8 +2180,8 @@ describe('the run on screen, which Model and Check share', () => {
 
   it('is forgotten when the project closes: reopened, it starts from the locked run, else the latest', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
     store.actions.showRun(threadId, a.id);
     await store.actions.saveProject(false);
     const { path } = session();
@@ -1499,20 +2230,20 @@ describe('robustness rows', () => {
 
   it('a row of A still being estimated when B is locked is never B’s: no run kept, no look, no promotion, the label as it was', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
     await store.actions.unlock(threadId);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, b, []);
-    const unseen = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    const unseen = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'tenure'])))).run.id;
     const label = modelLabel(session().log, threadId);
     const { log, project } = session();
     release();
     expect(await pending).toBeNull();
     const runs = project.runs.map((r) => r.id);
     // A promotion asked for A after the relock, of a run never looked at, changes nothing either: no row, no look.
-    await store.actions.promote(threadId, a, unseen, true);
+    await expect(store.actions.promote(threadId, a, unseen, true)).resolves.toBeUndefined();
     expect(session().log).toEqual(log);
     // Its result stays hidden too: shown with no look logged, it would break rule 5.
     expect(await store.actions.runView(unseen)).toMatchObject({ visibility: 'hidden' });
@@ -1521,9 +2252,18 @@ describe('robustness rows', () => {
     expect(modelLabel(session().log, threadId)).toEqual(label);
   });
 
+  it('a row of A asked for once B is locked is none, and nothing is fitted, though A’s estimand has a run of its model', async () => {
+    const threadId = await ready();
+    const [a, b] = [(await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id, (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id];
+    await store.actions.lock(threadId, b, []);
+    const before = [engine.of('estimate').length, session().log.length];
+    for (const row of [spec(['educ', 'exper']), hc0(['educ'])]) expect(await store.actions.estimateAlternative(threadId, a, row, true)).toBeNull();
+    expect([engine.of('estimate').length, session().log.length]).toEqual(before);
+  });
+
   it('unlocking while a row is being estimated records no refusal and promotes nothing', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
     await store.actions.unlock(threadId);
@@ -1537,11 +2277,11 @@ describe('robustness rows', () => {
 
   it('keeps each row under the locked run it was added under, and its promotion names that run (5.8)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const ofA = await alternative(threadId, a, hc0(['educ']));
     await store.actions.promote(threadId, a, ofA.id, true);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, b, []);
     const ofB = await alternative(threadId, b, hc0(['educ', 'exper']));
     await store.actions.promote(threadId, b, ofB.id, true);
@@ -1552,9 +2292,32 @@ describe('robustness rows', () => {
     ]);
   });
 
+  it('leaves the locked result as it was when a panel’s estimator rows join it, small ones too (rule 2, P2-10)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(session().project.datasets[0]?.meta.hash ?? '', { unit: 'exper', time: null });
+    const byUnit = { se: 'cluster', clusterBy: 'exper' } as const;
+    const model = { outcome: 'lwage', regressors: ['educ'], ...byUnit };
+    const locked = (await store.actions.estimate(threadId, draftOf({ ...model, estimator: { kind: 'ols' } }))).run.id;
+    const main = await store.actions.lock(threadId, locked, []);
+    const before = { run: session().project.runs[0], label: modelLabel(session().log, threadId) };
+    engine.observations(200);
+    for (const kind of ['fe', 're'] as const) {
+      const row = await alternative(threadId, locked, { ...model, estimator: { kind, unit: 'exper' } });
+      expect(row.id).not.toBe(locked);
+      await store.actions.promote(threadId, locked, row.id, true);
+    }
+    const [thread] = session().project.threads;
+    expect(thread).toMatchObject({ lockedRunId: locked, smallSample: false });
+    expect(thread?.robustness[locked]).toHaveLength(2);
+    expect(await store.actions.runView(locked)).toEqual(main);
+    expect(session().project.runs[0]).toEqual(before.run);
+    expect(modelLabel(session().log, threadId)).toEqual(before.label);
+    expect(store.shownRun(threadId)?.id).toBe(locked);
+  });
+
   it('a row whose run is logged but whose project couldn’t be saved is still a row to add, the notice saying what isn’t saved (5.8, 5.11)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, run.id, []);
     main.writesFail(new Error('disk full'));
     const row = await store.actions.estimateAlternative(threadId, run.id, hc0(['educ']), true).catch((error: unknown) => error);
@@ -1574,7 +2337,7 @@ describe('robustness rows', () => {
 
   it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.saveProject(false);
     const { path } = session();
@@ -1591,18 +2354,35 @@ describe('robustness rows', () => {
 
   it('a model the user estimates while the app is adding it as a standard row is one run, and theirs to lock (5.10)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
-    const [row, own] = await Promise.all([alternative(threadId, a, hc0(['educ'])), store.actions.estimate(threadId, hc0(['educ']))]);
+    const [row, own] = await Promise.all([alternative(threadId, a, hc0(['educ'])), store.actions.estimate(threadId, draftOf(hc0(['educ'])))]);
     expect(own.run.id).toBe(row.id);
     expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
     await store.actions.unlock(threadId);
     expect(await store.actions.lock(threadId, row.id, [])).toMatchObject({ visibility: 'revealed' });
   });
 
+  it.each(['after the row', 'while the row is added'])('a row without a debatable control is logged as one, and is the user’s, shown and logged once more, when they estimate its model %s (5.8, 5.10)', async (when) => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const model = spec(['educ']);
+    const adding = store.actions.estimateAlternative(threadId, a, model);
+    if (when === 'after the row') await adding;
+    const own = await store.actions.estimate(threadId, draftOf(model));
+    const row = await adding;
+    expect(own.run.id).toBe(row?.id);
+    expect(store.shownRun(threadId)?.id).toBe(row?.id);
+    const flags = () => session().log.flatMap((e) => (e.type === 'run' && e.runId === row?.id ? [[e.standard, e.debatable]] : []));
+    expect(flags()).toEqual([[undefined, true], [undefined, undefined]]);
+    await expect(store.actions.estimate(threadId, draftOf(model))).resolves.toMatchObject({ reopened: true });
+    expect(flags()).toHaveLength(2);
+  });
+
   it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     engine.observations(200);
     const row = await alternative(threadId, a, hc0(['educ']));
@@ -1610,16 +2390,16 @@ describe('robustness rows', () => {
     expect(session().project.threads[0]?.smallSample).toBe(false);
     await store.actions.unlock(threadId);
 
-    const { run, view } = await store.actions.estimate(threadId, hc0(['educ']));
+    const { run, view } = await store.actions.estimate(threadId, draftOf(hc0(['educ'])));
     expect(run.id).toBe(row.id);
     expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
     const logged = session().log.length;
-    await store.actions.estimate(threadId, hc0(['educ']));
+    await store.actions.estimate(threadId, draftOf(hc0(['educ'])));
     expect(session().log).toHaveLength(logged);
 
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, b, []);
     expect(modelLabel(session().log, threadId)).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
@@ -1630,7 +2410,7 @@ describe('log first', () => {
 
   it('takes an unlock only once its entry is on disk, and a failed append leaves the lock (rule 2)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.lock(threadId, run.id, []);
     const before = session();
     const isUnlock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'unlock');
@@ -1651,7 +2431,7 @@ describe('log first', () => {
     await store.actions.saveProject(true);
     const { promise, resolve } = Promise.withResolvers<undefined>();
     engine.intercept((type) => type === 'applyPipeline', () => promise);
-    const estimating = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The project was closed before this finished, so nothing was changed.');
+    const estimating = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The project was closed before this finished, so nothing was changed.');
     if (then === 'another project') await store.actions.openProject(first);
     else await store.actions.closeProject();
     const before = store.useSession();
@@ -1669,12 +2449,29 @@ describe('log first', () => {
     // The switch comes while the change queued before the run's is being saved, once the model is fitted.
     const release = main.hold('project:write', () => true);
     const renaming = store.actions.renameProject('Wages');
-    const estimating = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The project was closed before this finished');
+    const estimating = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The project was closed before this finished');
     const opening = store.actions.openProject(first);
     await vi.waitFor(() => { expect(main.sent('project:recordResults')).toHaveLength(1); });
     release();
     await Promise.all([renaming, estimating, opening]);
     expect(session().project.runs).toEqual([]);
+  });
+
+  it('a run chosen again as another project opened on the same estimand is logged again in neither (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: 'educ' });
+    await store.actions.saveProject(false);
+    const first = session().path;
+    await store.actions.saveProject(true);
+    const release = main.hold('project:write', () => true);
+    const renaming = store.actions.renameProject('Wages');
+    const estimating = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The project was closed before this finished');
+    const opening = store.actions.openProject(first);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([renaming, estimating, opening]);
+    expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[])).filter((type) => type === 'run')).toHaveLength(1);
   });
 
   /** The project ready() leaves, a model being estimated in it that waits at the engine's request of this type. */
@@ -1683,7 +2480,7 @@ describe('log first', () => {
     const { promise, resolve } = Promise.withResolvers<undefined>();
     const asked = vi.fn(() => promise);
     engine.intercept((type) => type === waits, asked);
-    const estimating = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ']))).then(() => 'went through', (error: unknown) => (error as Error).message);
     await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
     return { estimating, answer: () => { resolve(undefined); } };
   }
@@ -1706,8 +2503,8 @@ describe('log first', () => {
 
   it('an estimate that reopens a model, its project closed before the engine answered, says so and leaves nothing for the project’s next opening (5.11)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
     await store.actions.saveProject(false);
     const { path } = session();
     // Opened afresh, the app has asked the engine nothing yet.
@@ -1715,7 +2512,7 @@ describe('log first', () => {
     const { promise, resolve } = Promise.withResolvers<undefined>();
     const asked = vi.fn(() => promise);
     engine.intercept((type) => type === 'builtFromFocus', asked);
-    const reopening = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    const reopening = store.actions.estimate(threadId, draftOf(spec(['educ']))).then(() => 'went through', (error: unknown) => (error as Error).message);
     await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
     await store.actions.closeProject();
     resolve(undefined);
@@ -1731,7 +2528,7 @@ describe('log first', () => {
     const gate = Promise.withResolvers<undefined>();
     const asked = vi.fn(() => gate.promise);
     engine.intercept((type) => type === 'estimate', asked);
-    const estimating = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ']))).then(() => 'went through', (error: unknown) => (error as Error).message);
     await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
     await store.actions.closeProject();
     gate.reject(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
@@ -1741,11 +2538,11 @@ describe('log first', () => {
   it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s to open next, keeps the model and waits for the refits it asks for (5.11, rule 10)', async (then) => {
     const threadId = await ready();
     const { id } = session().project;
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     engine.observations(200);
     const isRun = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
     const release = main.hold('project:appendLog', isRun);
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper']))).then(() => 'went through', (error: unknown) => (error as Error).message);
     await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(isRun)).toHaveLength(2); });
     const leaving = then === 'no project' ? store.actions.closeProject() : store.actions.start({ question: 'Another question', dataset: null, groupId: null });
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1779,6 +2576,7 @@ describe('log first', () => {
   it.each([
     ['a Clean change', () => store.actions.changeClean(file, () => []), 'so nothing was changed'],
     ['a first data row', () => store.actions.setFirstRow(file, 3), 'so nothing was changed'],
+    ['a panel declared', () => store.actions.setPanel(file, { unit: 'exper', time: null }), 'so nothing was changed'],
     ['a save', () => store.actions.saveProject(false), 'and every change to it is kept'],
   ])('%s asked for while its project closes says so (5.11)', async (_, ask, then) => {
     await ready();
@@ -1790,7 +2588,7 @@ describe('log first', () => {
 
   it('a test whose save fails shows all the same, the failure said (5.11)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     main.writesFail(new Error('disk full'));
     await expect(store.actions.runTest(run.id, { kind: 'reset' })).resolves.toMatchObject({ test: 'reset' });
     expect(session().project.runs[0]?.tests).toEqual([{ kind: 'reset' }]);
@@ -1835,12 +2633,12 @@ describe('log first', () => {
 
   it('a lock made while the small-sample rule switches on is refit under it before its look, so what it shows needs no engine after (rules 5, 10)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     engine.observations(200);
     // The estimate that switches the rule on is recorded before the lock's turn, its refits after.
     const isRun = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
     const held = main.hold('project:appendLog', isRun);
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(isRun)).toHaveLength(2); });
     const locking = store.actions.lock(threadId, a, []);
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1853,7 +2651,7 @@ describe('log first', () => {
 
   it('takes a change only once its entries are on disk, and a failed append leaves no trace', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const before = session();
     const release = main.hold('project:appendLog', isLock);
     const locked = store.actions.lock(threadId, run.id, []);
@@ -1891,9 +2689,9 @@ describe('log first', () => {
   /** The estimand with A estimated, and locked when B is to be its row, then B, whose look is the one under test. */
   async function lockOrPromote(action: 'lock' | 'promote') {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     if (action === 'promote') await store.actions.lock(threadId, a, []);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     return { threadId, a, b, act: () => (action === 'lock' ? store.actions.lock(threadId, b, []) : store.actions.promote(threadId, a, b)) };
   }
   /** The change the action made: B's lock, or B's row under A. */
@@ -1952,13 +2750,49 @@ describe('log first', () => {
       expect(store.useFailure()).toContain('disk full');
     }
 
+    it.each(['lock', 'promote', 'estimate', 'alternative'] as const)('is left to the screen that asked when the log refuses the %s', async (action) => {
+      const threadId = await ready();
+      const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+      const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+      if (action === 'promote' || action === 'alternative') await store.actions.lock(threadId, a, []);
+      const asked = main.sent('project:appendLog').length;
+      const release = main.hold('project:appendLog', () => true);
+      const hc3 = { ...spec(['educ']), se: 'HC3' as const };
+      const acting = {
+        lock: () => store.actions.lock(threadId, b, []),
+        promote: () => store.actions.promote(threadId, a, b),
+        estimate: () => store.actions.estimate(threadId, draftOf(hc3)),
+        alternative: () => store.actions.estimateAlternative(threadId, a, hc3),
+      }[action]().then(() => 'went through', (error: unknown) => (error as Error).message);
+      await vi.waitFor(() => { expect(main.sent('project:appendLog')).toHaveLength(asked + 1); });
+      release(new Error('disk full'));
+      expect(await acting).toContain('disk full');
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it.each(['view', 'test', 'helper'] as const)('is left to the screen that asked when a run’s %s gets no answer', async (what) => {
+      const threadId = await ready();
+      const { id } = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
+      await store.actions.lock(threadId, id, []);
+      // Restored, the run has to be fitted again.
+      if (what === 'view') await crashAndRestore();
+      engine.intercept((type) => type === { view: 'estimate', test: 'runTest', helper: 'helper' }[what], () => Promise.reject(new EngineError({ kind: 'internal', message: 'No answer.' })));
+      const act = {
+        view: () => store.actions.runView(id),
+        test: () => store.actions.runTest(id, { kind: 'reset' }),
+        helper: () => store.actions.runHelper(id, { kind: 'logs', term: 'exper' }),
+      }[what];
+      await expect(act()).rejects.toThrow('No answer.');
+      expect(store.useFailure()).toBeNull();
+    });
+
     it.each(['lock', 'promote', 'estimate'] as const)('goes once the %s it is about goes through on another try', async (action) => {
       const threadId = await ready();
-      const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
-      const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+      const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+      const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
       if (action === 'promote') await store.actions.lock(threadId, a, []);
       const act = () =>
-        action === 'lock' ? store.actions.lock(threadId, b, []) : action === 'promote' ? store.actions.promote(threadId, a, b) : store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+        action === 'lock' ? store.actions.lock(threadId, b, []) : action === 'promote' ? store.actions.promote(threadId, a, b) : store.actions.estimate(threadId, draftOf({ ...spec(['educ']), se: 'HC3' }));
       await failing(act);
       await act();
       expect(store.useFailure()).toBeNull();
@@ -1975,7 +2809,7 @@ describe('log first', () => {
       const { threadId, act } = await lockOrPromote('lock');
       await failing(() => store.actions.newEstimand('Another?', null));
       await act();
-      await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+      await store.actions.estimate(threadId, draftOf({ ...spec(['educ']), se: 'HC3' }));
       expect(store.useFailure()).toBe('Ceteris couldn’t write to this project’s log, so nothing was changed. Try again: disk full');
       store.actions.dismissFailure();
       expect(store.useFailure()).toBeNull();
@@ -1983,7 +2817,7 @@ describe('log first', () => {
 
     it('stays when the same step goes through for another estimand, model or row, or another step does for the same one', async () => {
       const threadId = await ready();
-      const run = async (thread: string, ...regressors: string[]) => (await store.actions.estimate(thread, spec(regressors))).run.id;
+      const run = async (thread: string, ...regressors: string[]) => (await store.actions.estimate(thread, draftOf(spec(regressors)))).run.id;
       const [a, b, c] = [await run(threadId, 'educ'), await run(threadId, 'educ', 'exper'), await run(threadId, 'exper')];
       const { estimand, dataset } = threadOf(session().project, threadId);
       await store.actions.newEstimand('Another?', dataset);
@@ -1991,13 +2825,13 @@ describe('log first', () => {
       await store.actions.editEstimand(other, { ...estimand, text: 'Another?' });
       const theirs = await run(other, 'educ');
 
-      await failing(() => store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }));
+      await failing(() => store.actions.estimate(threadId, draftOf({ ...spec(['educ']), se: 'HC3' })));
       await run(other, 'educ', 'exper');
       expect(store.useFailure()).not.toBeNull();
 
       await failing(() => store.actions.lock(threadId, a, []));
       await store.actions.lock(other, theirs, []);
-      await store.actions.estimate(threadId, spec(['educ']));
+      await store.actions.estimate(threadId, draftOf(spec(['educ'])));
       expect(store.useFailure()).not.toBeNull();
 
       await store.actions.lock(threadId, a, []);
@@ -2024,7 +2858,7 @@ describe('log first', () => {
     it('stays while the project still isn’t saved, though the same model is estimated again, and goes with the save that has it', async () => {
       const threadId = await ready();
       main.writesFail(new Error('disk full'));
-      const estimate = () => store.actions.estimate(threadId, spec(['educ']));
+      const estimate = () => store.actions.estimate(threadId, draftOf(spec(['educ'])));
       await estimate().catch(store.actions.fail);
       main.writesFail(null);
       expect(await estimate()).toMatchObject({ reopened: true });
@@ -2114,12 +2948,12 @@ describe('log first', () => {
 
   it('a failed switch leaves the label, the lock and its time as they were, in the session and after a reopen (rule 2)', async () => {
     const threadId = await ready();
-    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    const x = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'tenure'])))).run.id;
     await store.actions.lock(threadId, x, []);
     await store.actions.unlock(threadId);
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, [], 'tenure is a bad control');
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     const before = reading(threadId, [x, a, b]);
     expect(before).toMatchObject({ label: { kind: 'chosen-after', looked: 1, of: 2 }, lockedRunId: a, agrees: true });
     await failedLock(threadId, b);
@@ -2139,7 +2973,7 @@ describe('log first', () => {
 
   it('a lock whose own write failed restores after a crash locked, as the log says (rule 2)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     main.writesFail(new Error('disk full'));
     await store.actions.lock(threadId, a, []);
     main.writesFail(null);
@@ -2152,17 +2986,32 @@ describe('log first', () => {
   it('an estimand the project has under the small-sample rule stays under it, though its log doesn’t say which run switched it on (rule 10)', async () => {
     const threadId = await ready();
     engine.observations(200);
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     for (const entry of main.copies.get(session().project.id)?.log ?? []) if (entry.type === 'run') delete entry.smallSample;
     await crashAndRestore();
     expect(session().log.some((e) => e.type === 'run' && e.smallSample)).toBe(false);
     expect(threadOf(session().project, threadId).smallSample).toBe(true);
   });
 
+  it('a run chosen again on a panel, whose own write failed, restores after a crash as asked for there (P2.2)', async () => {
+    const threadId = await ready();
+    const model = draftOf(spec(['educ']));
+    await store.actions.estimate(threadId, model);
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    const panel = { unit: 'exper', time: null };
+    await store.actions.setPanel(file, panel);
+    main.writesFail(new Error('disk full'));
+    await store.actions.estimate(threadId, model);
+    main.writesFail(null);
+    expect(main.copies.get(session().project.id)?.project.runs[0]?.panel).toBeNull();
+    await crashAndRestore();
+    expect(session().project.runs.map((r) => r.panel)).toEqual([panel, null]);
+  });
+
   it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const row = await store.actions.estimateAlternative(threadId, a, { ...spec(['educ']), se: 'HC0' }, true);
     if (!row) throw new Error('no row');
@@ -2181,7 +3030,7 @@ describe('log first', () => {
 
   it('a lock restored from the log after a crash has its Result and Robustness steps, and the route reaches them (4.2)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     main.writesFail(new Error('disk full'));
     await store.actions.lock(threadId, a, []);
     main.writesFail(null);
@@ -2190,9 +3039,23 @@ describe('log first', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'robustness' });
   });
 
+  it('a lock taken off again, neither saved, restores after a crash unlocked and adds no step (4.2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    const { reached } = threadOf(session().project, threadId);
+    main.writesFail(new Error('disk full'));
+    await store.actions.lock(threadId, a, []);
+    await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
+    main.writesFail(null);
+    await crashAndRestore();
+    expect(types(session().log).slice(-3)).toEqual(['lock', 'look', 'unlock']);
+    expect(lockOf(threadId)).toBeNull();
+    expect(threadOf(session().project, threadId).reached).toEqual(reached);
+  });
+
   it('an estimand not locked restores after a crash with the steps it reached and no more', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const { reached } = threadOf(session().project, threadId);
     await crashAndRestore();
     expect(threadOf(session().project, threadId).reached).toEqual(reached);
@@ -2200,7 +3063,7 @@ describe('log first', () => {
 
   it('an unlock whose write failed restores after a crash unlocked, as the log says (rule 2)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === null);
     const unlocking = store.actions.unlock(threadId);
@@ -2217,10 +3080,10 @@ describe('log first', () => {
 
   it('reopens no lock on a run the project lost when every write failed, says so once, and the quit message says the changes are lost (rules 2, 6)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     main.writesFail(new Error('disk full'));
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const b = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
     await store.actions.lock(threadId, b, [], 'exper drives wages');
     expect(store.useFailure()).toBe(UNSAVED);
@@ -2243,30 +3106,35 @@ describe('log first', () => {
     expect(session().warnings).toEqual([warning]);
     await crashAndRestore();
     expect(session().warnings).toEqual([warning]);
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await crashAndRestore();
     expect(session().warnings).toEqual([]);
   });
 
   it('lists the answers on Check saved under a bare name when the project opens, until each is given again (5.6)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
-    await store.actions.setCard(threadId, { card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: 'IQ' } });
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: 'IQ' } }));
     await crashAndRestore();
     const asks = (list: string) => `“${session().project.threads[0]?.estimand.text ?? ''}”: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${list}. Answer them again on Check, then mark each card as reasoned through.`;
     expect(session().warnings).toEqual([asks('the grouping column (south), the proxy column (IQ)')]);
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
+    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
     await crashAndRestore();
     expect(session().warnings).toEqual([asks('the proxy column (IQ)')]);
-    await store.actions.setCard(threadId, { card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: null } });
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: null } }));
     await crashAndRestore();
     expect(session().warnings).toEqual([]);
+    await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.setCard(threadId, () => ({ card: 'fe4-measurement', status: 'reasoned', answers: { recorded: { educ: 'rounded' } } }));
+    await store.actions.setCard(threadId, () => ({ card: 'fe4-bad', status: 'reasoned', answers: { controls: { exper: { channel: 'maybe' } } } }));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([asks('the grouping column in 2SLS.2 (south), how variables were recorded in FE.4 or RE.4 (educ), the questions about controls in FE.4 or RE.4 (exper)')]);
   });
 
   it('counts a lost row the app filled in under a lock only the log has, and no longer once it is unlocked (5.8, 5.11)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     main.writesFail(new Error('disk full'));
     await store.actions.lock(threadId, a, []);
     await store.actions.estimateAlternative(threadId, a, { ...spec(['educ']), se: 'HC2' }, true);
@@ -2311,9 +3179,9 @@ describe('log first', () => {
 
   it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     const before = reading(threadId, [a, b]);
     expect(before).toMatchObject({ label: { kind: 'pre-specified' }, lockedRunId: a, agrees: true });
     await failedLock(threadId, b);
@@ -2324,11 +3192,11 @@ describe('log first', () => {
 
   it('a failed lock with nothing locked before leaves nothing locked, and the next lock reads as if it never happened', async () => {
     const threadId = await ready();
-    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    const x = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'tenure'])))).run.id;
     await store.actions.lock(threadId, x, []);
     await store.actions.unlock(threadId);
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     const before = reading(threadId, [x, a, b]);
     expect(before).toMatchObject({ label: null, lockedRunId: null });
     await failedLock(threadId, b);
@@ -2341,9 +3209,9 @@ describe('log first', () => {
 
   it('a failed lock leaves a relock of the same run queued behind it, the project and the log agreeing (rule 2)', async () => {
     const threadId = await ready();
-    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
-    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
     const release = main.hold('project:appendLog', isLook);
     const first = store.actions.lock(threadId, b, []);
     await vi.waitFor(() => {
@@ -2369,7 +3237,7 @@ describe('log first', () => {
 
   it('a relock after a failed project write logs no second look, and lookedAt stays that look’s time (rules 5, 6)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     main.writesFail(new Error('disk full'));
     await store.actions.lock(threadId, run.id, []);
     main.writesFail(null);
@@ -2386,9 +3254,9 @@ describe('log first', () => {
 
   it('writes each change’s own project, never one holding a later change whose entries aren’t appended yet', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const release = main.hold('project:write', () => true);
-    const carded = store.actions.setCard(threadId, { card: 'ovb', status: 'not-checked', answers: {} });
+    const carded = store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'not-checked', answers: {} }));
     await vi.waitFor(() => {
       expect(main.sent('project:write').some((input) => (input.project as Project).threads[0]?.cards.length === 1)).toBe(true);
     });
@@ -2411,7 +3279,7 @@ describe('quitting', () => {
   it('closes the open project as Close does, writing its file with the session’s log, then lets the app quit (5.11)', async () => {
     const threadId = await ready();
     await store.actions.saveProject(false);
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const { log, path } = session();
     main.emit('app:closeRequested');
     await vi.waitFor(() => {
@@ -2942,7 +3810,7 @@ describe('quitting', () => {
       await store.actions.saveProject(false);
       const { path } = session();
       const release = main.hold('project:write', (input) => (input.project as Project).runs.length > 0);
-      const estimating = store.actions.estimate(threadId, spec(['educ']));
+      const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
       await vi.waitFor(() => {
         expect(main.sent('project:write').some((input) => (input.project as Project).runs.length > 0)).toBe(true);
       });
@@ -3060,7 +3928,7 @@ describe('saving after an autosave failed (5.11)', () => {
   it.each(['a new estimand', 'the question asked on another dataset', 'a new outcome after the first estimate'])('%s whose save fails opens all the same, so nobody makes it twice', async (made) => {
     const threadId = await ready();
     await store.actions.addDataset({ sample: 'wage1' });
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     main.writesFail(new Error('disk full'));
     const making =
       made === 'a new estimand' ? store.actions.newEstimand('Another?', file)
@@ -3091,7 +3959,7 @@ describe('archiving the open project', () => {
   it('closes it as Close does first, every change in its file, then archives it and shows the start screen (4.1)', async () => {
     const threadId = await ready();
     await store.actions.saveProject(false);
-    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const { project, path, log } = session();
     // An edit still on its way to the working copy when Archive is picked.
     const renaming = store.actions.renameProject('Archived mid-edit');
@@ -3430,13 +4298,13 @@ describe('the library and settings', () => {
 });
 
 describe('saving and reopening', () => {
-  it('saves with the script the engine gives, or a note when it can’t, and reopens every run, looked-at runs still shown', async () => {
+  it('saves with the scripts the engine gives, or a note for one it can’t, and reopens every run, looked-at runs still shown', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.saveProject(false);
     expect(main.sent('project:save')).toMatchObject([
-      { as: false, analysis: expect.stringContaining('# Ceteris couldn') as unknown, versions: { pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' } },
+      { as: false, analysis: { python: expect.stringContaining('# Ceteris couldn') as unknown, stata: '* analysis\n' }, versions: { pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' } },
     ]);
     const { project, log, path } = session();
     expect(path).toBe(`/projects/${question}.ctrs`);
@@ -3457,6 +4325,7 @@ describe('saving and reopening', () => {
     await store.actions.saveProject(false);
     await renaming;
     expect(engine.of('exportPython').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
+    expect(engine.of('exportStata').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
   });
 
   it('still saves when the engine’s message spans lines, every line of it a comment, so no text of it runs as Python', async () => {
@@ -3464,14 +4333,23 @@ describe('saving and reopening', () => {
     engine.intercept((type) => type === 'exportPython', () => Promise.reject(new Error('first\r\nsecond\rthird\nprint("ran")')));
     await store.actions.saveProject(false);
     expect(main.sent('project:save')).toMatchObject([
-      { analysis: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n' },
+      { analysis: { python: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', helper: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', stata: '* analysis\n' } },
     ]);
     expect(session().path).toBe(`/projects/${question}.ctrs`);
   });
 
+  it('comments every line of the engine’s message in the do-file’s place, with nothing in it Stata would open a comment, go on to a new line or read a macro for', async () => {
+    await ready();
+    engine.intercept((type) => type === 'exportStata', () => Promise.reject(new Error('a /* b */ c\r\ndisplay "ran" ///\r`x\' ${y}\nerase z')));
+    await store.actions.saveProject(false);
+    expect(main.sent('project:save')).toMatchObject([
+      { analysis: { stata: '* Ceteris couldn\'t write this script: a / * b * / c\n* display "ran" / / /\n* \'x\' $ {y}\n* erase z\n' } },
+    ]);
+  });
+
   it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.saveProject(false);
     const { path } = session();
@@ -3482,6 +4360,7 @@ describe('saving and reopening', () => {
     await store.actions.openProject(path);
     expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
     expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
   });
 
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {
@@ -3492,7 +4371,7 @@ describe('saving and reopening', () => {
     expect(session().project.id).not.toBe(first.project.id);
     expect(session().path).not.toBe(first.path);
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
-    await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
+    await store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'reasoned', answers: {} }));
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
 
@@ -3668,13 +4547,13 @@ describe('saving and reopening', () => {
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
-    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', firstRow: 2, bytes } });
+    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } });
   });
 
   it('rebuilds any pipeline asked for this session once the engine has dropped its frame: the data as loaded and an older preview', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     engine.evicts();
-    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean, terms: [] });
+    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, firstRow: 2, csv: READING.csv, clean, terms: [] });
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const asLoaded = await preview([]);
     const older = await preview([filter(0)]);
@@ -3684,8 +4563,8 @@ describe('saving and reopening', () => {
     await expect(rows(asLoaded, [0])).resolves.toMatchObject({ values: [[asLoaded.pipelineHash]] });
     await expect(rows(older)).resolves.toMatchObject({ values: [[older.pipelineHash]] });
     expect(engine.of('applyPipeline').slice(-2)).toEqual([
-      { dataset: file, firstRow: 2, clean: [], terms: [] },
-      { dataset: file, firstRow: 2, clean: [filter(0)], terms: [] },
+      { dataset: file, firstRow: 2, csv: READING.csv, clean: [], terms: [] },
+      { dataset: file, firstRow: 2, csv: READING.csv, clean: [filter(0)], terms: [] },
     ]);
   });
 
@@ -3694,13 +4573,13 @@ describe('saving and reopening', () => {
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const keys: FrameKey[] = [];
     for (let value = 0; value <= 48; value++) {
-      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean: [filter(value)], terms: [] });
+      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, firstRow: 2, csv: READING.csv, clean: [filter(value)], terms: [] });
       keys.push({ dataset: file, pipeline: pipelineHash, recipes: recipeHash });
     }
     const [oldest, next] = keys;
     if (!oldest || !next) throw new Error('No frames were asked for.');
     await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
-    await expect(restore.pipeline(next)).resolves.toEqual({ firstRow: 2, clean: [filter(1)], terms: [] });
+    await expect(restore.pipeline(next)).resolves.toEqual({ firstRow: 2, csv: READING.csv, clean: [filter(1)], terms: [] });
   });
 });
 
@@ -3774,7 +4653,7 @@ describe('on main’s own project handlers', () => {
     const threadId = await ready();
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(userData, 'first.ctrs') });
     await store.actions.saveProject(false);
-    const run = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const run = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     const { promise, resolve } = Promise.withResolvers<{ canceled: boolean; filePath: string }>();
     dialog.showSaveDialog.mockClear();
     dialog.showSaveDialog.mockReturnValueOnce(promise);
@@ -3791,7 +4670,7 @@ describe('on main’s own project handlers', () => {
 
   it('a model and a test estimated while Save As waits on its dialog are in the new file with their results (5.11)', async () => {
     const { threadId, run, saves, again } = await savingAs();
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const testing = store.actions.runTest(run, { kind: 'reset' });
     await vi.waitFor(() => { expect(engine.of('runTest')).toHaveLength(1); });
     await saves();
@@ -3812,7 +4691,7 @@ describe('on main’s own project handlers', () => {
 
   it('results recorded after a Save As that failed are kept in the project still open', async () => {
     const { threadId, saves } = await savingAs();
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const blocked = path.join(userData, '.again.ctrs.tmp');
     await mkdir(blocked);
     await expect(saves()).rejects.toThrow('couldn’t write again.ctrs');
@@ -3858,7 +4737,7 @@ describe('on main’s own project handlers', () => {
     before = refusing('bytes');
     await expect(store.actions.addDataset({ sample: 'wage1' })).rejects.toThrow('Ceteris couldn’t keep a copy of wage1.csv in the project, so it wasn’t added. Try again: the disk is full');
     before = refusing('results');
-    await expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('Ceteris couldn’t keep this model’s results in the project. Try again: the disk is full');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('Ceteris couldn’t keep this model’s results in the project. Try again: the disk is full');
     expect(session().project).toMatchObject({ datasets: [{ meta: { hash: file } }], runs: [] });
   });
 
@@ -3881,22 +4760,22 @@ describe('on main’s own project handlers', () => {
 
   it('refits the estimand’s earlier runs and runs their tests again under it, so no test predates the rule (5.11, rule 10)', async () => {
     const threadId = await ready();
-    const { run: first } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run: first } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.runTest(first.id, { kind: 'reset' });
     engine.observations(200);
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     underRule((await working())[first.id]);
   });
 
   it('refits the other runs when one refit fails, then reports the failure', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, spec(['educ']));
-    const { run: second } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const { run: second } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.runTest(second.id, { kind: 'reset' });
     const onlyEduc = (payload: Record<string, unknown>) => (payload.spec as ModelSpec).regressors.join() === 'educ';
     engine.intercept((type, payload) => isRefit(type, payload) && onlyEduc(payload), () => Promise.reject(new Error('The engine stopped.')));
     engine.observations(200);
-    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The engine stopped.');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['exper'])))).rejects.toThrow('The engine stopped.');
     underRule((await working())[second.id]);
     // The model is in the project, so it shows, not the earlier one as it was before the rule.
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
@@ -3904,21 +4783,21 @@ describe('on main’s own project handlers', () => {
 
   it('the user’s Stop during the refits ends them all, and the model shows, said to be estimated (rule 10, section 8)', async () => {
     const threadId = await ready();
-    for (const regressors of [['educ'], ['educ', 'exper']]) await store.actions.estimate(threadId, spec(regressors));
+    for (const regressors of [['educ'], ['educ', 'exper']]) await store.actions.estimate(threadId, draftOf(spec(regressors)));
     let refits = 0;
     engine.intercept(isRefit, () => {
       refits += 1;
       return Promise.reject(new EngineError({ kind: 'cancelled', message: 'You stopped this.' }));
     });
     engine.observations(200);
-    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. You stopped this.');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['exper'])))).rejects.toThrow('The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. You stopped this.');
     expect(refits).toBe(1);
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
   it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {
     const threadId = await ready();
-    const { run: first } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run: first } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.runTest(first.id, { kind: 'reset' });
     const saved = path.join(userData, 'returns.ctrs');
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
@@ -3930,7 +4809,7 @@ describe('on main’s own project handlers', () => {
       return promise;
     });
     engine.observations(200);
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await vi.waitFor(() => {
       expect(refitting).toBe(true);
     });
@@ -3944,7 +4823,7 @@ describe('on main’s own project handlers', () => {
   /** A project saved to a file, with a model of enough rows and a test of it, then too few rows for the next. */
   async function beforeTheRule() {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.runTest(run.id, { kind: 'reset' });
     const saved = path.join(userData, 'returns.ctrs');
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
@@ -3961,7 +4840,7 @@ describe('on main’s own project handlers', () => {
     const { threadId, first, saved } = await beforeTheRule();
     store.actions.showRun(threadId, first);
     writesFail();
-    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run, view } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     expect(store.shownRun(threadId)?.id).toBe(run.id);
     expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
     expect(store.useFailure()).toBe('Ceteris couldn’t save the project: the disk is full. Your change is still here, and Ceteris tries again with your next change and when the project closes.');
@@ -3977,7 +4856,7 @@ describe('on main’s own project handlers', () => {
     const { promise, resolve } = Promise.withResolvers<undefined>();
     const held = vi.fn(() => promise);
     before = (channel, input) => (isRun(channel, input) ? held() : Promise.resolve());
-    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await vi.waitFor(() => { expect(held).toHaveBeenCalled(); });
     const closing = store.actions.closeProject();
     resolve(undefined);
@@ -3986,22 +4865,24 @@ describe('on main’s own project handlers', () => {
     underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 
+  /** The app crashed, and the next one opens the file. */
+  async function crash(saved: string) {
+    vi.resetModules();
+    store = await import('./index');
+    const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
+    vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
+    await store.actions.openProject(saved);
+  }
+
   it('a crash before the rule is saved reopens with it from the log, shows every model under it, and saves no test from before it (5.11, rule 10)', async () => {
     const { threadId, first, saved } = await beforeTheRule();
     writesFail();
     engine.intercept(isRefit, () => Promise.reject(new Error('The engine stopped.')));
-    await expect(store.actions.estimate(threadId, spec(['educ', 'exper']))).rejects.toThrow('The engine stopped.');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow('The engine stopped.');
     before = () => Promise.resolve();
     engine.intercept(() => false, () => Promise.resolve());
 
-    const reopen = async () => {
-      vi.resetModules();
-      store = await import('./index');
-      const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
-      vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
-      await store.actions.openProject(saved);
-    };
-    await reopen();
+    await crash(saved);
     expect(threadOf(session().project, threadId).smallSample).toBe(true);
     // Saved at once, with nothing fitted: the stale entry stays out, and the recipe has the rule.
     await store.actions.saveProject(false);
@@ -4009,6 +4890,24 @@ describe('on main’s own project handlers', () => {
     expect((JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['recipe.json'])) as Project).threads[0]?.smallSample).toBe(true);
     expect((await store.actions.runView(first)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
     await store.actions.closeProject();
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
+  });
+
+  it.each<[string, Pick<ModelSpec, 'estimator'>]>([
+    ['fixed effects', { estimator: { kind: 'fe', unit: 'exper' } }],
+    ['random effects', { estimator: { kind: 're', unit: 'exper' } }],
+    ['2SLS', { estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] } }],
+  ])('a %s model on a declared panel switches the rule on though its save fails, for every model, and for good after a crash (P2.2, P2.3, rule 10)', async (_, by) => {
+    const { threadId, first, saved } = await beforeTheRule();
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    writesFail();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], ...by, se: 'cluster', clusterBy: 'exper' }));
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    before = () => Promise.resolve();
+    await crash(saved);
+    expect(session().project.datasets[0]?.panel).toEqual({ unit: 'exper', time: null });
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    await store.actions.saveProject(false);
     underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 });

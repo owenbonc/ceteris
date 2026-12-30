@@ -1,9 +1,11 @@
 """Least squares and its tests in exact rational arithmetic, and the designs they judge the engine's by. A float is an
-exact rational, so the reference sees the very numbers the engine does and has no rounding of its own."""
+exact rational, so the reference sees the very numbers the engine does and has no rounding of its own. For
+a panel model it sees the data before the transform, and the share of its unit's average each row keeps, so the
+transform is judged with the fit; the variance components that share comes from are judged in test_panel.py."""
 
 from collections.abc import Iterator
 from fractions import Fraction
-from functools import cache
+from functools import cache, partial
 from math import lcm
 from typing import NamedTuple
 
@@ -21,11 +23,18 @@ class Design(NamedTuple):
     restrictions: np.ndarray  # on the constant's coefficient, then each regressor's
     values: np.ndarray
     spread: float  # the outcome's SD over the smallest residual SD a tested effect rests on
+    keep: np.ndarray | None = None  # a panel model's, by the units in groups: 0 under fixed effects
+    few: bool = False  # the tested effects are as many as the clusters whose rows alone identify them, or more
+    clusters: np.ndarray | None = None  # what a panel model's SEs are clustered by when it isn't the unit
 
     @property
     def condition(self) -> float:
-        """The condition number of the regressors, centered and scaled."""
+        """The condition number of what the model fits: the regressors, net of the constant and scaled."""
         centered = self.x - self.x.mean(axis=0)
+        if self.keep is not None:
+            centered = transformed(centered, self.groups, self.keep)
+            if self.keep.any():
+                centered = centered - np.outer(self.keep, self.keep @ centered / (self.keep @ self.keep))
         return np.linalg.cond(centered / np.linalg.norm(centered, axis=0))
 
     @property
@@ -38,11 +47,22 @@ def framed(design: Design) -> tuple[pd.DataFrame, list[str]]:
     return pd.DataFrame(design.x, columns=regressors).assign(y=design.y, firm=design.groups), regressors
 
 
+def transformed(columns: np.ndarray, units: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    """What a panel model fits, in the columns' own arithmetic."""
+    average = np.empty_like(columns)
+    for unit in np.unique(units):
+        average[units == unit] = columns[units == unit].sum(axis=0) / int((units == unit).sum())
+    return columns - average + keep[:, None] * average
+
+
+def _exactly(values: np.ndarray) -> np.ndarray:
+    return np.array([Fraction(float(v)) for v in values.flat], dtype=object).reshape(values.shape)
+
+
 def _integers(columns: np.ndarray) -> tuple[np.ndarray, list[int]]:
-    """Each column times the smallest power of two that makes it whole, and those powers."""
-    parts = [[Fraction(float(v)) for v in column] for column in columns.T]
-    scales = [max(v.denominator for v in column) for column in parts]
-    whole = [[int(v * scale) for v in column] for column, scale in zip(parts, scales, strict=True)]
+    """Each column of fractions times the smallest number that makes it whole, and those numbers."""
+    scales = [lcm(*(v.denominator for v in column)) for column in columns.T]
+    whole = [[int(v * scale) for v in column] for column, scale in zip(columns.T, scales, strict=True)]
     return np.array(whole, dtype=object).T, scales
 
 
@@ -73,15 +93,97 @@ def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
     return 1 - (int(y @ y) - b[:, 0] @ (x.T @ y)) / total if total else None
 
 
+def _ssr(y: np.ndarray, x: np.ndarray) -> Fraction:
+    """The residual sum of squares of fractions y on x, whose columns are independent."""
+    _, b = _solve(x.T @ x, (x.T @ y)[:, None])
+    residuals = y - x @ b[:, 0]
+    return residuals @ residuals
+
+
+def components(design: Design) -> tuple[float, float]:
+    """The variances of a panel design's row errors and of its units' own, as xtreg, re takes them by default. Every
+    regressor changes within the units, and between them."""
+    y, x = _exactly(design.y), _exactly(design.x)
+    counts = np.bincount(design.groups)
+    none = _exactly(np.zeros(len(y)))
+    row = _ssr(transformed(y[:, None], design.groups, none)[:, 0], transformed(x, design.groups, none))
+    row /= len(y) - len(counts) - x.shape[1]
+    averages = np.array(
+        [
+            [1, *(columns[design.groups == unit].sum() / int(count) for columns in (*x.T, y))]
+            for unit, count in enumerate(counts)
+        ],
+        dtype=object,
+    )
+    between = _ssr(averages[:, -1], averages[:, :-1]) / (len(counts) - x.shape[1] - 1)
+    return float(row), float(max(0, between - row * sum(Fraction(1, int(count)) for count in counts) / len(counts)))
+
+
+def _independent(x: np.ndarray) -> int:
+    """The rank of whole numbers or fractions."""
+    m, rank = [[Fraction(v) for v in row] for row in x], 0
+    for column in range(x.shape[1]):
+        lead = next((i for i in range(rank, len(m)) if m[i][column]), None)
+        if lead is None:
+            continue
+        m[rank], m[lead] = m[lead], m[rank]
+        for i in range(rank + 1, len(m)):
+            share = m[i][column] / m[rank][column]
+            m[i] = [v - share * w for v, w in zip(m[i], m[rank], strict=True)]
+        rank += 1
+    return rank
+
+
+def decided_by_one(design: Design) -> list[bool]:
+    """Whether some one cluster's rows alone identify each regressor's coefficient: without them it is a combination of
+    the others, the constant or the unit effects included."""
+    x = _exactly(np.column_stack([np.ones(len(design.y)), design.x]))
+    if design.keep is not None and not design.keep.any():
+        x = transformed(x, design.groups, _exactly(design.keep))[:, 1:]
+    slopes = range(x.shape[1] - design.x.shape[1], x.shape[1])
+    others = [x[design.groups != g] for g in np.unique(design.groups)]
+    ranks = [_independent(rows) for rows in others]
+    return [
+        any(_independent(np.delete(rows, j, axis=1)) == rank for rows, rank in zip(others, ranks, strict=True))
+        for j in slopes
+    ]
+
+
+def sparse_panel(seed: int, kind: str) -> Design:
+    """8 to 12 units over 3 to 5 periods, whose regressors are 0 but in a unit or two, a dummy or small whole numbers
+    there, beside one that varies everywhere."""
+    rng = np.random.default_rng(seed)
+    count, periods = int(rng.integers(8, 13)), int(rng.integers(3, 6))
+    units = np.repeat(np.arange(count), periods)
+    x = [rng.integers(-3, 4, len(units))]
+    for _ in range(int(rng.integers(1, 5))):
+        there = np.isin(units, rng.choice(count, int(rng.integers(1, 3)), replace=False))
+        x.append(np.where(there, rng.integers(0, int(rng.integers(2, 5)), len(units)), 0))
+    x = np.column_stack(x).astype(float)
+    if rng.random() < 0.5:
+        # The same model with the terms mixed, so that no column shows whose rows it rests on.
+        x = x @ (np.eye(x.shape[1]) + np.triu(rng.integers(0, 2, (x.shape[1],) * 2), 1))
+    y = x.sum(axis=1) + rng.normal(size=len(units))
+    keep = {"ols": None, "fe": np.zeros(len(units)), "re": np.full(len(units), 0.5)}[kind]
+    return Design("sparse", y, x, units, np.eye(x.shape[1] + 1)[1:], np.zeros(x.shape[1]), 1.0, keep)
+
+
 class Exact:
     """A design's exact fit, whose Wald F under each SE type f gives, and estimates and variances each restriction's
     own."""
 
     def __init__(self, design: Design) -> None:
-        # Whole numbers throughout: the constant's column and every power of two divide out of the F. The restrictions'
-        # numbers are the decimals a user types, and the data's the doubles they are held as.
-        x, scales = _integers(np.column_stack([np.ones(len(design.y)), design.x]))
-        y, (unit,) = _integers(design.y[:, None])
+        x, y = _exactly(np.column_stack([np.ones(len(design.y)), design.x])), _exactly(design.y[:, None])
+        absorbed = 0
+        if design.keep is not None:
+            keep = _exactly(design.keep)
+            x, y = transformed(x, design.groups, keep), transformed(y, design.groups, keep)
+            if not design.keep.any():
+                x[:, 0], absorbed = Fraction(1), len(np.unique(design.groups)) - 1
+        # Whole numbers throughout: each column's scale divides out of the F. The restrictions' numbers are the
+        # decimals a user types, and the data's the doubles they are held as.
+        x, scales = _integers(x)
+        y, (unit,) = _integers(y)
         rows = [
             [*(Fraction(str(v)) * s for v, s in zip(row, scales, strict=True)), Fraction(str(value)) * unit]
             for row, value in zip(design.restrictions, design.values, strict=True)
@@ -93,9 +195,11 @@ class Exact:
         self.det = int(determinant)
         assert self.det, "the design is exactly collinear"
         adjugate = np.array([[int(v * self.det) for v in row] for row in inverse], dtype=object)
-        self.groups, self.x, self.y, self.inverse = design.groups, x, y[:, 0], inverse
+        self.groups = design.groups if design.clusters is None else design.clusters
+        self.x, self.y, self.inverse = x, y[:, 0], inverse
         self.units = np.array([Fraction(unit * scale) for scale in whole], dtype=object)
         self.n, self.k, self.q = *x.shape, len(r)
+        self.left = self.n - self.k - absorbed  # the error variance's degrees of freedom
         b = adjugate @ (x.T @ y)
         # Each below is its value times det.
         self.gap = r @ b[:, 0] - target * self.det
@@ -108,7 +212,7 @@ class Exact:
         """The restrictions' covariance; None when a row's leverage is 1, where HC2 and HC3 divide zero by zero."""
         n, k, det = self.n, self.k, self.det
         if se == "classical":
-            return self.middle * Fraction(self.residuals @ self.residuals, (n - k) * det**3)
+            return self.middle * Fraction(self.residuals @ self.residuals, self.left * det**3)
         scores = self.residuals[:, None] * self.weights
         scale = Fraction(1, det**4)
         if se == "cluster":
@@ -359,13 +463,14 @@ def _events(rng: np.random.Generator) -> Design:
     F under clustered SEs."""
     clusters, periods = rng.integers(8, 12), rng.integers(4, 6)
     cluster, period = np.repeat(np.arange(clusters), periods), np.tile(np.arange(periods), clusters)
-    dummies, treated = rng.integers(1, 5), cluster < rng.integers(2, 5)
+    dummies, count = rng.integers(1, 5), rng.integers(2, 5)
+    treated = cluster < count
     x = np.column_stack([(treated & (period == p)) * 1.0 for p in range(dummies)])
     if rng.random() < 0.5:
         x = np.column_stack([x, rng.normal(size=len(cluster))])
     y = rng.normal(size=clusters)[cluster] + rng.normal(size=len(cluster))
     r, values = _tested(rng, x, np.arange(dummies), np.zeros(x.shape[1]))
-    return Design("same clusters", y, x, cluster, r, values, 1.0)
+    return Design("same clusters", y, x, cluster, r, values, 1.0, few=dummies >= count)
 
 
 def _leverage(rng: np.random.Generator) -> Design:
@@ -379,12 +484,134 @@ def _leverage(rng: np.random.Generator) -> Design:
     return _regress(rng, "leverage", x, 1, 0)
 
 
+def _panel(
+    rng: np.random.Generator,
+    kind: str,
+    family: str,
+    units: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    b: np.ndarray,
+    smallest: float,
+    *,
+    every: int | None = None,
+    few: bool = False,
+) -> Design:
+    """y on x by fixed (fe) or random effects (re), whose units' own variance is 1e-2 to 1e8 times the rows'.
+    smallest: the least residual SD a tested effect rests on. every: test the first so many slopes, not some."""
+    keep = np.zeros(len(y))
+    if kind == "re":
+        keep = np.sqrt(1 / (1 + np.bincount(units)[units] * 10.0 ** rng.uniform(-2, 8)))
+    k = x.shape[1]
+    slopes = _pick(rng, k, rng.integers(1, k + 1)) if every is None else np.arange(every)
+    r, values = _tested(rng, x, slopes, b)
+    changes = transformed((y - y.mean())[:, None], units, keep)
+    return Design(f"{kind} {family}", y, x, units, r, values, float(changes.std() / smallest), keep, few)
+
+
+def _uneven(rng: np.random.Generator, units: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's unit and period, the units having 1 to 6 rows."""
+    rows = np.append(rng.integers(1, 7, units - 2), [4, 5])
+    return np.repeat(np.arange(units), rows), np.concatenate([np.arange(count) for count in rows])
+
+
+def _moving(rng: np.random.Generator, units: np.ndarray, k: int) -> np.ndarray:
+    """Regressors whose differences between units are up to 1e4 times their changes within one."""
+    between = rng.normal(size=(units.max() + 1, k)) * 10.0 ** rng.uniform(-1, 4, k)
+    return between[units] + rng.normal(size=(len(units), k))
+
+
+def _outcome(rng: np.random.Generator, units: np.ndarray, explained: np.ndarray, noise: float) -> np.ndarray:
+    """explained plus errors, a level up to 1e6 and unit effects up to 1e4 times the errors."""
+    effects = rng.normal(size=units.max() + 1) * noise * 10.0 ** rng.uniform(-1, 4)
+    return 10.0 ** rng.uniform(0, 6) + effects[units] + explained + noise * rng.normal(size=len(units))
+
+
+def _panel_scales(rng: np.random.Generator, kind: str) -> Design:
+    units, _ = _uneven(rng, rng.integers(9, 15))
+    k = rng.integers(1, 5)
+    scales = 10.0 ** rng.uniform(-9, 9, k)
+    x, b = _moving(rng, units, k) * scales, rng.normal(size=k) / scales
+    return _panel(rng, kind, "scales", units, x, _outcome(rng, units, x @ b, 1), b, 1)
+
+
+def _panel_collinear(rng: np.random.Generator, kind: str) -> Design:
+    units, _ = _uneven(rng, rng.integers(9, 15))
+    k, noise = rng.integers(2, 5), 10.0 ** rng.uniform(-3, 1)
+    x, b = _moving(rng, units, k), rng.normal(size=k)
+    x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-12, 0) * rng.normal(size=len(units))
+    return _panel(rng, kind, "collinear", units, x, _outcome(rng, units, x @ b, noise), b, noise)
+
+
+def _panel_years(rng: np.random.Generator, kind: str) -> Design:
+    units, period = _uneven(rng, rng.integers(9, 15))
+    year = (rng.integers(1960, 2015) + rng.integers(0, 10, units.max() + 1)[units] + period).astype(float)
+    x = np.column_stack([year, year**2, year**3][: rng.integers(2, 4)])
+    middle = (year - year.mean()) / year.std()
+    return _panel(rng, kind, "years", units, x, _outcome(rng, units, middle, 1), np.zeros(x.shape[1]), 1)
+
+
+def _late(rng: np.random.Generator, kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each row's unit and group, and dummies by group for each unit's last row or, as only random effects can hold, for
+    every group but the first."""
+    cells = rng.integers(2, 5)
+    units = np.repeat(np.arange(4 * cells), rng.integers(2, 6, 4 * cells))
+    group = units % cells
+    if kind == "re" and rng.random() < 0.5:
+        return units, group, (group[:, None] == np.arange(1, cells)) * 1.0
+    late = np.append(units[1:] != units[:-1], True)
+    return units, group, ((group[:, None] == np.arange(cells)) & late[:, None]) * 1.0
+
+
+def _panel_groups(rng: np.random.Generator, kind: str) -> Design:
+    """Groups of units whose SDs differ by up to 1e10, some of one fixed outcome."""
+    units, group, x = _late(rng, kind)
+    cells = group.max() + 1
+    sds = 10.0 ** rng.uniform(0, rng.uniform(0, 10), cells)
+    if rng.random() < 0.5:
+        sds[rng.permutation(cells)[: rng.integers(1, cells)]] = 0
+    y = rng.normal(20, 4, cells).round(1)[group] + sds[group] * rng.normal(size=len(group))
+    return _panel(rng, kind, "groups", units, x, y, np.zeros(x.shape[1]), sds[sds > 0].min())
+
+
+def _panel_zero_one(rng: np.random.Generator, kind: str) -> Design:
+    units, group, x = _late(rng, kind)
+    share = rng.choice([0, 0.4, 1], group.max() + 1)
+    y = (rng.random(len(group)) < share[group]) * 1.0
+    y[0], y[1] = 0, 1
+    return _panel(rng, kind, "0/1 outcome", units, x, y, np.zeros(x.shape[1]), 0.1)
+
+
+def _panel_events(rng: np.random.Generator, kind: str) -> Design:
+    """Dummies for periods of the same few units, beside a regressor that varies in every unit."""
+    count, periods = rng.integers(8, 12), rng.integers(5, 7)
+    units, period = np.repeat(np.arange(count), periods), np.tile(np.arange(periods), count)
+    dummies, treated = rng.integers(1, 5), rng.integers(2, 5)
+    kept = (units <= treated) | (rng.random(len(units)) < 0.8)
+    # Coded without a gap, as the engine codes units: a unit may have lost every row.
+    units, period = np.unique(units[kept], return_inverse=True)[1], period[kept]
+    x = np.column_stack([*((units < treated) & (period == p) for p in range(dummies)), rng.normal(size=len(units))])
+    y = _outcome(rng, units, np.zeros(len(units)), 1)
+    b = np.zeros(dummies + 1)
+    return _panel(rng, kind, "same units", units, x, y, b, 1, every=dummies, few=dummies >= treated)
+
+
 FAMILIES = [_scales, _collinear, _years, _fixed, _zero_one, _spreads, _both, _events, _leverage, _base_fixed]
+PANEL_FAMILIES = [_panel_scales, _panel_collinear, _panel_years, _panel_groups, _panel_zero_one, _panel_events]
 
 
 def designs(each: int) -> Iterator[Design]:
-    """each designs of every family, the same ones in every run."""
+    """each designs of every family of OLS, the same ones in every run."""
     for number, family in enumerate(FAMILIES):
+        rng = np.random.default_rng(number)
+        for _ in range(each):
+            yield family(rng)
+
+
+def panel_designs(each: int) -> Iterator[Design]:
+    """each designs of every panel family under each estimator, the same ones in every run."""
+    panels = [partial(family, kind=kind) for family in PANEL_FAMILIES for kind in ("fe", "re")]
+    for number, family in enumerate(panels, 9):
         rng = np.random.default_rng(number)
         for _ in range(each):
             yield family(rng)
@@ -658,6 +885,24 @@ def mixed_designs(each: int) -> Iterator[Design]:
         fitted = np.array([float(f"{value:.15g}") for value in fitted])
         values = [np.zeros(len(weights)), rng.integers(-3, 4, len(weights)) * 1.0, fitted][rng.integers(0, 3)]
         yield design._replace(restrictions=weights, values=values)
+
+
+def mixed_panels(each: int, kind: str) -> Iterator[Design]:
+    """As mixed_designs, on panels: two or three restrictions that weigh together regressors whose SDs are up to 1e18
+    apart. What random effects keeps of a unit's average is the engine's to say, so every row's is left at 0."""
+    rng = np.random.default_rng(14)
+    for _ in range(each):
+        units, _ = _uneven(rng, rng.integers(9, 15))
+        k = rng.integers(2, 5)
+        moving = _moving(rng, units, k)
+        weights = rng.integers(-3, 4, (rng.integers(2, min(k, 3) + 1), k + 1)) * 1.0
+        weights[:, 0] = 0
+        if np.linalg.matrix_rank(weights) < len(weights):
+            continue
+        x = moving * 10.0 ** rng.choice([rng.uniform(-9, 9, k), rng.choice([-9, 9], k)])
+        y = _outcome(rng, units, moving @ rng.normal(size=k), 1)
+        values = rng.integers(-3, 4, len(weights)) * float(rng.integers(0, 2))
+        yield Design(kind, y, x, units, weights, values, 1.0, np.zeros(len(y)))
 
 
 def decimal_designs(each: int) -> Iterator[tuple[Design, int]]:

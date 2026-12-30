@@ -1,10 +1,10 @@
 // Bad controls asks once per variable (5.6), and what the cards store reads back for Robustness.
 import type { CardState, CleanBlock, ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { answersAbout, settled, unmatchedAnswers, withAnswers } from './answers';
+import { answersAbout, settled, unmatchedIn, withAnswers } from './answers';
 import { controlRows, pairReason } from './controls';
+import { cardName, debatableControls, groupingColumn, unmatchedGrouping } from './index';
 import { reasonedStatus } from './cards';
-import { CARDS, debatableControls, groupingColumn, unmatchedGrouping } from './index';
 
 const columns = ['wage', 'lwage', 'educ', 'exper', 'tenure', 'female', 'married'].map((name) => ({ name, kind: 'numeric' as const }));
 const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenyears' } }];
@@ -28,6 +28,7 @@ const recipes: TermRecipe[] = [
 ];
 const loaded: Record<string, ColumnRecipe> = { lwage: { kind: 'log', inputs: ['wage'], params: {} }, tenuresq: { kind: 'power', inputs: ['tenyears'], params: { power: 2 } } };
 const frame = { columns, clean, recipes, loaded };
+const unmatchedAnswers = (cards: CardState[]) => cards.flatMap(({ card }) => unmatchedIn(cards, card) ?? []);
 
 const about = { column: 'tenure' };
 
@@ -40,6 +41,15 @@ describe('Bad controls: one row per variable', () => {
       { key: 'lwage', ref: { column: 'wage' }, about: { column: 'wage' }, terms: ['lwage'] },
       { key: 'marrmale', ref: { term: 'mar' }, about: { term: 'mar' }, terms: ['marrmale', 'marrfem'] },
     ]);
+  });
+
+  test.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a control named %s is a row of its own, and a loaded square of it rides with it', (name) => {
+    const named = { ...frame, columns: [...columns, { name, kind: 'numeric' as const }], loaded: {} };
+    expect(controlRows([name, 'exper'], named).map((row) => row.terms)).toEqual([[name], ['exper']]);
+    expect(pairReason(name, 'exper', [], {})).toBe('');
+    const square = Object.fromEntries<ColumnRecipe>([[name, { kind: 'power', inputs: ['exper'], params: { power: 2 } }]]);
+    expect(controlRows(['exper', name], { ...named, loaded: square }).map((row) => row.terms)).toEqual([['exper', name]]);
+    expect(pairReason('exper', name, [], square)).toBe('a variable and its square');
   });
 
   test("a term the frame can't name stays a row of its own, with no ref", () => {
@@ -65,19 +75,28 @@ describe('what the cards store, read for other steps', () => {
   const card = (id: string, answers: Record<string, unknown>): CardState => ({ card: id, status: 'cant-test', answers });
 
   test('the controls marked debatable, as variable refs, and only well-formed ones', () => {
-    expect(debatableControls([])).toEqual([]);
-    expect(debatableControls([card('mlr4-bad', { debatable: [{ column: 'tenure' }, { term: 'mar' }] })])).toEqual([{ column: 'tenure' }, { term: 'mar' }]);
-    expect(debatableControls([card('mlr4-bad', { debatable: 'tenure' })])).toEqual([]);
+    expect(debatableControls([], 'ols')).toEqual([]);
+    expect(debatableControls([card('mlr4-bad', { debatable: [{ column: 'tenure' }, { term: 'mar' }] })], 'ols')).toEqual([{ column: 'tenure' }, { term: 'mar' }]);
+    expect(debatableControls([card('mlr4-bad', { debatable: 'tenure' })], 'ols')).toEqual([]);
+  });
+
+  test('fixed and random effects read their own card’s marks', () => {
+    const cards = [card('mlr4-bad', { debatable: [{ column: 'tenure' }] }), card('fe4-bad', { debatable: [{ column: 'hours' }] })];
+    expect(debatableControls(cards, 'ols')).toEqual([{ column: 'tenure' }]);
+    for (const kind of ['fe', 're'] as const) expect(debatableControls(cards, kind)).toEqual([{ column: 'hours' }]);
   });
 
   test('the grouping column the MLR.2 card names, under its name after the Renames, or null', () => {
-    const grouped = (groups: unknown) => groupingColumn([card('mlr2', { groups })], clean);
-    expect(groupingColumn([], clean)).toBeNull();
+    const grouped = (groups: unknown) => groupingColumn([card('mlr2', { groups })], 'ols', clean);
+    expect(groupingColumn([], 'ols', clean)).toBeNull();
     expect(grouped({ column: 'female' })).toBe('female');
     expect(grouped({ column: 'tenure' })).toBe('tenyears');
     expect(grouped(null)).toBeNull();
     // A bare name is no column: it may be another's since.
     expect(grouped('female')).toBeNull();
+    // 2SLS reads its own card.
+    const both = [card('mlr2', { groups: { column: 'female' } }), card('iv2', { groups: { column: 'tenure' } })];
+    expect([groupingColumn(both, 'ols', clean), groupingColumn(both, '2sls', clean), groupingColumn(both.slice(0, 1), '2sls', clean)]).toEqual(['female', 'tenyears', null]);
   });
 
   test('answers about a variable are found and replaced by its ref, the others kept', () => {
@@ -97,14 +116,14 @@ describe('what the cards store, read for other steps', () => {
       card('mlr4-bad', { controls: { tenure: { channel: 'maybe' } }, debatable: [about] }),
     ];
     expect(unmatchedAnswers(byName)).toEqual(['the grouping column (south)', 'the proxy column (IQ)', 'how variables were recorded (educ, wage)', 'the questions about controls (tenure)']);
-    expect(unmatchedGrouping(byName)).toMatch(/^The grouping column was saved only as the name south, .* Robustness adds no row for it\./);
+    expect(unmatchedGrouping(byName, 'ols')).toMatch(/^The grouping column was saved only as the name south, .* Robustness adds no row for it\./);
     const byRef = [
       card('mlr2', { groups: { column: 'south' } }),
       card('mlr4-proxy', { proxy: null }),
       card('mlr4-measurement', { recorded: [{ variable: about, how: 'rounded' }] }),
       card('mlr4-bad', { controls: [{ variable: about, channel: 'no' }] }),
     ];
-    for (const cards of [byRef, [], [card('mlr2', { groups: null })]]) expect([unmatchedAnswers(cards), unmatchedGrouping(cards)]).toEqual([[], null]);
+    for (const cards of [byRef, [], [card('mlr2', { groups: null })]]) expect([unmatchedAnswers(cards), unmatchedGrouping(cards, 'ols')]).toEqual([[], null]);
   });
 
   test('the names that can’t be matched stay asked about as others are answered, until the card is marked again', () => {
@@ -132,6 +151,6 @@ describe('what the cards store, read for other steps', () => {
   });
 
   test("the cards' ids and names, for the report", () => {
-    expect(CARDS.mlr4.name).toBe('MLR.4 Zero conditional mean');
+    expect(['mlr4', 'fe4', 'hausman', 'other'].map(cardName)).toEqual(['MLR.4 Zero conditional mean', 'FE.4 Strict exogeneity', 'Fixed or random effects', 'other']);
   });
 });

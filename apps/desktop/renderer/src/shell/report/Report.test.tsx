@@ -4,11 +4,13 @@
 // comparing, promoting and naming runs (criterion 15).
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type HelperRequest, type ModelSpec, type Project, type TermRecipe, type Thread } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { EngineFailure } from '@ceteris/engine-bridge';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { dateAndTime, formatP, formatR2, formatStat, formatValue } from '../../ui/format';
+import { expectOff } from '../../ui/tips.testing';
 
 const hash = 'a'.repeat(64);
 const other = 'e'.repeat(64);
@@ -42,21 +44,39 @@ const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, nu
 const ALONE = 0.0000321;
 
 let small = false;
+// The Hausman test's textbook statistic (P2.2).
+let textbook: object = {};
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
-let packaged: { projectId: string; report: string; analysis: string }[] = [];
+let packaged: { projectId: string; report: string; analysis: { python: string; helper: string; stata: string } }[] = [];
 let tested: unknown[] = [];
+// The tests of every run each script was asked for with.
+let exported: unknown[] = [];
 // While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
 let refused: EngineFailure | null = null;
+// Why the engine can't read the declared panel.
+let unreadable: EngineFailure | null = null;
 // Why the data can't give educ's SE under an SE type (section 8).
 let noSe: Partial<Record<string, string>> = {};
 // The same for the HC3 column beside each in a small-sample estimand.
 let noHc3: Partial<Record<string, string>> = {};
+// What a 2SLS model's first stage holds in place of its usual answer.
+let first: object = {};
+let reduced: object = {};
+// The regressors that never change within a unit, which fixed effects can't hold.
+let neverChange: string[] = [];
 // While true, educ's estimate is exactly 0 in every model.
 let zero = false;
+// The units or clusters the engine counts under clustered SEs, and how many identify a test's 0/1 terms.
+let clusters = 545;
+let identifyingUnits: number | null = null;
+// The rows a cluster column's missing values cost, by column.
+let lostRows: Record<string, number> = {};
+// While true, a joint test's statistic and reading follow the SE type, as the engine's do, and HC3 is beside it and F in a small-sample estimand.
+let bySe = false;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
 let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
 // While set, the engine's answer to a helper in place of the fake's own.
@@ -92,46 +112,75 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const own = clustered ? CLUSTERED : SE_ROWS[spec.se];
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
+      const hc3 = payload.smallSample === true && spec.estimator.kind === 'ols';
       const coefs = [...spec.regressors, 'const'].map((term) => {
-        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(payload.smallSample === true && { hc3: small3 ? { unavailable: small3 } : HC3 }) };
+        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(hc3 && { hc3: small3 ? { unavailable: small3 } : HC3 }) };
         const ownSignificant = term !== 'educ' || (own?.significant ?? true);
         // HC3 leads the conclusion only in a small-sample estimand (rule 10).
-        const significant = payload.smallSample === true || ownSignificant;
+        const significant = hc3 || ownSignificant;
         return {
           ...(term === 'educ'
             ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
             : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
           ownSignificant,
-          ...(!(payload.smallSample === true && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
-          ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : { ...HC3, p: k === 1 ? ALONE : HC3.p } }),
+          ...(!(hc3 && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
+          ...(hc3 && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : { ...HC3, p: k === 1 ? ALONE : HC3.p } }),
         };
       });
+      const { kind } = spec.estimator;
+      if (kind === '2sls') {
+        const { instruments, endogenous } = spec.estimator as { instruments: string[]; endogenous: string };
+        // As the engine gives them: the equation's other regressors first, then the instruments.
+        const on = (estimate: number) => ({
+          coefs: ['const', ...spec.regressors.filter((r) => r !== endogenous), ...instruments].map((term, i) => ({ term, estimate: estimate + i / 1000, se: 0.0361, classicalSe: 0.0352, t: 7.42, p: 0.0002, ci: [0.1971, 0.3391], ownSignificant: true, conclusion: { significant: true, borderline: false } })),
+          f: { stat: 49.5312, p: 0.00001, df: [instruments.length, 520], classical: { statistic: 55.4, df: [instruments.length, 520], p: 0.00001 } },
+        });
+        const second = on(0.7171);
+        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.207643, weak: false, ...first }, reducedForm: { ...second, f: { ...second.f, stat: 81.8123, p: 0.0777 }, ...reduced } };
+      }
       return {
+        estimator: kind,
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0 } }),
         n: small ? 200 : 526 - k,
         df: clustered ? 59 : 520,
-        rowsLost: {},
+        rowsLost: spec.se === 'cluster' ? Object.fromEntries(Object.entries(lostRows).filter(([column]) => column === spec.clusterBy)) : {},
         coefs,
         binary: spec.regressors.filter((r) => r === 'female'),
         ...(gap && { gap }),
         r2: s.r2,
-        adjR2: s.r2 - 0.001,
-        f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
+        ...(kind === 'ols' && { adjR2: s.r2 - 0.001 }),
+        f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }), ...(bySe && hc3 && { hc3: { statistic: 57.57, df: [k, 520], p: 0.00001 }, classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
         seType: spec.se,
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
     case 'builtFromFocus':
       return { built: [], releasable: [] };
+    case 'panelShape':
+      return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: 0, rows: [] }, noTime: { count: 0, rows: [] } } };
+    case 'fixedEffectsTerms':
+      return { neverChange, collinear: [] };
     case 'runTest': {
       const clustered = (payload.spec as ModelSpec).se === 'cluster';
       tested.push(payload.test);
-      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 } }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+      if ((payload.test as { kind: string }).kind === 'hausman')
+        return { test: 'hausman', statistic: 9.96, df: [3, 544], p: 0.00002, reading: 'The fixed and random effects estimates differ.', terms: ['south'], textbook, conclusion: { significant: true, borderline: false } };
+      if (bySe && (payload.test as { kind: string }).kind === 'joint') {
+        const { se } = payload.spec as ModelSpec;
+        return { test: 'joint', statistic: { classical: 31.31, HC0: 32.32, HC1: 33.33, HC2: 34.34, HC3: 35.35, cluster: 36.36 }[se], df: [2, clustered ? 59 : 520], p: 0.0123, ...(clustered && { identifyingUnits: null }), classical: { statistic: 31.31, df: [2, 520], p: 0.0123 }, ...(payload.smallSample === true && { hc3: { statistic: 35.35, df: [2, 520], p: 0.0123 } }), reading: se === 'HC0' ? 'They don’t matter.' : 'They matter.', terms: (payload.test as { terms: string[] }).terms, conclusion: { significant: true, borderline: false } };
+      }
+      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 }, identifyingUnits }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     }
     case 'helper':
       if (helps) return helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
-      return { script: '# analysis\n' };
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
+      return { script: '# analysis\n', helper: '# helper\n' };
+    case 'exportStata':
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
+      return { script: '* analysis\n' };
     default:
       throw new Error(`not implemented: ${type}`);
   }
@@ -187,6 +236,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
           request: async (type: string, payload: Record<string, unknown>) => {
             if (type === 'runTest' && held) await held;
             if (type === 'runTest' && refused) throw new bridge.EngineError(refused);
+            if (type === 'panelShape' && unreadable) throw new bridge.EngineError(unreadable);
             if (type === 'helper' && square && 'message' in square) throw new bridge.EngineError(square);
             return engine(type, payload);
           },
@@ -203,14 +253,23 @@ let views: { Report: typeof import('./Report').Report; History: typeof import('.
 
 beforeEach(async () => {
   small = false;
+  clusters = 545;
+  textbook = { statistic: 28.12, df: 3, p: 0.000003 };
   saved = [];
   copied = [];
   packaged = [];
   tested = [];
+  exported = [];
   held = null;
   refused = null;
+  unreadable = null;
+  lostRows = {};
+  bySe = false;
   noSe = {};
   noHc3 = {};
+  first = {};
+  reduced = {};
+  neverChange = [];
   zero = false;
   square = null;
   helps = null;
@@ -253,7 +312,7 @@ async function ready(): Promise<string> {
 }
 
 const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' | 'HC3' = 'HC1') =>
-  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, { parentId })).run.id;
+  (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }), { parentId })).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -302,10 +361,16 @@ describe('History', () => {
     expect(within(history).getByText('+ tenure')).toBeTruthy();
     expect(within(history).getByText('+ south')).toBeTruthy();
     const user = userEvent.setup();
+    await expectOff(screen.getByRole('button', { name: 'Compare' }), 'Tick two to four runs to compare them');
     for (const n of [1, 2, 3, 4]) await user.click(screen.getByRole('checkbox', { name: `Compare Run ${String(n)}` }));
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-disabled')).toBe('false');
+    const fifth = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' });
+    await expectOff(fifth, 'Up to 4 runs side by side');
+    expect(fifth.checked).toBe(false);
     await user.click(screen.getByRole('checkbox', { name: 'Compare Run 4' }));
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(false);
+    expect(fifth.getAttribute('aria-disabled')).toBe('false');
+    await user.click(fifth);
+    expect(fifth.checked).toBe(true);
   });
 
   test('a run becomes a robustness row in one click only once a model is locked, and that counts as its look', async () => {
@@ -331,12 +396,12 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, { parentId: r2 });
+    const again = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }), { parentId: r2 });
     expect(again.run.id).toBe(r1);
     view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
     expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
-    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' }, { parentId: r1 });
+    const r3 = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }), { parentId: r1 });
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();
@@ -349,6 +414,20 @@ describe('History', () => {
     render(<History threadId={threadId} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Add a note to Run 1' }));
     expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note on Run 1' }), { key: 'Enter' })).toBe(false);
+  });
+
+  test('Enter and Escape in an input method’s composition stay in the note’s field, which saves nothing and keeps its words', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    await run(threadId, ['educ', 'exper'], r1);
+    render(<History threadId={threadId} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add a note to Run 1' }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Note on Run 1' });
+    fireEvent.change(field, { target: { value: 'きほん' } });
+    for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Note on Run 1' })).toBe(field);
+    expect([document.activeElement, field.value]).toEqual([field, 'きほん']);
+    expect(project().runs[0]?.note).toBeUndefined();
   });
 
   test('a note is kept on the run', async () => {
@@ -520,6 +599,31 @@ async function report(threadId: string) {
 const label = () => screen.getByText(/^Run \d+: (Pre-specified|Chosen after)/).textContent;
 
 describe('Report', () => {
+  test('the combined report is off in a project with no estimand, and its line says why (section 10)', async () => {
+    await ready();
+    const [{ ExportMenu }, { Menu }] = await Promise.all([import('./exports'), import('../../ui/menu')]);
+    render(<Menu label="Project" trigger={<button type="button">Open</button>}><ExportMenu session={{ ...session(), project: { ...project(), threads: [] } }} threadId={null} /></Menu>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Export' }));
+    const item = await screen.findByRole('menuitem', { name: /^Combined project report/ });
+    expect([item.getAttribute('aria-disabled'), item.textContent]).toEqual(['true', 'Combined project reportOff until the project has an estimand']);
+  });
+
+  test('Export HTML is off until the report is read, says so, and opens nothing (section 10)', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ']), []);
+    render(wrap(threadId, <views.Report threadId={threadId} />));
+    const button = screen.getByRole('button', { name: 'Export HTML' });
+    expect([button.getAttribute('aria-disabled'), button.getAttribute('aria-description')]).toEqual(['true', 'Once the report shows']);
+    fireEvent.click(button);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('heading', { name: 'Every model estimated' });
+    expect(button.getAttribute('aria-disabled')).toBe('false');
+    fireEvent.click(button);
+    expect(await screen.findByRole('dialog', { name: 'Export HTML' })).toBeTruthy();
+  });
+
   test('criterion 9: lock A, unlock, lock B, unlock, relock A reads pre-specified, lists every model looked at or not, and covers this project only', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
@@ -718,7 +822,21 @@ describe('Report', () => {
       ['HC2', formatP(0.0633), '< 0.001', 'Holds'],
       ['HC0', formatP(0.0222), '', 'Holds'],
     ]);
-    expect(within(section).getByText('HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.')).toBeTruthy();
+    expect(within(section).getByText('HC3 p judges each line that has one. Every other line is judged by its own p.')).toBeTruthy();
+  });
+
+  test('beside a 2SLS model, which has no HC3, its OLS row alone shows HC3’s p, and the line under the table is true of both (5.8)', async () => {
+    small = true;
+    const threadId = await ready();
+    const estimate = async (estimator: ModelSpec['estimator'], parent?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'HC1' }), { parentId: parent })).run.id;
+    const main = await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['south'] });
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await estimate({ kind: 'ols' }, main));
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const at = within(section).getAllByRole('columnheader').findIndex((h) => h.textContent === 'HC3 p');
+    expect(within(section).getAllByRole('row').slice(1).map((r) => r.querySelectorAll('td')[at]?.textContent)).toEqual(['', formatP(HC3.p)]);
+    expect(within(section).getByText('HC3 p judges each line that has one. Every other line is judged by its own p.')).toBeTruthy();
   });
 
   test('a clustered row names its cluster column and is judged by its own p, not HC3’s (5.8)', async () => {
@@ -726,7 +844,7 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'female' }, { parentId: main });
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
     await store.actions.promote(threadId, main, clustered.id);
     await report(threadId);
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
@@ -734,6 +852,29 @@ describe('Report', () => {
     // HC3 finds the estimate significant, so its p on this row would hold.
     expect([...row.querySelectorAll('td')].map((c) => c.textContent)).toEqual(['clustered by female', formatValue(secretsOf(2).estimate), formatValue(CLUSTERED.se), formatP(CLUSTERED.p), ...CLUSTERED.ci.map(formatValue), '', '200', 'Doesn’t hold']);
     expect(row.querySelector('th')?.textContent).toBe('Run 2: SE: clustered by female');
+  });
+
+  test('a clustered row under 40 clusters says so under its SE type, on the page and in the file, and none at 40 (P2-6)', async () => {
+    clusters = 39;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
+    await store.actions.promote(threadId, main, clustered.id);
+    const WHY = 'Clustered SEs tend to be too small with under 40 clusters.';
+    const section = () => screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const types = () => within(section()).getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent);
+    await report(threadId);
+    expect(types()).toEqual(['HC1', 'clustered by female only 39 clusters']);
+    expect(within(section()).getByText(WHY)).toBeTruthy();
+    await exportAs('report', session(), threadId);
+    expect(saved.at(-1)?.content).toContain(WHY);
+    cleanup();
+    clusters = 40;
+    const { run: enough } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
+    await store.actions.promote(threadId, main, enough.id);
+    await report(threadId);
+    expect(types()).toEqual(['HC1', 'clustered by female only 39 clusters', 'clustered by female']);
   });
 
   test('with no SE of its own a row HC3 would judge can’t be tested, so it prints no HC3 p as if one were behind a verdict', async () => {
@@ -815,6 +956,478 @@ describe('Report', () => {
     expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
   });
 
+  test('5.1: reads each model by the recipes its columns had when it was asked for, whatever they are named since', async () => {
+    const threadId = await ready();
+    await store.actions.setColumnRecipe(hash, 'lwage', { kind: 'log', inputs: ['wage'], params: {} });
+    helps = (helper) => ({ kind: helper.kind, form: 'log-level', effect: { estimate: 4.321, se: 0.1, ci: [4.1, 4.5] }, exact: { estimate: 4.416, se: 0.1, ci: [4.2, 4.6] } });
+    await store.actions.lock(threadId, await run(threadId, ['educ']), []);
+    const printed = async () => {
+      await report(threadId);
+      const text = screen.getByText('Reported model').closest('section')?.parentElement?.textContent;
+      cleanup();
+      return text;
+    };
+    const first = await printed();
+    expect(first).toContain('4.42');
+    await store.actions.setColumnRecipe(hash, 'lwage', null);
+    expect(await printed()).toBe(first);
+  });
+
+  describe('the estimator and the panel (P2-11)', () => {
+    const under = async (threadId: string, estimator: ModelSpec['estimator'], cluster = 'south') =>
+      (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'cluster', clusterBy: cluster }))).run.id;
+    const listed = () => within(screen.getByText('Every model estimated').closest('section') as HTMLElement).getAllByRole('table')[0] as HTMLElement;
+    const cellsOf = (table: HTMLElement) => [...table.querySelectorAll('tr')].map((tr) => [...tr.cells].map((c) => c.textContent));
+
+    test('the panel as declared, each model’s estimator, and both Hausman tests under a fixed or random effects model, never listed as run', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const pooled = await under(threadId, { kind: 'ols' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.lock(threadId, re, []);
+      const before = project();
+      tested = [];
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Reported model');
+      expect(page()).toContain('Panel: south over female · 545 units · 8 periods · balanced');
+      expect(screen.getByText('lwage on educ, tenure · Random effects · clustered by south')).toBeTruthy();
+      expect(cellsOf(listed()).map((row) => [row[0], row[2], row[4]])).toEqual([
+        ['Run', 'Estimator', 'Tests run'],
+        ['Run 1', 'Pooled OLS', 'None'],
+        ['Run 2', 'Random effects', 'None'],
+      ]);
+      const tests = screen.getByText('Do the fixed and random effects estimates differ? (Hausman)').closest('li') as HTMLElement;
+      expect(cellsOf(within(tests).getByRole('table'))).toEqual([
+        ['Test', 'Statistic', 'p'],
+        ['robust', 'F(3, 544) = 9.96', 'p < 0.001'],
+        ['textbook', 'χ²(3) = 28.12', 'p < 0.001'],
+      ]);
+      // Asked once, for the random effects model alone, with the panel's time, and kept in no run.
+      expect(tested).toEqual([{ kind: 'hausman', time: 'female' }]);
+      expect(project()).toEqual(before);
+      expect(project().runs.find((r) => r.id === pooled)?.tests).toEqual([]);
+    });
+
+    test('the models’ table names each estimator on a panel, whichever the models were asked for under, and not on a cross-section', async () => {
+      const threadId = await ready();
+      const alone = await run(threadId, ['educ']);
+      const heads = async () => {
+        await report(threadId);
+        const row = cellsOf(listed()).map((cells) => cells[2]);
+        cleanup();
+        return row;
+      };
+      await store.actions.lock(threadId, alone, []);
+      expect(await heads()).toEqual(['SE', 'HC1']);
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      expect(await heads()).toEqual(['Estimator', 'OLS']);
+      await under(threadId, { kind: 'ols' });
+      await store.actions.setPanel(hash, null);
+      expect(await heads()).toEqual(['Estimator', 'OLS', 'Pooled OLS']);
+    });
+
+    test('names a model by the panel it was asked for under, OLS under none and pooled OLS on one, in the report, Compare and why no F test applies', async () => {
+      const threadId = await ready();
+      const alone = await run(threadId, ['educ']);
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      const pooled = await under(threadId, { kind: 'ols' });
+      const fixed = await under(threadId, { kind: 'fe', unit: 'south' });
+      await store.actions.lock(threadId, alone, []);
+      await report(threadId);
+      expect(screen.getByText('lwage on educ · OLS · HC1')).toBeTruthy();
+      expect(cellsOf(listed()).map((row) => row[2])).toEqual(['Estimator', 'OLS', 'Pooled OLS', 'Fixed effects']);
+      cleanup();
+      render(wrap(threadId, <views.Compare threadId={threadId} runIds={[alone, pooled, fixed]} onClose={() => undefined} />));
+      const names = (await screen.findByRole('rowheader', { name: 'Estimator' })).closest('tr') as HTMLTableRowElement;
+      expect([...names.cells].slice(1).map((c) => c.textContent)).toEqual(['OLS', 'Pooled OLS', 'Fixed effects']);
+    });
+
+    test('under 40 units the reported model and every other one warn once each, the test in its own words, on the page and in the file (P2-6)', async () => {
+      const warnings = () => [...document.querySelectorAll('.res-few, .tl-few')].map((e) => e.textContent.trim());
+      const WARNING = 'Only 25 units: clustered SEs tend to be too small with under 40.';
+      clusters = 25;
+      identifyingUnits = 4;
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      const pooled = await under(threadId, { kind: 'ols' });
+      await store.actions.runTest(pooled, { kind: 'joint', terms: ['educ', 'tenure'] });
+      const other = await under(threadId, { kind: 'ols' }, 'female');
+      await store.actions.runTest(other, { kind: 'joint', terms: ['educ'] });
+      await store.actions.lock(threadId, pooled, []);
+      await store.actions.lock(threadId, other, []);
+      await store.actions.lock(threadId, pooled, []);
+      await report(threadId);
+      expect(warnings()).toEqual([WARNING, 'Only 4 units identify these terms, so this clustered test tends to reject too often.', 'only 25 units', 'only 25 clusters', 'Only 4 clusters identify these terms, so this clustered test tends to reject too often.']);
+      await exportAs('report', session(), threadId);
+      expect(saved.at(-1)?.content).toContain(WARNING);
+      cleanup();
+      await store.actions.lock(threadId, other, []);
+      await report(threadId);
+      expect(warnings()[0]).toBe('Only 25 clusters: clustered SEs tend to be too small with under 40.');
+      expect(warnings()).toContain('only 25 units');
+      cleanup();
+      clusters = 40;
+      const enough = await under(threadId, { kind: 'fe', unit: 'south' });
+      await store.actions.lock(threadId, enough, []);
+      await report(threadId);
+      expect(warnings()).not.toContain('Only 40 units: clustered SEs tend to be too small with under 40.');
+    });
+
+    test('a textbook statistic that can’t be computed says so, and a test with nothing to compare gives the engine’s reason', async () => {
+      textbook = { unavailable: 'Not positive definite.' };
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      await store.actions.lock(threadId, await under(threadId, { kind: 'fe', unit: 'south' }), []);
+      const first = render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Reported model');
+      expect(screen.getByText(/^Can’t be computed here: the difference between the two estimates’ variances/)).toBeTruthy();
+      first.unmount();
+      cleanup();
+      refused = { kind: 'nothing-to-compare', message: 'Fixed effects leaves no coefficient to compare.' };
+      await store.actions.lock(threadId, await under(threadId, { kind: 're', unit: 'south' }), []);
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      expect(await screen.findByText('Fixed effects leaves no coefficient to compare.')).toBeTruthy();
+    });
+
+    test('a Hausman test the engine fails to answer says so, not that the model has none', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      await store.actions.lock(threadId, await under(threadId, { kind: 'ols' }), []);
+      await under(threadId, { kind: 're', unit: 'south' });
+      refused = { kind: 'internal', message: 'No answer came.' };
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      expect(await screen.findByText('Couldn’t give every test on this model: No answer came.')).toBeTruthy();
+      expect(screen.queryByText('Do the fixed and random effects estimates differ? (Hausman)')).toBeNull();
+    });
+
+    test('a Hausman test Check ran is listed as run and prints once', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.runTest(re, { kind: 'hausman', time: 'female' });
+      await store.actions.lock(threadId, re, []);
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Reported model');
+      expect(cellsOf(listed())[1]?.[4]).toContain('Hausman');
+      expect(screen.getAllByText('Do the fixed and random effects estimates differ? (Hausman)')).toHaveLength(1);
+    });
+
+    test('both scripts are asked for the Hausman tests the report runs itself, however they are written, and the project keeps none (5.10)', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      await under(threadId, { kind: 'ols' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.runTest(re, { kind: 'joint', terms: ['educ'] });
+      await store.actions.lock(threadId, re, []);
+      const before = project();
+      for (const kind of ['python', 'stata', 'package'] as const) await exportAs(kind, session(), threadId);
+      expect(exported).toEqual(Array(4).fill([[], [{ kind: 'joint', terms: ['educ'] }, { kind: 'hausman', time: 'female' }]]));
+      expect(project()).toEqual(before);
+    });
+
+    test.each(['bad-request', 'not-a-time'] as const)('a panel the engine can’t read (%s) prints why in place of its units, and the rest of the report', async (kind) => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      await run(threadId, ['educ', 'tenure']);
+      const message = 'female isn’t a time.';
+      unreadable = kind === 'not-a-time' ? { kind, message, column: 'female' } : { kind, message };
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Every model estimated');
+      expect(page()).toContain(`Panel: south over female · ${message}`);
+    });
+
+    test('rule 5: a 2SLS run not looked at puts nothing of its result or its reduced form in the report', async () => {
+      const threadId = await ready();
+      await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['south'] }, se: 'HC1' }));
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Every model estimated');
+      expect(page()).toContain('Not looked at');
+      for (const secret of ['81.81', '0.0777', '65.43', '0.717', '0.719']) expect(page()).not.toContain(secret);
+      expect(page()).not.toMatch(/reduced form/i);
+    });
+
+    test.each(['fe', 're'] as const)('rule 5: the report and its file hold no estimate, R-squared or F of a %s run not looked at (P2-8)', async (kind) => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const three = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'south' }));
+      const two = await under(threadId, { kind, unit: 'south' });
+      await store.actions.lock(threadId, three.run.id, []);
+      const forms = async () => {
+        await report(threadId);
+        const onScreen = page();
+        await exportAs('report', session(), threadId);
+        cleanup();
+        return [onScreen, saved.at(-1)?.content ?? ''];
+      };
+      // Its p is left out, since the shown run's interval has the same digits.
+      const secrets = [formatValue(secretsOf(2).estimate), formatStat(secretsOf(2).t), formatR2(secretsOf(2).r2), '130.86'];
+      for (const held of await forms()) {
+        expect(held).toContain(kind === 'fe' ? 'Fixed effects' : 'Random effects');
+        for (const secret of secrets) expect(held).not.toContain(secret);
+      }
+      // Looked at, the same run prints them, so the numbers above are what it would have shown.
+      await store.actions.lock(threadId, two, []);
+      for (const held of await forms()) for (const secret of secrets) expect(held).toContain(secret);
+    });
+
+    test('rule 5: under a locked OLS model, the report and its file hold no reduced form of a 2SLS run not looked at', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, ['educ', 'tenure']);
+      await store.actions.estimate(threadId, twoStage(['south']), { parentId: main });
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      const onScreen = page();
+      await exportAs('report', session(), threadId);
+      for (const held of [onScreen, saved.at(-1)?.content ?? '']) {
+        expect(held).toContain('Run 2');
+        expect(held).not.toMatch(/first stage ·|reasoning for the instruments/i);
+        for (const secret of ['81.81', '0.0777', '0.717', '0.719']) expect(held).not.toContain(secret);
+        expect(held).not.toMatch(/reduced form/i);
+      }
+    });
+
+    test('a 2SLS model names its instruments beside an OLS one, and a report of OLS models alone has no Estimator column', async () => {
+      const threadId = await ready();
+      await run(threadId, ['educ', 'tenure']);
+      const first = render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Every model estimated');
+      expect(cellsOf(listed())[0]).toEqual(['Run', 'What changed', 'SE', 'Tests run', 'Looked at', 'Role']);
+      expect(page()).not.toContain('Panel:');
+      first.unmount();
+      cleanup();
+      const iv = (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['south'] }, se: 'HC1' }))).run.id;
+      await store.actions.lock(threadId, iv, []);
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      expect(await screen.findByText('lwage on educ, tenure · instruments: south · 2SLS · HC1')).toBeTruthy();
+      expect(cellsOf(listed()).map((row) => row[2])).toEqual(['Estimator', 'OLS', '2SLS']);
+    });
+  });
+
+  const twoStageSpec = (instruments: string[]): ModelSpec => ({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, se: 'HC1' });
+  const twoStage = (instruments: string[]) => draftOf(twoStageSpec(instruments));
+
+  describe('a locked 2SLS model’s other two regressions and its instruments (P2-30)', () => {
+    const lockedOn = async (instruments: string[]) => {
+      const threadId = await ready();
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(instruments));
+      await store.actions.lock(threadId, iv.id, []);
+      return threadId;
+    };
+    const section = (heading: RegExp) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
+    const rowsOf = (table: Element | null | undefined) => [...(table?.querySelectorAll('tr') ?? [])].map((tr) => [...tr.cells].map((c) => c.textContent));
+
+    test('the first stage and the reduced form print whole, the instruments first, between the result and the robustness table', async () => {
+      await report(await lockedOn(['south', 'married']));
+      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+      expect(headings.slice(headings.indexOf('Result'), headings.indexOf('Robustness') + 1)).toEqual(['Result', 'First stage · F = 49.53', 'Reduced form · F(2, 520) = 81.81', 'Reasoning for the instruments (2SLS.4)', 'Robustness']);
+      const tables = section(/^First stage/).querySelectorAll('table');
+      expect(rowsOf(tables[0])).toEqual([
+        ['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]'],
+        ['south', '0.270', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['married', '0.271', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['tenure', '0.269', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['constant', '0.268', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+      ]);
+      expect(rowsOf(tables[1])).toEqual([['SEs', 'Statistic', 'p'], ['HC1', 'F(2, 520) = 49.53', '< 0.001'], ['classical', 'F(2, 520) = 55.40', '< 0.001']]);
+      expect(section(/^First stage/).textContent).toContain('Do the instruments move educ? south, married together');
+      expect(section(/^First stage/).textContent).toContain('Partial R-squared0.2076');
+      expect(section(/^First stage/).textContent).not.toContain('Weak instruments');
+      expect(rowsOf(section(/^Reduced form/).querySelector('table')).map((row) => row.slice(0, 2))).toEqual([['Term', 'Estimate'], ['south', '0.719'], ['married', '0.720'], ['tenure', '0.718'], ['constant', '0.717']]);
+      expect(page()).not.toContain('With one instrument');
+    });
+
+    test('one instrument’s division stands under the reduced form, and the file’s Full precision reaches every number of both', async () => {
+      const threadId = await lockedOn(['south']);
+      await report(threadId);
+      expect(section(/^Reduced form/).textContent).toContain('With one instrument, 2SLS is the reduced form divided by the first stage: 0.719 ÷ 0.270 = 0.222');
+      await exportAs('report', session(), threadId);
+      const file = new DOMParser().parseFromString(saved.at(-1)?.content ?? '', 'text/html');
+      const [display, full] = ['display', 'full'].map((view) => [...file.querySelectorAll(`main.${view} section`)].map((el) => el.textContent));
+      const named = (texts: string[] | undefined, heading: string) => texts?.find((text) => text.startsWith(heading)) ?? '';
+      expect(named(display, 'First stage')).toMatch(/^First stage · F = 49\.53/);
+      for (const exact of ['F = 49.5312', '0.2701', '0.0361', '0.1971', 'F(1, 520) = 49.5312', 'Partial R-squared0.207643']) expect(named(full, 'First stage')).toContain(exact);
+      for (const exact of ['F(1, 520) = 81.8123', '0.7191', '0.0361', '0.1971', '0.7191 ÷ 0.2701 = 0.2222']) expect(named(full, 'Reduced form')).toContain(exact);
+    });
+
+    test('Copy table copies each one’s coefficients, with every digit', async () => {
+      await report(await lockedOn(['south']));
+      await userEvent.setup().click(within(section(/^Reduced form/)).getByRole('button', { name: 'Copy table' }));
+      expect(copied.at(-1)?.text.split('\n')[1]).toBe(['south', '0.7191', '0.0361', '7.42', '0.0002', '0.1971', '0.3391'].join('\t'));
+    });
+
+    test('where the engine gives no F the heading says so and its reason stands in the tests’ place', async () => {
+      first = { f: { kind: 'too-few-clusters', unavailable: 'Too few clusters for this F.' }, weak: undefined };
+      await report(await lockedOn(['south']));
+      const stage = section(/^First stage · F can’t be given$/);
+      expect(within(stage).getByText('Too few clusters for this F.')).toBeTruthy();
+      expect(stage.querySelectorAll('table')).toHaveLength(1);
+      expect(stage.textContent).not.toMatch(/F\(|Weak instruments/);
+    });
+
+    test('a reduced form without an F says so in its heading and gives the reason under its table', async () => {
+      reduced = { f: { kind: 'too-few-clusters', unavailable: 'Too few clusters for this F.' } };
+      await report(await lockedOn(['south']));
+      expect(section(/^Reduced form · F can’t be given$/).textContent).toContain('Too few clusters for this F.');
+    });
+
+    test('the answers follow a Rename made after the lock, and its undoing, under the names the run was estimated with', async () => {
+      const threadId = await lockedOn(['south']);
+      await store.actions.setCard(threadId, () => ({
+        card: 'iv4',
+        status: 'cant-test',
+        answers: { instruments: [{ instrument: { column: 'south' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes' }] },
+      }));
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region' } }]);
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does south affect lwage only through educ? Yes');
+      cleanup();
+      const rename = await store.actions.estimate(threadId, twoStage(['region']));
+      await store.actions.lock(threadId, rename.run.id, []);
+      await report(threadId);
+      cleanup();
+      await store.actions.changeClean(hash, () => []);
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does region affect lwage only through educ? Yes');
+    });
+
+    test('a weak first stage opens with 2SLS.3’s warning', async () => {
+      first = { weak: true };
+      await report(await lockedOn(['south']));
+      expect(section(/^First stage/).textContent).toContain('Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s and its standard error can’t be trusted.');
+    });
+
+    test('Robustness marks the rows whose instruments are weak under their own SEs, and says once under its table what that means (P2.3)', async () => {
+      const threadId = await lockedOn(['south']);
+      first = { weak: true };
+      const main = written?.runs[0]?.id ?? '';
+      const row = await store.actions.estimateAlternative(threadId, main, { ...twoStageSpec(['south']), se: 'classical' }, true);
+      await store.actions.promote(threadId, main, row?.id ?? '', true);
+      await report(threadId);
+      const robustness = section(/^Robustness$/);
+      expect(within(robustness).getByRole('row', { name: /SE: classical/ }).textContent).toContain('weak instruments');
+      expect(within(robustness).getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
+    });
+
+    test('2SLS.4’s two questions print for each instrument with the reasons as written, never as markup, on screen and in the file', async () => {
+      const threadId = await lockedOn(['south', 'married']);
+      const why = '<img src=x onerror="alert(1)"> & “أمي”  said so';
+      const about = { endogenous: { column: 'educ' }, reasoned: true };
+      await store.actions.setCard(threadId, () => ({
+        card: 'iv4',
+        status: 'cant-test',
+        answers: {
+          instruments: [
+            { ...about, instrument: { column: 'female' }, only: 'yes', onlyWhy: 'No longer an instrument.' },
+            { ...about, instrument: { column: 'married' }, unrelatedWhy: 'Not sure yet.' },
+            { ...about, instrument: { column: 'south' }, only: 'no', onlyWhy: why, unrelated: 'unsure' },
+          ],
+        },
+      }));
+      await report(threadId);
+      const lines = (root: ParentNode) => [...root.querySelectorAll('li p')].map((p) => p.textContent);
+      const expected = [
+        `Does south affect lwage only through educ? No · “${why}”`,
+        'Is south unrelated to what the model leaves out, such as ability? Unsure',
+        'Does married affect lwage only through educ? Not answered',
+        'Is married unrelated to what the model leaves out, such as ability? Not answered · “Not sure yet.”',
+      ];
+      expect(lines(section(/^Reasoning for the instruments/))).toEqual(expected);
+      expect(page()).not.toContain('No longer an instrument.');
+      expect(document.querySelector('img')).toBeNull();
+      await exportAs('report', session(), threadId);
+      const file = new DOMParser().parseFromString(saved.at(-1)?.content ?? '', 'text/html');
+      expect(file.querySelector('img')).toBeNull();
+      expect(lines(file.querySelector('main.display') as Element)).toEqual(expect.arrayContaining(expected));
+    });
+
+    test('right-to-left names are isolated in the questions and in what the first stage asks', async () => {
+      const threadId = await ready();
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(['منطقة', 'married']));
+      await store.actions.lock(threadId, iv.id, []);
+      await report(threadId);
+      const isolated = (el: Element | null) => [...(el?.querySelectorAll('bdi') ?? [])].map((name) => name.textContent);
+      expect(isolated(screen.getByText(/^Does/, { selector: 'li p:has(bdi)' }))).toEqual(['منطقة']);
+      expect(isolated(section(/^First stage/).querySelector('.stage-strength > p'))).toEqual(['educ', 'منطقة', 'married']);
+    });
+
+    test('an OLS model has none of the three', async () => {
+      const threadId = await ready();
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'tenure']), []);
+      await report(threadId);
+      expect(page()).not.toMatch(/first stage|reduced form|instrument/i);
+    });
+  });
+
+  describe('the rows Robustness leaves out (5.8, P2.2)', () => {
+    const lines = () => [...(screen.getByRole('heading', { name: 'Robustness' }).closest('section')?.querySelectorAll('p') ?? [])].map((p) => p.textContent).filter((line) => /^(No .* row:|Couldn’t)/.test(line));
+    const ols = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const } };
+
+    test('each row the app couldn’t add under the reported model is named with its reason, until it is added or its choice goes', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, ['educ', 'exper']);
+      const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
+      await store.actions.lock(threadId, main, []);
+      await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC2' }, 'You stopped it.');
+      await store.actions.refuseRow(threadId, switched, { ...ols, regressors: [...ols.regressors, 'tenure'], se: 'HC0' }, 'Under another model.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by south: Only 2 clusters.', 'Couldn’t add Without 2 influential points: Too few rows.', 'Couldn’t add SE: HC2: You stopped it.']);
+      expect(screen.getByText('No robustness rows.')).toBeTruthy();
+
+      const { run: reversed } = await act(() => store.actions.estimate(threadId, draftOf({ ...ols, regressors: ['exper', 'educ'], se: 'HC2' })));
+      await act(() => store.actions.promote(threadId, main, reversed.id));
+      await act(() => store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
+      await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
+      await exportAs('report', session(), threadId);
+      expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
+    });
+
+    test('a 2SLS model’s refused row is named, a right-to-left name in it isolated from the reason after it', async () => {
+      const threadId = await ready();
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(['married']));
+      await store.actions.lock(threadId, iv.id, []);
+      await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
+      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, 'منطقة has 2 clusters.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: منطقة has 2 clusters.']);
+      expect([...screen.getByText(/^Couldn’t add/).querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة', 'منطقة']);
+    });
+
+    const onPanel = async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const { run: re } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 're', unit: 'south' }, se: 'cluster', clusterBy: 'south' }));
+      await store.actions.lock(threadId, re.id, []);
+      return { threadId, re };
+    };
+
+    test('a row that can’t exist is named with why, in Robustness’s words', async () => {
+      neverChange = ['educ'];
+      const { threadId } = await onPanel();
+      await report(threadId);
+      expect(lines()).toEqual(['No fixed effects row: educ never changes within south, so fixed effects can’t estimate it.']);
+    });
+
+    test('a refused fixed effects row, which leaves out what never changes, is named as Robustness names it', async () => {
+      neverChange = ['tenure'];
+      const { threadId, re } = await onPanel();
+      await store.actions.refuseRow(threadId, re.id, { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'fe', unit: 'south' }, se: 'cluster', clusterBy: 'south' }, 'You stopped it.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add Estimator: fixed effects; Without tenure: You stopped it.']);
+    });
+
+    test('a panel that can’t be read is said in the rows’ place', async () => {
+      const { threadId } = await onPanel();
+      unreadable = { kind: 'bad-request', message: 'female isn’t a time.' };
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t read what the panel allows, so the rows under other panel estimators are missing. female isn’t a time.']);
+    });
+  });
+
   test('an estimate of exactly 0 is reported as zero beside the sign expected', async () => {
     zero = true;
     const threadId = await ready();
@@ -823,54 +1436,18 @@ describe('Report', () => {
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found zero');
   });
 
-  test('each row the app couldn’t add under the reported model is named with its reason, until it is added or its choice goes (5.8)', async () => {
+  test.each([
+    ['mlr2', 'MLR.2', draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' })],
+    ['iv2', '2SLS.2', twoStage(['married'])],
+  ])('a grouping column %s saved under a bare name: the report and its file say Robustness adds no row for it, and send to %s (5.6)', async (card, name, draft) => {
     const threadId = await ready();
-    const main = await run(threadId, ['educ', 'exper']);
-    const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
-    await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
-    const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC2' }, 'You stopped it.');
-    await store.actions.refuseRow(threadId, switched, { ...base, regressors: [...base.regressors, 'tenure'], se: 'HC0' }, 'Under another model.');
-    await act(async () => { render(wrap(threadId, <views.Report threadId={threadId} />)); await Promise.resolve(); });
-    const lines = () => screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent);
-    await waitFor(() => {
-      expect(lines()).toEqual(['Couldn’t add SE: clustered by south: Only 2 clusters.', 'Couldn’t add Without 2 influential points: Too few rows.', 'Couldn’t add SE: HC2: You stopped it.']);
-    });
-    expect(screen.getByText('No robustness rows.')).toBeTruthy();
-
-    const added = await store.actions.estimateAlternative(threadId, main, { ...base, se: 'HC2' }, true);
-    await act(() => store.actions.promote(threadId, main, added?.id ?? '', true));
-    await act(() => store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: null } }));
-    await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
-    expect(await exportAs('report', session(), threadId)).toBe('/tmp/report.html');
-    expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
-  });
-
-  test('a grouping column saved under a bare name: the report and its file say Robustness adds no row for it (5.6)', async () => {
-    const threadId = await ready();
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
-    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
+    await store.actions.setCard(threadId, () => ({ card, status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.lock(threadId, (await store.actions.estimate(threadId, draft)).run.id, []);
     await report(threadId);
-    const said = /The grouping column was saved only as the name south, which can’t be matched to a column of this data, so Robustness adds no row for it\./;
+    const said = `The grouping column was saved only as the name south, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in ${name} on Check.`;
     expect(await screen.findByText(said)).toBeTruthy();
     await exportAs('report', session(), threadId);
-    expect(saved.at(-1)?.content).toMatch(said);
-  });
-
-  test('a right-to-left name in a row the app couldn’t add is isolated from the reason after it', async () => {
-    const threadId = await ready();
-    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
-    const main = await run(threadId, ['educ', 'exper']);
-    await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
-    await store.actions.refuseRow(threadId, main, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
-    await report(threadId);
-    const line = await screen.findByText(/^Couldn’t add/);
-    expect(line.textContent).toBe('Couldn’t add SE: clustered by منطقة: 2 clusters.');
-    expect([...line.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة']);
+    expect(saved.at(-1)?.content).toContain(said);
   });
 
   test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {
@@ -878,9 +1455,9 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
+    const base = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const } };
     for (const se of ['HC0', 'HC2', 'HC3'] as const) await store.actions.refuseRow(threadId, main, { ...base, se }, 'You stopped it.');
-    const { run: reversed } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['exper', 'educ'], se: 'HC2' });
+    const { run: reversed } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['exper', 'educ'], estimator: { kind: 'ols' }, se: 'HC2' }));
     await store.actions.promote(threadId, main, reversed.id);
     await report(threadId);
     expect(screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent)).toEqual(['Couldn’t add SE: HC0: You stopped it.']);
@@ -1001,9 +1578,239 @@ describe('Report', () => {
     expect(models.getByText('Reported model, shown above')).toBeTruthy();
   });
 
+  describe('runs that differ only in SE type (5.10)', () => {
+    const terms = ['educ', 'exper'];
+    const clustered = async (threadId: string, clusterBy: string, parentId?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: terms, estimator: { kind: 'ols' }, se: 'cluster', clusterBy }), { parentId })).run.id;
+    const block = () => screen.getByRole('heading', { name: /Runs / }).closest('.rep-block') as HTMLElement;
+    const tables = () => [...block().querySelectorAll('.rep-table > table')].map((table) => [...table.querySelectorAll('tr')].map((row) => [...row.cells].map((cell) => cell.textContent.replace(/\s+/g, ' ').trim())));
+    const exported = async (threadId: string) => {
+      await exportAs('report', session(), threadId);
+      return saved.at(-1)?.content ?? '';
+    };
+    const copy = async () => {
+      await userEvent.setup().click(within(block()).getByRole('button', { name: 'Copy table' }));
+      await waitFor(() => { expect(copied).toHaveLength(1); });
+      return copied.pop() ?? { html: '', text: '' };
+    };
+
+    test('print each estimate, the observations and R² once, then a column and a row per SE type, with the other terms’ t, p and intervals folded', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      const hc0 = await run(threadId, terms, main, 'HC0');
+      const byFemale = await clustered(threadId, 'female', main);
+      const alone = await run(threadId, ['educ'], main);
+      await store.actions.lock(threadId, main, []);
+      for (const id of [hc0, byFemale]) await store.actions.promote(threadId, main, id);
+      await report(threadId);
+      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['The reported model’s equation under other SE types: Runs 1, 2 and 3', 'Run 4: Without exper']);
+      expect(project().runs.map(({ id }) => id)).toEqual([main, hc0, byFemale, alone]);
+      const [coefs, focus] = tables();
+      expect(coefs).toEqual([
+        ['Term', 'Estimate', 'SE (HC1) Run 1', 'SE (HC0) Run 2', 'SE (clustered by female) Run 3'],
+        ['educ', '0.222', '(0.007)', '(0.007)', '(0.012)'],
+        ['exper', '0.027', '(0.005)', '(0.005)', '(0.005)'],
+        ['constant', '0.027', '(0.005)', '(0.005)', '(0.005)'],
+        ['Number of obs', '524', ''],
+        ['R-squared', '0.5202', ''],
+        ['Adj R-squared', '0.5192', ''],
+      ]);
+      expect(focus).toEqual([
+        ['educ by SE type', 'SE', 't', 'df', 'p', '[95% conf. interval]'],
+        ['HC1 Run 1', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
+        ['HC0 Run 2', '0.007', '22.22', '520', '0.022', '0.032', '0.042'],
+        ['clustered by female Run 3', '0.012', '22.22', '59', '0.071', '−0.002', '0.044'],
+      ]);
+      const fold = block().querySelector('details') as HTMLDetailsElement;
+      expect(fold.open).toBe(false);
+      expect(fold.querySelector('summary')?.textContent).toBe('t, p and intervals for every term');
+      expect([...fold.querySelectorAll('table')].map((table) => table.rows.length)).toEqual([4, 4, 4]);
+      const file = await exported(threadId);
+      expect(file.match(/<details class="rep-fold"><summary>/g)).toHaveLength(2);
+      expect(file).not.toMatch(/<details[^>]* open/);
+    });
+
+    test('rule 5: beside a run looked at, one not looked at gives its SE alone, and what prints once comes from the run looked at', async () => {
+      const threadId = await ready();
+      // The run not looked at is the first of them, and clustering keeps its estimate hidden too.
+      const hidden = await clustered(threadId, 'female');
+      const looked = await run(threadId, terms, hidden);
+      const estimate = await run(threadId, terms, looked, 'HC2');
+      await store.actions.runTest(hidden, { kind: 'joint', terms });
+      const other = await run(threadId, ['educ', 'exper', 'tenure'], looked);
+      await store.actions.lock(threadId, looked, []);
+      await store.actions.lock(threadId, other, []);
+      await report(threadId);
+      const [coefs, focus] = tables();
+      expect(coefs?.[0]).toEqual(['Term', 'Estimate', 'SE (clustered by female) Run 1, not looked at', 'SE (HC1) Run 2', 'SE (HC2) Run 3, not looked at']);
+      expect(coefs?.[1]).toEqual(['educ', '0.222', '(0.012)', '(0.007)', '(0.007)']);
+      expect(coefs?.slice(4).map(([name, value]) => [name, value])).toEqual([['Number of obs', '524'], ['R-squared', '0.5202'], ['Adj R-squared', '0.5192']]);
+      expect(focus?.slice(1)).toEqual([
+        ['clustered by female Run 1, not looked at', '0.012', '', '59', '', '', ''],
+        ['HC1 Run 2', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
+        ['HC2 Run 3, not looked at', '0.007', '', '520', '', '', ''],
+      ]);
+      expect(project().runs.find(({ id }) => id === estimate)?.lookedAt).toBeUndefined();
+      // The fold leaves out the terms a run's view withholds: educ of both runs not looked at.
+      expect([...block().querySelectorAll('details table')].map((table) => (table as HTMLTableElement).rows.length)).toEqual([3, 4, 3]);
+      // Only the run looked at has an overall F, and the test on educ of the one that isn't has none.
+      expect([...block().querySelectorAll('.res-ftable, .res-fit')].map((fit) => fit.textContent).join()).not.toContain('71.25');
+      expect(block().querySelector('.tl-item')).toBeNull();
+      const forms = await copy();
+      const box = block().outerHTML;
+      const file = await exported(threadId);
+      const own = [CLUSTERED, SE_ROWS.HC2 as typeof CLUSTERED].flatMap(({ p, ci }) => [p, ...ci]);
+      for (const x of own) for (const text of [box, file, forms.html, forms.text]) for (const form of [formatValue(x), String(x)]) expect(text).not.toContain(form);
+    });
+
+    test('rule 5: a test that only the reported model shows an answer to is neither printed in the block nor called the same as another run’s', async () => {
+      bySe = true;
+      const threadId = await ready();
+      const hidden = await clustered(threadId, 'female');
+      const main = await run(threadId, terms, hidden);
+      for (const id of [main, hidden]) await store.actions.runTest(id, { kind: 'joint', terms });
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(block().querySelector('.tl-item')).toBeNull();
+      expect(within(block()).queryByText(/^The same numbers/)).toBeNull();
+      // The reported model's line leads, wherever its run stands.
+      expect(tables()[1]?.slice(1).map(([name]) => name)).toEqual(['HC1 Run 2', 'clustered by female Run 1, not looked at']);
+    });
+
+    test('rule 5: with none of them looked at, the block shows no estimate of the variable of interest, no R² and no F', async () => {
+      const threadId = await ready();
+      const first = await run(threadId, terms);
+      await run(threadId, terms, first, 'HC0');
+      await clustered(threadId, 'female', first);
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'exper', 'tenure'], first), []);
+      await report(threadId);
+      const [coefs, focus] = tables();
+      expect(coefs?.[1]?.slice(0, 2)).toEqual(['educ', 'shows at the lock']);
+      expect(coefs?.slice(4)).toEqual([['Number of obs', '524', '']]);
+      expect(focus?.slice(1).map((row) => row.slice(2))).toEqual([['', '520', '', '', ''], ['', '520', '', '', ''], ['', '59', '', '', '']]);
+      expect(block().querySelector('.res-ftable')).toBeNull();
+      const forms = await copy();
+      const drawn = page();
+      const file = await exported(threadId);
+      for (const secret of [...shown(2), String(secretsOf(2).estimate)]) for (const text of [drawn, file, forms.html, forms.text]) expect(text).not.toContain(secret);
+    });
+
+    test('a run whose cluster column’s missing values cost it rows is of another sample, so it prints on its own', async () => {
+      lostRows = { south: 7 };
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      await clustered(threadId, 'south', main);
+      await clustered(threadId, 'female', main);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['The reported model’s equation under other SE types: Runs 1 and 3', 'Run 2: SE: clustered by south']);
+    });
+
+    test('a test whose numbers the SE type leaves alone prints once, another with a row per SE type, and one the same as the reported model’s only under the result', async () => {
+      bySe = true;
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      const [hc0, byFemale] = [await run(threadId, terms, main, 'HC0'), await clustered(threadId, 'female', main)];
+      for (const id of [main, hc0]) await store.actions.runTest(id, { kind: 'white' });
+      for (const id of [main, hc0, byFemale]) await store.actions.runTest(id, { kind: 'joint', terms: ['exper'] });
+      const other = await run(threadId, ['educ', 'exper', 'tenure'], main);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      const tests = () => [...block().querySelectorAll('.tl-item')].map((item) => [...item.querySelectorAll('tbody tr')].map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)));
+      expect(tests()).toEqual([[['HC1', 'F(2, 520) = 33.33'], ['HC0', 'F(2, 520) = 32.32'], ['clustered by female', 'F(2, 59) = 36.36'], ['classical', 'F(2, 520) = 31.31']]]);
+      expect([...block().querySelectorAll('.tl-item > span')].slice(0, 2).map((reading) => reading.textContent)).toEqual(['HC1 and clustered by female: They matter.', 'HC0: They don’t matter.']);
+      expect(within(block()).getByText(/^The same numbers as the reported model’s/).textContent).toBe('The same numbers as the reported model’s, printed under the result: White.');
+      cleanup();
+      await store.actions.lock(threadId, other, []);
+      await report(threadId);
+      expect(tests()[0]).toEqual([['White (special form)', 'LM(2, 520) = 24.61']]);
+      expect(within(block()).queryByText(/^The same numbers/)).toBeNull();
+    });
+
+    test('under the small-sample rule HC3 has one row, and a run under HC3 not looked at keeps its own beside it, with its SE alone', async () => {
+      small = true;
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      const hc3 = await run(threadId, terms, main, 'HC3');
+      await run(threadId, terms, main, 'classical');
+      await store.actions.lock(threadId, main, []);
+      const rows = () => tables()[1]?.slice(1).map(([name, , t]) => [name, t]);
+      await report(threadId);
+      expect(rows()).toEqual([['HC1 Run 1', '22.22'], ['HC3 Run 2, not looked at', ''], ['HC3 beside Run 1', '3.30'], ['classical Run 3, not looked at', '']]);
+      cleanup();
+      await store.actions.promote(threadId, main, hc3);
+      await report(threadId);
+      expect(rows()).toEqual([['HC1 Run 1', '22.22'], ['HC3 Run 2', '22.22'], ['classical Run 3, not looked at', '']]);
+    });
+
+    test('under the small-sample rule the block’s F and tests have HC3’s own numbers once, beside the run looked at', async () => {
+      [small, bySe] = [true, true];
+      const threadId = await ready();
+      const unseen = await run(threadId, terms, undefined, 'HC2');
+      const classical = await run(threadId, terms, unseen, 'classical');
+      const main = await run(threadId, terms, unseen);
+      for (const id of [main, classical]) await store.actions.runTest(id, { kind: 'joint', terms });
+      await store.actions.lock(threadId, classical, []);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(tables()[1]?.slice(1).map(([name, , t]) => [name, t])).toEqual([['HC1 Run 3', '22.22'], ['HC2 Run 1, not looked at', ''], ['HC3 beside Run 2', '3.30'], ['classical Run 2', '22.22']]);
+      const rows = (selector: string) => [...block().querySelectorAll(`${selector} tr`)].map((row) => [...(row as HTMLTableRowElement).cells].map((cell) => cell.textContent));
+      expect(rows('.res-ftable').slice(0, 2)).toEqual([['', 'HC1', 'HC3', 'classical'], ['F(2, 520)', '130.86', '57.57', '130.86']]);
+      expect(rows('.tl-stats tbody').map((cells) => cells.slice(0, 2))).toEqual([['HC1', 'F(2, 520) = 33.33'], ['HC3', 'F(2, 520) = 35.35'], ['classical', 'F(2, 520) = 31.31']]);
+    });
+
+    test('where the reading is a combination of coefficients, its effect’s rows follow the coefficient’s, headed by its estimate', async () => {
+      const threadId = await ready();
+      helps = (_, spec) => ({ kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: spec.se === 'HC0' ? 0.0321 : 0.0123, t: 2, p: 0.0011, ci: [0.07, 0.11], ownSignificant: true, conclusion: { significant: true, borderline: false } }, turningPoint: { unavailable: 'none' } });
+      await store.actions.changeTerms(hash, () => [{ id: 'q', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+      const main = await run(threadId, ['educ', 'educ_sq']);
+      // Looked at by a lock of its own, and never a robustness row.
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'educ_sq'], main, 'HC0'), []);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1 Run 1', '0.007'], ['HC0 Run 2', '0.007'], ['educ’s effect at educ = 12.560 (its mean): 0.091'], ['HC1 Run 1', '0.012'], ['HC0 Run 2', '0.032']]);
+    });
+
+    test('Copy table copies the block’s two tables, and the folded ones once they are open', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      await run(threadId, terms, main, 'HC0');
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect((await copy()).html.match(/<table/g)).toHaveLength(2);
+      (block().querySelector('details') as HTMLDetailsElement).open = true;
+      const opened = await copy();
+      expect(opened.html.match(/<table/g)).toHaveLength(4);
+      expect(opened.text.split('\n\n')).toHaveLength(4);
+      expect(opened.text).toContain(String(secretsOf(2).estimate));
+      expect(opened.text.split('\n')[0]).toBe('Term\tEstimate\tSE (HC1) Run 1\tSE (HC0) Run 2, not looked at');
+      // The copy takes each value's digits from here (section 10).
+      expect([...block().querySelectorAll('.rep-fit [data-exact]')].map((value) => value.getAttribute('data-exact'))).toEqual(['0.5202', '0.5192']);
+    });
+
+    test('SE types whose columns don’t fit put each term’s numbers under its name, each labelled by its heading, and take their columns back when they fit', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.querySelector('.res-table') ? 900 : 0; });
+      let resized: () => void = () => undefined;
+      vi.stubGlobal('ResizeObserver', class { constructor(fit: () => void) { resized = fit; } observe(place: Element) { if (place.querySelector('.stacked')) first = resized; } disconnect() {} });
+      let first: () => void = () => undefined;
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      await run(threadId, terms, main, 'HC0');
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      const [table, ...others] = [...block().querySelectorAll('.rep-copied table')];
+      expect(table?.className).toBe('stacked');
+      expect(others.some((other) => other.className === 'stacked')).toBe(false);
+      expect([...(table?.querySelectorAll('tbody:first-of-type tr:first-child td') ?? [])].map((cell) => cell.getAttribute('data-label')?.replace(/\s+/g, ' '))).toEqual(['Estimate', 'SE (HC1) Run 1', 'SE (HC0) Run 2, not looked at']);
+      expect(table?.querySelector('.rep-fit td')?.getAttribute('data-label')).toBe('');
+      width.mockRestore();
+      first();
+      expect(table?.className).toContain('res-table');
+    });
+  });
+
   test('a clustered model’s classical F and test print with their own degrees of freedom', async () => {
     const threadId = await ready();
-    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'cluster', clusterBy: 'female' });
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }));
     await store.actions.runTest(clustered.id, { kind: 'joint', terms: ['exper', 'tenure'] });
     await store.actions.lock(threadId, clustered.id, []);
     await report(threadId);
@@ -1056,7 +1863,7 @@ describe('Report', () => {
     }
     await report(first);
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found negative');
-    const row = screen.getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
+    const row = within(screen.getByRole('heading', { name: 'Result' }).closest('section') as HTMLElement).getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['−0.046', '0.040', '−1.14', '0.256', '−0.124', '0.033']);
     const robust = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
     const line = robust.getByRole('row', { name: /^Run 2: SE: HC0, at educ = 12\.560 \(its mean\)/ });
@@ -1125,6 +1932,8 @@ describe('Report', () => {
     }));
     return threadId;
   }
+  /** A row of the block's table for the variable of interest. */
+  const bySeType = (name: RegExp) => within(every().getAllByRole('row', { name })[0] as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
   const every = () => within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
 
   test.each([['internal', 'runView'], ['stopped', 'runView'], ['internal', 'runHelper'], ['stopped', 'runHelper']] as const)('a row the engine gives no answer for (%s, %s) has why in place of its numbers, and the rest of the report stands (5.10)', async (kind, what) => {
@@ -1136,10 +1945,10 @@ describe('Report', () => {
     expect(robustness().getByText('Run 2: SE: HC0: No answer came.')).toBeTruthy();
     expect(robustness().getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
     expect(line(/^Run 2: SE: HC0/)[6]).toBe(what === 'runView' ? '' : '524');
-    expect(every().queryAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(what === 'runView' ? ['Couldn’t give this model’s numbers: No answer came.'] : []);
-    // With no table there is none to copy.
-    const box = every().getByRole('heading', { name: 'Run 2: SE: HC0' }).closest('.rep-run') as HTMLElement;
-    expect(within(box).queryAllByRole('button', { name: 'Copy table' })).toHaveLength(what === 'runView' ? 0 : 1);
+    expect(every().queryAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual([what === 'runView' ? 'Couldn’t give this model’s numbers: No answer came.' : 'Couldn’t give a reading of educ under HC0: No answer came.']);
+    // The run keeps its row in the block, with the reason in place of its numbers.
+    expect(every().getByRole('heading', { name: /^The reported model’s equation under other SE types: Runs 1, 2 and 3$/ })).toBeTruthy();
+    expect(bySeType(/^HC0 Run 2/)).toEqual(what === 'runView' ? ['Couldn’t give this model’s numbers: No answer came.'] : ['0.007', '22.22', '520', '0.022', '0.032', '0.042']);
     await exportAs('report', session(), threadId);
     expect(saved[0]?.content).toContain('No answer came.');
   });
@@ -1147,7 +1956,7 @@ describe('Report', () => {
   test('a test on a row the engine gives no answer for costs that test alone: the row keeps its numbers (5.10)', async () => {
     await report(await failing('internal', 'runTest', 'row'));
     expect(line(/^Run 2: SE: HC0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
-    expect(every().getAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(['Couldn’t give every test on this model: No answer came.']);
+    expect(every().getAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(['Couldn’t give every test on Run 2: No answer came.']);
   });
 
   test('a test that stops the engine leaves the tests before it, which were asked for one at a time (5.10, section 8)', async () => {
@@ -1170,7 +1979,7 @@ describe('Report', () => {
     });
     await report(threadId);
     await waitFor(() => { expect(asked.slice(0, 2)).toEqual(['reset', 'white']); });
-    expect(every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
+    expect(every().getByText('Couldn’t give every test on Run 2: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
   });
 
   test.each(['stopped', 'internal'] as const)('a test with no answer (%s) leaves the tests after it, the reason after them (5.10, section 8)', async (kind) => {
@@ -1186,7 +1995,7 @@ describe('Report', () => {
       return message ? Promise.reject(new EngineError({ kind, message })) : real(of, test);
     });
     await report(threadId);
-    const box = every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run');
+    const box = every().getByText('Couldn’t give every test on Run 2: No answer came.').closest('.rep-run');
     expect(box?.querySelectorAll('.tl-item')).toHaveLength(2);
   });
 
@@ -1265,7 +2074,7 @@ describe('Report', () => {
     ];
     await store.actions.changeTerms(hash, () => logs('leduc'));
     await store.actions.editEstimand(threadId, { ...(project().threads[0]?.estimand as Thread['estimand']), outcome: { column: 'south' }, focus: { term: 'l' } });
-    const estimate = async (regressors: string[]) => (await store.actions.estimate(threadId, { outcome: 'south', regressors, se: 'HC1' })).run.id;
+    const estimate = async (regressors: string[]) => (await store.actions.estimate(threadId, draftOf({ outcome: 'south', regressors, estimator: { kind: 'ols' }, se: 'HC1' }))).run.id;
     const earlier = await estimate(['leduc']);
     await store.actions.changeTerms(hash, () => logs('log_educ'));
     const main = await estimate(['log_educ', 'squared']);
@@ -1331,7 +2140,7 @@ describe('Report', () => {
     expect(within(robust.getByRole('row', { name: /^Main result/ })).getAllByRole('cell')[1]?.textContent).toBe('can’t be given');
     expect(robust.getByText(/^Main result \(locked\).*: The answer holds a number too large/)).toBeTruthy();
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 2 of 2 significant; about 0.1 expected by chance');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Export HTML' }).getAttribute('aria-disabled')).toBe('false');
   });
 
   test('a reading that fails in the engine itself still stops the report, and says so', async () => {
@@ -1379,13 +2188,13 @@ describe('the Export submenu', () => {
     return threadId;
   }
 
-  test('the replication package carries the combined report masked as the app shows it, with the engine’s script', async () => {
+  test('the replication package carries the combined report masked as the app shows it, with the engine’s two scripts', async () => {
     const threadId = await twoRuns();
     await store.actions.newEstimand('Does experience raise wages?', hash);
     expect(await exportAs('package', session(), threadId)).toBe('/tmp/package.zip');
     const [sent] = packaged;
     expect(sent?.projectId).toBe(project().id);
-    expect(sent?.analysis).toBe('# analysis\n');
+    expect(sent?.analysis).toEqual({ python: '# analysis\n', helper: '# helper\n', stata: '* analysis\n' });
     const report = sent?.report ?? '';
     expect(report).toMatch(/^<!DOCTYPE html>/);
     expect(report).toContain('Does schooling raise wages?');
@@ -1402,23 +2211,26 @@ describe('the Export submenu', () => {
     expect(packaged[0]?.report).toContain('Does experience raise wages?');
   });
 
-  test('this estimand’s report, the combined report and the script go through main’s save dialog', async () => {
+  test('this estimand’s report, the combined report and both scripts go through main’s save dialog', async () => {
     const threadId = await twoRuns();
     await store.actions.newEstimand('Does experience raise wages?', hash);
     await exportAs('report', session(), threadId);
     await exportAs('projectReport', session(), threadId);
     await exportAs('python', session(), threadId);
+    await exportAs('stata', session(), threadId);
     expect(saved.map(({ name, kind }) => [name, kind])).toEqual([
       ['Does schooling raise wages.html', 'html'],
       ['Does schooling raise wages.html', 'html'],
       ['analysis.py', 'python'],
+      ['analysis.do', 'stata'],
     ]);
     const lockedAt = project().threads.find((t) => t.id === threadId)?.lockLog.at(-1)?.at ?? '';
     expect(saved[0]?.content).toContain(`Locked at ${dateAndTime(lockedAt)}.`);
     expect(saved[0]?.content).not.toContain('Does experience raise wages?');
     expect(saved[1]?.content).toContain('Does experience raise wages?');
     for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);
-    expect(saved[2]?.content).toBe('# analysis\n');
+    expect(saved[2]).toMatchObject({ content: '# analysis\n', helper: '# helper\n' });
+    expect(saved[3]?.content).toBe('* analysis\n');
   });
 
   test('an estimand with no question yet has a heading of its own in the combined report', async () => {

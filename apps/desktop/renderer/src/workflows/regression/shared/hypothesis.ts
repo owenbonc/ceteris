@@ -65,9 +65,9 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
   return [a.term, b.term];
 }
 
-type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera'>;
+type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman' | 'overid' | 'endogeneity'>;
 
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test', overid: 'The overidentification test', endogeneity: 'The endogeneity test' };
 
 /** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
 const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
@@ -95,12 +95,33 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
     null: { kind: 'text', text: 'skewness of u = 0, kurtosis of u = 3' },
     words: 'The errors are as symmetric and as heavy-tailed as a normal distribution.',
   },
+  hausman: {
+    question: 'Do the fixed and random effects estimates differ? (Hausman)',
+    stat: 'F',
+    null: { kind: 'text', text: 'fixed effects β = random effects β' },
+    words: 'Fixed and random effects estimate the same slopes.',
+  },
+  overid: {
+    question: 'Do the instruments agree with each other? (overidentification)',
+    stat: 'χ²',
+    null: { kind: 'text', text: 'Cov(z, u) = 0 for every instrument z' },
+    words: 'Every instrument is unrelated to what the model leaves out.',
+  },
+  endogeneity: {
+    question: 'Do OLS and 2SLS differ? (endogeneity)',
+    stat: 'F',
+    null: { kind: 'text', text: 'OLS β = 2SLS β' },
+    words: 'OLS and 2SLS estimate the same slopes.',
+  },
 };
 
 const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: Diagnostic }> => test.kind in DIAGNOSTICS;
 
+/** What stands for the textbook Hausman statistic when the engine can't compute it (P2.2). */
+export const NO_TEXTBOOK = 'Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite';
+
 /** The name of a test that doesn't depend on the SE type, which its row has in place of one; null for one that does. */
-export const freeOfSe = (test: TestRequest): string | null => (isDiagnostic(test) && test.kind !== 'reset' ? TEST_NAMES[test.kind] : null);
+export const freeOfSe = (test: TestRequest): string | null => (test.kind === 'breuschPagan' || test.kind === 'white' || test.kind === 'jarqueBera' ? TEST_NAMES[test.kind] : null);
 
 /** The statistic a test reports: t for a linear test, F for joint, restrictions and nested, the diagnostics' own. */
 export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');
@@ -189,6 +210,12 @@ export const decidingP = (of: { p: number; hc3?: { p: number } }) => of.hc3?.p ?
  * own again: it shows once (rule 10).
  */
 export const oncePerSe = <T extends { se: string }>(rows: T[]): T[] => rows.filter((row, i) => rows.findIndex((r) => r.se === row.se) === i);
+
+/** The leading run's own SE type first, then the others with HC3 and classical last, as in one model's table (section 10). */
+export function inSeOrder<T extends { se: string }>([lead, ...rest]: T[]): T[] {
+  const last = (se: string) => ['HC3', 'classical'].indexOf(se);
+  return lead ? [lead, ...rest.sort((a, b) => last(a.se) - last(b.se))] : [];
+}
 
 export type Draft = {
   ask: Ask;

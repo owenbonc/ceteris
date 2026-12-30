@@ -1,9 +1,10 @@
 // The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
-// question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
-// model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
-// comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
+// question, reported model with its label, result, a 2SLS model's other two regressions and reasons, robustness, open
+// cards, sample changes, columns released and every model estimated, those that differ only in SE type as one block.
+// Nothing prints twice: the reported model's table and tests are under its result only. Every number comes from a masked
+// view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, refusedRows, renameLine, runName, sameSpec, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -11,13 +12,24 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
-import { CARDS, unmatchedGrouping, type CardId } from '../../workflows/regression/check';
-import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
-import { rowInputs, stillAsked } from '../../workflows/regression/robustness/alternatives';
+import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
+import { panelUnread } from '../../workflows/regression/robustness/alternatives';
+import { robustnessTable, type Line } from '../../workflows/regression/robustness/table';
+import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
+import { Block } from './Block';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
-import { type EstimandData, type ReportData, type RunData } from './load';
+import { type EstimandData, type PanelData, type ReportData, type RunData } from './load';
+
+const PanelLine = ({ panel }: { panel: PanelData | undefined }) =>
+  panel && (
+    <>
+      <br />
+      Panel: {panel.unit}
+      {panel.time === null ? ', no time column' : ` over ${panel.time}`} · {panel.shape}
+    </>
+  );
 
 export function Context({ data }: { data: ReportData }) {
   const { project, log } = data;
@@ -45,6 +57,7 @@ export function Context({ data }: { data: ReportData }) {
             ))}
             <br />
             <span className="muted">{d.meta.source ?? (d.meta.format === 'sample' ? 'Bundled sample (Wooldridge)' : `${d.meta.format.toUpperCase()} file`)}</span>
+            <PanelLine panel={data.panels[d.meta.hash]} />
             <span className="rep-hash muted">SHA-256 {d.meta.hash}</span>
           </li>
         ))}
@@ -106,6 +119,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
         </b>{' '}
         <InfoLink entry="label" />
       </p>
+      <p className="small">{[equationLine(locked.run.spec), estimatorOf(locked.run), runSe(locked)].join(' · ')}</p>
       <p className="small">
         Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
@@ -144,7 +158,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
+        <ResultsTable columns={[{ run: locked.run, view: locked.view, focus }]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
       {reads.some(({ where }) => where !== '') && (
         <div className="rep-table">
@@ -159,31 +173,106 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
       {locked.tests.length > 0 && (
         <>
           <h4>Tests on this model</h4>
-          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} precision={precision} />
+          <TestList tests={locked.tests} run={locked.run} binary={binary} precision={precision} />
         </>
       )}
     </section>
   );
 }
 
+const ANSWERS = { yes: 'Yes', no: 'No', unsure: 'Unsure' };
+
+/** A 2SLS model's first stage and reduced form as Result shows them, then 2SLS.4's answers in the user's own words (P2.3). */
+function Stages({ data: { project }, estimand: { thread, runs }, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const model = locked && dataset && ivModel(locked.run, frameOf(project, dataset, locked.run));
+  if (!model || !locked.view) return null;
+  const { run, view } = locked;
+  const { firstStage: first, reducedForm: reduced } = view;
+  const endogenous = model.endogenous.name;
+  const instruments = model.instruments.map((i) => i.name);
+  return (
+    <>
+      {first && (
+        <section className="rep-sec" data-copy>
+          <div className="rep-head">
+            <h3>{stageTitle('First stage', first, precision)}</h3>
+            <CopyTableButton />
+          </div>
+          {first.weak && (
+            <p className="small">
+              <Weak />
+            </p>
+          )}
+          <FirstStage run={view} endogenous={endogenous} instruments={instruments} precision={precision} />
+        </section>
+      )}
+      {reduced && (
+        <section className="rep-sec" data-copy>
+          <div className="rep-head">
+            <h3>{stageTitle('Reduced form', reduced, precision)}</h3>
+            <CopyTableButton />
+          </div>
+          <ReducedForm run={view} instruments={instruments} precision={precision} />
+          <Division run={view} endogenous={endogenous} instruments={instruments} precision={precision} />
+        </section>
+      )}
+      <section className="rep-sec">
+        <h3>Reasoning for the instruments (2SLS.4)</h3>
+        <p className="small muted">As the 2SLS.4 card stands now. It can change after the lock.</p>
+        <ul className="rep-list small">
+          {answersFor(thread.cards, model).map((answer, i) => {
+            const name = instruments[i] ?? '';
+            return (
+              <li key={name}>
+                <b>
+                  <Name>{name}</Name>
+                </b>
+                {(['only', 'unrelated'] as const).map((about) => {
+                  const [said, why] = [answer[about], answer[`${about}Why`]];
+                  return (
+                    <p key={about}>
+                      <Sentence text={INSTRUMENT_QUESTIONS[about](name, run.spec.outcome, endogenous)} names={[name, run.spec.outcome, endogenous]} /> <b>{said ? ANSWERS[said] : 'Not answered'}</b>
+                      {why && (
+                        <>
+                          {' '}
+                          · “<bdi className="rep-why">{why}</bdi>”
+                        </>
+                      )}
+                    </p>
+                  );
+                })}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </>
+  );
+}
+
 function Robustness({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const id = useId();
+  const { project, log } = data;
   const { thread, runs, judged } = estimand;
-  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
-  if (!locked?.view) return null;
-  const names = namesOf(data.project);
-  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
-  const main = judged.get(locked.run.id);
-  const judgedRows = rows.flatMap((row) => judged.get(row.run.id) ?? []);
-  const focus = focusName(data.project, thread, locked.run);
-  const coef = locked.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focus);
-  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focus ?? '', coef ?? null);
-  const refused = inputs
-    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
-    : [];
-  const summary = main && judgedRows.length === rows.length ? robustnessSummary(main, judgedRows) : null;
-  const unmatched = unmatchedGrouping(thread.cards);
+  const reported = runs.find((r) => r.run.id === thread.lockedRunId);
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  if (!reported?.view || !dataset) return null;
+  const names = namesOf(project);
+  const rowOf = (row: RunData) => ({ ...row, judged: judged.get(row.run.id) ?? null });
+  const locked = rowOf(reported);
+  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId)).map(rowOf);
+  const { lines, summary, cannotExist, unmatched, refused } = robustnessTable({
+    project,
+    thread,
+    dataset,
+    locked,
+    focus: focusName(project, thread, locked.run) ?? '',
+    rows,
+    panel: estimand.panel.answer,
+    refusals: refusedRows(log, thread.id, locked.run.id),
+  });
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (effect: Read['effect'] | undefined) => {
@@ -192,35 +281,25 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const rest = 'unavailable' in effect ? ['', '', ''] : [<Num x={effect.p} format={f.p} />, ...effect.ci.map(value)];
     return [value(effect.estimate), seCell(seIn(effect), value), ...rest];
   };
-  const named = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
-  const { models, whereOf } = asTable(named.map(({ row }) => judged.get(row.run.id) ?? null));
-  type Line = { row: RunData; label: string; effect: Read['effect'] | undefined; refused: string | undefined; holds: boolean | null | undefined };
-  const labelled = named.flatMap(({ row, label }, i): Line[] => {
-    const reads = models[i]?.reads ?? [];
-    const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.why, holds: holds?.[0] }];
-    return reads.map((read, at) => ({ row, label: whereOf(read) ? `${label}, ${whereOf(read)}` : label, effect: read.effect, refused: undefined, holds: holds?.[at] }));
-  });
-  const hc3Of = ({ row, effect }: Line) => effect && judgingHc3(effect, row.run.spec.se, locked.run.spec.se);
-  const withHc3 = labelled.some(hc3Of);
+  const nameOf = ({ row, label, where }: Line<typeof locked>) => `${row === locked ? '' : `Run ${String(row.number)}: `}${label}${where && `, ${where}`}`;
+  const drawn = lines.map((line) => ({ ...line, name: nameOf(line), effect: line.read?.effect, hc3: line.read && judgingHc3(line.read.effect, line.row.run.spec.se, locked.run.spec.se) }));
+  const withHc3 = drawn.some(({ hc3 }) => hc3);
   const { reasons, whyOf } = noSeReasons(
     id,
-    labelled.map((line) => {
-      const hc3 = hc3Of(line);
-      return { name: line.label, ses: [line.effect && seIn(line.effect), hc3 && seIn(hc3), line.refused === undefined ? undefined : { unavailable: line.refused }] };
-    }),
+    drawn.map(({ name, effect, hc3, why }) => ({ name, ses: [effect && seIn(effect), hc3 && seIn(hc3), why === undefined ? undefined : { unavailable: why }] })),
     names,
   );
-  const draw = (line: Line, i: number) => {
-    const { row, label, effect, refused: why, holds } = line;
-    const hc3 = hc3Of(line);
+  const draw = ({ row, name, effect, hc3, why, holds }: (typeof drawn)[number], i: number) => {
     const refusal = why === undefined ? undefined : { unavailable: why };
     return (
       <tr key={i}>
         <th scope="row">
-          <Sentence text={label} names={names} />
+          <Sentence text={name} names={names} />
         </th>
-        <Td>{runSe(row)}</Td>
+        <Td className="rep-names">
+          {runSe(row)}
+          {row.view && <SeWarningsCell run={row.run} view={row.view} />}
+        </Td>
         {cells(effect).map((cell, at) => (
           // The SE follows the estimate.
           <Td key={at} num aria-describedby={at === 0 ? whyOf(refusal) : at === 1 ? whyOf(effect && seIn(effect)) : undefined}>
@@ -282,18 +361,29 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                 </tr>
               </thead>
               <tbody>
-                {labelled.map(draw)}
+                {drawn.map(draw)}
               </tbody>
             </Table>
           </div>
-          {withHc3 && <p className="small muted">HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.</p>}
+          <SeWarningsNote rows={[locked, ...rows]} />
+          {withHc3 && <p className="small muted">HC3 p judges each line that has one. Every other line is judged by its own p.</p>}
           {reasons}
         </>
       )}
+      {estimand.panel.unread !== undefined && (
+        <p className="small">
+          {panelUnread} <Sentence text={estimand.panel.unread} names={names} />
+        </p>
+      )}
+      {cannotExist.map((line) => (
+        <p key={line} className="small">
+          <Sentence text={line} names={names} />
+        </p>
+      ))}
       {unmatched && <p className="small">{unmatched}</p>}
-      {refused.map(({ spec, reason }, i) => (
+      {refused.map(({ label, reason }, i) => (
         <p key={i} className="small">
-          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: {reason}
+          Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />
         </p>
       ))}
     </section>
@@ -318,7 +408,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
       {thread.lockedRunId && (
         <section className="rep-sec">
           <h3>Assumptions open at lock</h3>
-          {list(open.map((card) => <li key={card}>{card in CARDS ? CARDS[card as CardId].name : card}</li>))}
+          {list(open.map((card) => <li key={card}>{cardName(card)}</li>))}
         </section>
       )}
       <section className="rep-sec">
@@ -351,9 +441,31 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   );
 }
 
+/** A run whose equation no other run shares, in a table of its own with its tests. */
+function Alone({ data: { project }, estimand: { thread }, row, precision }: { data: ReportData; estimand: EstimandData; row: RunData; precision: Precision }) {
+  return (
+    <div className="rep-run" data-copy>
+      <div className="rep-head">
+        <h4>
+          Run {row.number}: <Sentence text={runName(project, row.run)} names={namesOf(project)} />
+        </h4>
+        {row.view && <CopyTableButton />}
+      </div>
+      {row.view && <ResultsTable columns={[{ run: row.run, view: row.view, focus: focusName(project, thread, row.run) }]} precision={precision} />}
+      {row.tests.length > 0 && <TestList tests={row.tests} run={row.run} binary={new Set(row.view?.binary)} precision={precision} />}
+      {row.failed !== undefined && (
+        <p className="small muted">
+          {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
+  const named = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
   return (
     <section className="rep-sec rep-models" data-copy>
@@ -361,62 +473,51 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Every model estimated</h3>
         <CopyTableButton />
       </div>
-      <Table className="rep-models-table">
-        <thead>
-          <tr>
-            <Th scope="col">Run</Th>
-            <Th scope="col">What changed</Th>
-            <Th scope="col">SE</Th>
-            <Th scope="col">Tests run</Th>
-            <Th scope="col">Looked at</Th>
-            <Th scope="col">Role</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs.map((row) => (
-            <tr key={row.run.id}>
-              <th scope="row">Run {row.number}</th>
-              <Td>
-                <Sentence text={runName(data.project, row.run)} names={names} />
-                {row.run.note && <span className="muted"> · {row.run.note}</span>}
-              </Td>
-              <Td>{runSe(row)}</Td>
-              <Td>
-                <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
-              </Td>
-              <Td className="tn">
-                {row.run.lookedAt ? (
-                  <>
-                    <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
-                  </>
-                ) : (
-                  'Not looked at'
-                )}
-              </Td>
-              <Td>{roleOf(row.run.id, thread, number)}</Td>
+      <div className="rep-table">
+        <Table className="rep-models-table">
+          <thead>
+            <tr>
+              <Th scope="col">Run</Th>
+              <Th scope="col">What changed</Th>
+              {named && <Th scope="col">Estimator</Th>}
+              <Th scope="col">SE</Th>
+              <Th scope="col">Tests run</Th>
+              <Th scope="col">Looked at</Th>
+              <Th scope="col">Role</Th>
             </tr>
-          ))}
-        </tbody>
-      </Table>
-      {runs
-        .filter((row) => row.run.id !== thread.lockedRunId)
-        .map((row) => (
-          <div key={row.run.id} className="rep-run" data-copy>
-            <div className="rep-head">
-              <h4>
-                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
-              </h4>
-              {row.view && <CopyTableButton />}
-            </div>
-            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />}
-            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} precision={precision} />}
-            {row.failed !== undefined && (
-              <p className="small muted">
-                {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}
-              </p>
-            )}
-          </div>
-        ))}
+          </thead>
+          <tbody>
+            {runs.map((row) => (
+              <tr key={row.run.id}>
+                <th scope="row">Run {row.number}</th>
+                <Td className="rep-names">
+                  <Sentence text={runName(data.project, row.run)} names={names} />
+                  {row.run.note && <span className="muted"> · {row.run.note}</span>}
+                </Td>
+                {named && <Td>{estimatorOf(row.run)}</Td>}
+                <Td className="rep-names">{runSe(row)}</Td>
+                <Td className="rep-names">
+                  <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
+                </Td>
+                <Td className="tn">
+                  {row.run.lookedAt ? (
+                    <>
+                      <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
+                    </>
+                  ) : (
+                    'Not looked at'
+                  )}
+                </Td>
+                <Td>{roleOf(row.run.id, thread, number)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+      {estimand.blocks.map((item) => {
+        if ('runs' in item) return <Block key={item.runs[0].run.id} data={data} estimand={estimand} block={item} precision={precision} />;
+        return item.run.id !== thread.lockedRunId && <Alone key={item.run.id} data={data} estimand={estimand} row={item} precision={precision} />;
+      })}
     </section>
   );
 }
@@ -428,6 +529,7 @@ export function EstimandReport({ data, estimand, precision, context }: { data: R
       <Question data={data} estimand={estimand} />
       <Reported data={data} estimand={estimand} />
       <Result data={data} estimand={estimand} precision={precision} />
+      <Stages data={data} estimand={estimand} precision={precision} />
       <Robustness data={data} estimand={estimand} precision={precision} />
       <Changes data={data} estimand={estimand} />
       <Models data={data} estimand={estimand} precision={precision} />

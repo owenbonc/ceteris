@@ -6,7 +6,7 @@ Guidance for every agent (and human) working in this repo.
 
 `SPEC.md` defines what the project does. Read the sections your task touches before writing code. If the spec is wrong or silent on something that matters, raise it. Don't improvise behaviour the spec doesn't describe. The non-negotiable rules in `SPEC.md` §3 override everything else, including convenience in tests.
 
-The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state), with Owen's visual reference in `docs/design/aurora-blend.jpg`. The app icon's master is `docs/design/app-icon.svg`, exported to `app-icon.png`.
+The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state). They cover Phase 1; what Owen picked for Phase 2's screens is written out in `SPEC.md` P2.2 and P2.3. Owen's visual reference is `docs/design/aurora-blend.jpg`. The app icon's master is `docs/design/app-icon.svg`, exported to `app-icon.png`.
 
 ## Conventions
 
@@ -63,6 +63,7 @@ pnpm lint
 pnpm test                 # vitest, including the engine inside Pyodide in Node (needs pnpm build or fetch-pyodide first)
 pnpm e2e                  # Playwright against the built app
 (cd engine && uv run --frozen pytest)
+(cd engine && PYTHONPATH=. uv run --frozen python tests/stata_pack.py <new folder>)   # the Stata check pack (P2-25)
 scripts/verify.sh         # the definition of done; part names run only those (CI's jobs; `secrets` is the pre-push hook)
 scripts/agent-setup.sh <base-ref>                   # first step in every agent worktree: reset to the base, identity, install
 node scripts/merge-gate.mjs <pr> owenbonc/ceteris   # the only way a PR merges: Review lines filled, every CI job present and green

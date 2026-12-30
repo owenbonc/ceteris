@@ -1,9 +1,9 @@
 // The five builds of 5.5 as one form: the builder shows it under its tabs, and the details card shows one kind of it to
 // change a built variable's recipe. It makes a recipe, never a column of numbers, and the engine checks it first.
 import type { Cell, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, sameRef, sameValue, termNames } from '@ceteris/project';
+import { builtFrom, datasetColumns, panelNow, refOf, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
-import { plainMessage } from '../../../../state';
+import { plainMessage, whileOpen } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
 import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { Teach } from '../../../../ui/explain';
@@ -12,6 +12,7 @@ import { InfoLink } from '../../../../ui/help';
 import { Icon } from '../../../../ui/icons';
 import { Menu, MenuItem } from '../../../../ui/menu';
 import { formatCount } from '../../../../ui/format';
+import { periodSet } from '../panel';
 import { categoriesOf, frameOf, groupCounts, refusedRows } from './frame';
 import {
   MANY_DUMMIES,
@@ -93,7 +94,10 @@ export function BuildForm({
   onLevels: () => void;
 }) {
   const [drafts, setDrafts] = useState<Partial<Record<Kind, Draft>>>(() => (editing ? { [editing.recipe.kind]: draftOf(editing.recipe) } : {}));
-  const draft = drafts[kind] ?? blankDraft(kind);
+  const time = panelNow(dataset)?.time ?? null;
+  // On a panel with a time column, Dummies opens on the period dummies (P2.2).
+  const blank = blankDraft(kind);
+  const draft = drafts[kind] ?? (blank.kind === 'dummies' && time !== null && !asFocus ? { ...blank, inputs: [time] } : blank);
   const update = (next: Draft) => {
     setDrafts((all) => ({ ...all, [next.kind]: next }));
   };
@@ -110,8 +114,8 @@ export function BuildForm({
     setFailure(null);
     try {
       const terms = [...dataset.terms.filter((r) => !(editing?.goes && r.id === editing.recipe.id)), recipe];
-      await frameOf(dataset, terms);
-      await onSubmit(recipe, dummy);
+      await whileOpen(frameOf(dataset, terms));
+      await whileOpen(onSubmit(recipe, dummy));
     } catch (error) {
       setFailure(plainMessage(error));
     } finally {
@@ -124,6 +128,8 @@ export function BuildForm({
       <DummiesForm
         dataset={dataset}
         draft={draft}
+        time={time}
+        editing={editing !== undefined}
         variables={variables}
         taken={taken}
         note={editing?.recipe.note}
@@ -134,6 +140,7 @@ export function BuildForm({
         asFocus={asFocus}
         onChange={update}
         onSubmit={(recipe, dummy) => void submit(recipe, dummy)}
+        onExisting={onExisting}
         onLevels={onLevels}
       />
     ) : (
@@ -166,6 +173,8 @@ export function BuildForm({
 
 /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
 type SubmitState = { busy: boolean; unchanged: boolean };
+const MAKING = 'Making the variable…';
+const UNCHANGED = 'Nothing has changed yet.';
 
 function SingleForm({
   project,
@@ -314,7 +323,7 @@ function SingleForm({
             error={problem}
             onChange={(event) => { onName(event.target.value.trim()); }}
           />
-          <Button variant="primary" icon={submitIcon} disabled={unchanged || problem !== null || refused === 'checking'} aria-disabled={busy} onClick={() => { onSubmit(recipe); }}>
+          <Button variant="primary" icon={submitIcon} off={busy ? MAKING : unchanged ? UNCHANGED : (problem ?? (refused === 'checking' ? 'Checking for values of zero or less' : null))} onClick={() => { onSubmit(recipe); }}>
             {submitLabel}
           </Button>
         </div>
@@ -378,6 +387,8 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
 function DummiesForm({
   dataset,
   draft,
+  time,
+  editing,
   variables,
   taken,
   note,
@@ -388,10 +399,14 @@ function DummiesForm({
   asFocus,
   onChange,
   onSubmit,
+  onExisting,
   onLevels,
 }: SubmitState & {
   dataset: Dataset;
   draft: Dummies;
+  /** The declared panel's time column, whose dummies are the period dummies. */
+  time: string | null;
+  editing: boolean;
   variables: Variable[];
   taken: ReadonlySet<string>;
   note: string | undefined;
@@ -400,31 +415,43 @@ function DummiesForm({
   asFocus: boolean;
   onChange: (draft: Draft) => void;
   onSubmit: (recipe: TermRecipe, dummy?: string) => void;
+  onExisting: ((variable: VariableRef) => void) | undefined;
   onLevels: () => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const groups = useGroups(dataset, draft.inputs, confirmed);
-  const addable = inputsFor('dummies', variables).filter((v) => !draft.inputs.includes(v.name));
+  const addable = inputsFor('dummies', variables, time).filter((v) => !draft.inputs.includes(v.name));
   const one = draft.inputs.length === 1 ? variables.find((v) => v.name === draft.inputs[0]) : undefined;
   // One binary column is already its own dummy: dummies come from a categorical column or from combinations.
-  const needsMore = draft.inputs.length === 0 || one?.kind === 'binary';
+  const needsMore = draft.inputs.length === 0 || (one?.kind === 'binary' && one.name !== time);
   const tableId = useId();
 
   const ready = groups.state === 'ready' ? groups.groups : [];
+  // The period dummies are one set: a period that has a dummy already, the file's or one made before, keeps it.
+  const isPeriods = time !== null && draft.inputs.length === 1 && draft.inputs[0] === time;
+  const set = isPeriods ? periodSet(dataset, ready.flatMap((g) => g.values)) : null;
+  const held = new Map(set?.dummies.filter((d) => d.inFile || !editing).map((d) => [groupKey([d.value]), d]));
   const base = draft.base && ready.some((g) => groupKey(g.values) === groupKey(draft.base ?? [])) ? draft.base : (ready[0]?.values ?? null);
   const names = dummyNames(draft.inputs, ready.map((g) => g.values), draft.names, taken);
   const nameOf = (values: Cell[]) => names[groupKey(values)] ?? '';
   const dummies = ready.filter((g) => base && groupKey(g.values) !== groupKey(base));
+  const toMake = dummies.filter((g) => !held.has(groupKey(g.values)));
   const problems = new Map(
-    dummies.map((g) => {
+    toMake.map((g) => {
       const name = nameOf(g.values);
-      const twice = dummies.filter((other) => nameOf(other.values) === name).length > 1;
+      const twice = toMake.filter((other) => nameOf(other.values) === name).length > 1;
       return [groupKey(g.values), nameProblem(name, taken) ?? (twice ? `Two dummies are called ${name}.` : null)];
     }),
   );
+  // The set as the tray will name it (P2.2): a lone period dummy by its own name.
+  const [lone] = isPeriods && dummies.length === 1 ? dummies : [];
+  const setName = lone ? (held.get(groupKey(lone.values))?.name ?? nameOf(lone.values)) : set && set.dummies.length > 1 ? set.name : plainName(draft.inputs.join('_'));
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
+  const heldFocus = focus && held.get(groupKey(focus.values));
+  const missing = dummies.length === 0 ? 'Every row is in the base group.' : asFocus && !focus ? 'Pick one in the table' : null;
+  const off = busy ? MAKING : unchanged ? UNCHANGED : ([...problems.values()].find((problem) => problem !== null) ?? missing);
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
     dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
 
@@ -462,6 +489,7 @@ function DummiesForm({
             ))}
           </Menu>
         )}
+        {isPeriods && <span className="small muted">period dummies</span>}
       </div>
       <Teach title="Dummies">
         One 0/1 variable per group, except the base group, which is left out so the dummies aren't collinear with the constant. Each coefficient compares its group with the base group.
@@ -514,12 +542,20 @@ function DummiesForm({
                   const key = groupKey(g.values);
                   const isBase = key === groupKey(base);
                   const problem = problems.get(key) ?? null;
+                  const own = held.get(key);
                   return (
                     <tr key={key}>
                       <td>{groupText(draft.inputs, g.values)}</td>
                       <td>
                         {isBase ? (
                           <Chip>Base group</Chip>
+                        ) : own ? (
+                          <span className="build-held">
+                            <span className="nm" title={own.name}>
+                              {own.name}
+                            </span>
+                            <span className="small muted">{own.inFile ? 'in the file' : 'already made'}</span>
+                          </span>
                         ) : (
                           <div className="build-dummy">
                             <input
@@ -532,7 +568,7 @@ function DummiesForm({
                               aria-describedby={problem ? `${tableId}-${String(row)}` : undefined}
                               onChange={(event) => { onChange({ ...draft, base, names: { ...draft.names, [key]: event.target.value.trim() } }); }}
                             />
-                            <IconButton icon="flag" size="sm" label={`Make ${groupText(draft.inputs, g.values)} the base group`} onClick={() => { onChange({ ...draft, base: g.values }); }} />
+                            {!isPeriods && <IconButton icon="flag" size="sm" label={`Make ${groupText(draft.inputs, g.values)} the base group`} onClick={() => { onChange({ ...draft, base: g.values }); }} />}
                             {problem && (
                               <span className="field-error" id={`${tableId}-${String(row)}`} role="status">
                                 {problem}
@@ -550,7 +586,7 @@ function DummiesForm({
                                 type="radio"
                                 name={tableId}
                                 checked={chosen === key}
-                                aria-label={`${nameOf(g.values)} as the variable of interest`}
+                                aria-label={`${own?.name ?? nameOf(g.values)} as the variable of interest`}
                                 onChange={() => { setChosen(key); }}
                               />
                             </label>
@@ -565,15 +601,24 @@ function DummiesForm({
           </div>
           <div className="build-submit">
             <span className="small muted">
-              {formatCount(dummies.length)} {dummies.length === 1 ? 'dummy' : 'dummies'} · set {plainName(draft.inputs.join('_'))}
+              {formatCount(dummies.length)} {dummies.length === 1 ? 'dummy' : 'dummies'} · set {setName}
+              {dummies.length > 0 && toMake.length === 0 && (set?.recipe ? ' · all made already' : ' · all in the file')}
             </span>
             <Button
               variant="primary"
               icon={submitIcon}
-              disabled={unchanged || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
-              aria-disabled={busy}
+              off={off}
               onClick={() => {
-                const made = recipe(ready, base);
+                const ref = heldFocus && refOf(heldFocus.name, dataset.meta.columns, dataset.clean, dataset.terms);
+                if (ref) {
+                  onExisting?.(ref);
+                  return;
+                }
+                if (isPeriods && toMake.length === 0) {
+                  onExisting?.(set?.recipe ? { term: set.recipe } : { column: dataset.panel?.time ?? '' });
+                  return;
+                }
+                const made = recipe([{ values: base }, ...toMake], base);
                 const dummy = made.kind === 'dummies' && focus ? made.params.dummies.find((d) => groupKey(d.values) === groupKey(focus.values))?.id : undefined;
                 onSubmit(made, dummy);
               }}
