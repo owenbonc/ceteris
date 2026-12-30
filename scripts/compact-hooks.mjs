@@ -52,7 +52,7 @@ export function countCompaction(note, sessionId) {
   /** @type {Record<string, number>} */
   let counts = {};
   try {
-    counts = JSON.parse(readFileSync(file, 'utf8'));
+    counts = { ...JSON.parse(readFileSync(file, 'utf8')) };
   } catch {}
   counts[sessionId] = (counts[sessionId] ?? 0) + 1;
   // The note matters more than its count, and a sandbox may keep the notes folder read-only.
