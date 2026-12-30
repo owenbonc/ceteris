@@ -181,10 +181,9 @@ function StatsTable({ columns, unit, format }: { columns: ColumnSummary[]; unit:
   const numbersOf = (c: Numeric) => {
     const { value, mean } = columnFormats(c, format);
     return [
-      { x: c.mean, format: mean, whole: false },
-      { x: c.sd, format, whole: false },
-      // The card's table keeps the decimals' place under a whole number, so the points line up.
-      ...[c.min, c.q1, c.median, c.q3, c.max].map((x) => ({ x, format: value, whole: format === formatValue && x !== null && !value(x).includes('.') })),
+      { x: c.mean, format: mean },
+      { x: c.sd, format },
+      ...[c.min, c.q1, c.median, c.q3, c.max].map((x) => ({ x, format: value })),
     ];
   };
   return (
@@ -217,8 +216,8 @@ function StatsTable({ columns, unit, format }: { columns: ColumnSummary[]; unit:
             <Td num>{formatCount(c.count)}</Td>
             <Td num>{formatCount(c.missing)}</Td>
             {c.kind === 'numeric'
-              ? numbersOf(c).map(({ x, format, whole }, i) => (
-                  <Td key={i} num className={whole ? 'su-whole' : undefined}>
+              ? numbersOf(c).map(({ x, format }, i) => (
+                  <Td key={i} num>
                     {x === null ? '' : format(x)}
                   </Td>
                 ))

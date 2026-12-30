@@ -12,6 +12,8 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('datasetReread'), ...read }),
   // from: the estimand Ask on another dataset copied.
   z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
+  // An estimand nothing was done under left the project (5.4).
+  z.strictObject({ ...at, type: z.literal('estimandRemoved'), threadId: id }),
   // The outcome or the variable of interest as changed on the estimand's page (null: none), with whether its question is
   // written; also logged when the page's question goes from blank to written or back. Its marking reads when they were set (5.4).
   z.strictObject({ ...at, type: z.literal('estimandDefined'), threadId: id, question: z.boolean(), outcome: variableRef.nullable(), focus: variableRef.nullable() }),
