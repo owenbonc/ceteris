@@ -2,10 +2,10 @@
 import { groupedBy } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import { cardWithoutNumbers } from './cards';
-import { collinearity, exogeneity, FAILS, followed, handledBySes, sampling, tabOf, untestedShape, type CardContext, type Checklist, type Shown } from './checklist';
+import { badControls, collinearity, exogeneity, FAILS, followed, handledBySes, sampling, tabOf, untestedShape, type CardContext, type Checklist, type Shown } from './checklist';
 import { panelNotes, restsOnNormality } from './notes';
 import { HandledBySes, Hausman, hausmanRow, StrictExogeneity, type LeftOut, type PanelModel } from './PanelCards';
-import { BadControls, Measurement, Omitted } from './Reasoning';
+import { Measurement, Omitted } from './Reasoning';
 import { Mlr6, pIn, sesOf } from './TestCards';
 
 /** left: what the Hausman test left out of its comparison. */
@@ -23,7 +23,7 @@ export function panelChecklist(at: PanelContext): Checklist {
   const questions = [
     tabOf(at, 'fe4-omitted', 'Omitted variables', notes['fe4-omitted'], (saved) => <Omitted saved={saved} focus={focus} outcome={outcome} over={unit} />),
     tabOf(at, 'fe4-measurement', 'Measurement error', notes['fe4-measurement'], (saved) => <Measurement saved={saved} estimand={at.thread.estimand} focus={focus} outcome={outcome} />),
-    tabOf(at, 'fe4-bad', 'Bad controls', notes['fe4-bad'], (saved) => <BadControls saved={saved} focus={focus} outcome={outcome} controls={at.controls} />),
+    badControls(at, 'fe4-bad', notes['fe4-bad']),
     strict('fe4-feedback', 'Feedback'),
     strict('fe4-lagged', 'Lagged outcome'),
     ...(fixed ? [] : [strict('re4-unit', 'Unit effect')]),
@@ -35,6 +35,7 @@ export function panelChecklist(at: PanelContext): Checklist {
     id: 'fe7',
     status: normal,
     missing: cardWithoutNumbers('fe7', tests),
+    problem: view ? `Jarque-Bera rejects normality, which classical SEs rest on with ${formatCount(view.n)} rows` : undefined,
     finding: (precision) => {
       if (view && !needed && normal === 'looks-fine') return `Not needed: ${view.seType === 'cluster' ? `SEs clustered by ${view.clusterBy ?? ''}` : `${formatCount(view.n)} rows`}`;
       return tests.jarqueBera ? `Jarque-Bera ${pIn(tests.jarqueBera, precision)}` : '';

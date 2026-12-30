@@ -17,16 +17,17 @@ import { Icon } from '../../../ui/icons';
 import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
-import { STATUS, StatusLegend, StatusSymbol } from '../../../ui/status';
+import { StatusSymbol } from '../../../ui/status';
 import { useInstrumentsLink } from '../model/instruments';
 import { periodSet } from '../model/panel';
 import { CardNote, DataChanged, RunName, formats, mdeNames, mdeReading, seName, useHidden, type MdeNames, type Precision } from '../shared';
+import { AssumptionList } from './AssumptionList';
 import { asksWhySwitch, CARDS, firstLook, labelIfLocked, type CardId } from './cards';
 import { ivModel } from './answers';
-import { cardsIn, openIn, type CardContext, type Shown, type Tab } from './checklist';
+import { cardsIn, openIn, unsettledDetail, unsettledIn, type CardContext, type Shown, type Tab } from './checklist';
 import { controlRows, pairReason } from './controls';
 import { ivChecklist } from './iv';
-import { LockDialog, type OpenCard } from './LockDialog';
+import { LockDialog, type UnsettledCard } from './LockDialog';
 import { LIST_NOTES } from './notes';
 import { olsChecklist } from './ols';
 import { panelChecklist } from './panel';
@@ -162,6 +163,8 @@ function CheckStep({
   // A second press can land before React re-renders, when `busy` still reads false (rules 2 and 5: one lock, one look).
   const inFlight = useRef(false);
   const rows = useRef(new Map<CardId, HTMLButtonElement>());
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [all, setAll] = useDraft(usePlaceKey(), 'all assumptions', false);
   const back = useRef<HTMLElement | null>(null);
   // Where focus lands in the peek: Done on a testable card; on a reasoning card, which has no Done, the card's content,
   // never the mark (a stray Enter would press it) nor the title's status (its tooltip would take the first Escape).
@@ -176,7 +179,8 @@ function CheckStep({
   const loaded = columnRecipes(snapshot.meta.columns, clean);
   const binary = view?.binary ?? [];
   // A column the data show is built from the variable of interest is no control either (5.1).
-  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)), view);
+  const recorded = builtFrom(focus, recipes, datasetColumns(dataset, clean));
+  const built = useHidden(run, recorded, view);
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
@@ -197,6 +201,8 @@ function CheckStep({
     cleaned,
     columns,
     controls,
+    // useHidden gives back what it was given until the engine answers, which it never does for a result that failed.
+    settling: built === recorded && !viewFailed,
     fixInModel,
   };
   const checklist = panel ? panelChecklist({ ...at, panel, left }) : iv ? ivChecklist({ ...at, iv }) : olsChecklist({ ...at, instrument: thread.estimand.reading === 'causal' ? instruments : undefined });
@@ -214,8 +220,11 @@ function CheckStep({
     const now = cards.findIndex(({ id }) => id === open);
     setOpen(cards[(now + step + cards.length) % cards.length]?.id ?? open);
   };
-  // Kept after closing, so the peek's close finds the row of the card it showed last.
-  if (open !== null) back.current = rows.current.get(open) ?? null;
+  // Kept after closing, so the peek's close finds the row of the card it showed last, or what folds it once it needs
+  // nothing. After each render, since marking the card takes its row away.
+  useEffect(() => {
+    if (open !== null) back.current = rows.current.get(open) ?? toggle.current;
+  });
 
   // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
   useEffect(() => {
@@ -241,11 +250,13 @@ function CheckStep({
   });
 
   const stillOpen = openIn(checklist);
-  const openList: OpenCard[] = stillOpen.map(({ id, status, missing, detail }) => ({
-    id,
-    name: CARDS[id].name,
-    status: status ?? 'not-checked',
-    detail: (missing?.lead ?? detail) || (status === 'cant-test' ? 'no reasoning yet' : 'still checking'),
+  // The variables a row or the lock dialog may name.
+  const named = [...Object.keys(view?.rowsLost ?? {}), ...run.spec.regressors];
+  const unsettled: UnsettledCard[] = unsettledIn(checklist).map((shown) => ({
+    id: shown.id,
+    name: CARDS[shown.id].name,
+    status: shown.status ?? 'not-checked',
+    detail: isolated(unsettledDetail(shown), named),
   }));
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
@@ -319,55 +330,21 @@ function CheckStep({
               </CardNote>
             )}
             <DataChanged project={project} dataset={dataset} run={run} />
-            <div className="check-legend">
-              <StatusLegend handled={estimator.kind !== 'ols'} />
-              <InfoLink entry="status" />
-            </div>
-            {checklist.map((group) => (
-              <section key={group.name} className="check-group" aria-labelledby={`check-${group.name}`}>
-                <h4 className="check-group-name" id={`check-${group.name}`}>
-                  {group.name}
-                </h4>
-                {group.cards.map((shown) => {
-                  const { id, status } = shown;
-                  const { name, subtitle } = CARDS[id];
-                  const said = found(shown, 'display');
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className="check-item"
-                      aria-haspopup="dialog"
-                      ref={(node) => {
-                        if (node) rows.current.set(id, node);
-                        else rows.current.delete(id);
-                      }}
-                      onClick={() => {
-                        setOpen(id);
-                      }}
-                    >
-                      {status ? (
-                        <Tip label={STATUS[status].label}>
-                          <span className={`status status-${status}`} role="img" aria-label={STATUS[status].label}>
-                            <Icon name={STATUS[status].icon} />
-                          </span>
-                        </Tip>
-                      ) : (
-                        <span className="status" aria-hidden="true">
-                          <Icon name="pin" />
-                        </span>
-                      )}
-                      <span className="check-name">
-                        {name}
-                        {subtitle && <span className="check-sub">{subtitle}</span>}
-                      </span>
-                      <span className="check-found tn">{said ? <Sentence text={said} names={Object.keys(view?.rowsLost ?? {})} /> : (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
-                      <Icon name="chev" small />
-                    </button>
-                  );
-                })}
-              </section>
-            ))}
+            <AssumptionList
+              checklist={checklist}
+              all={all}
+              onAll={setAll}
+              toggle={toggle}
+              onRow={(id, node) => {
+                if (node) rows.current.set(id, node);
+                else rows.current.delete(id);
+              }}
+              onOpen={setOpen}
+              found={(shown) => found(shown, 'display')}
+              names={named}
+              loading={!view && !viewFailed}
+              handled={estimator.kind !== 'ols'}
+            />
           </Card>
         </StepBody>
         <Margin>
@@ -436,7 +413,7 @@ function CheckStep({
             aria-haspopup="dialog"
             off={busy ? 'Locking…' : null}
             onClick={() => {
-              if (stillOpen.length === 0 && !whySwitch && !first) void lock();
+              if (unsettled.length === 0 && !whySwitch && !first) void lock();
               else setLocking(true);
             }}
           >
@@ -575,7 +552,7 @@ function CheckStep({
         open={locking}
         onOpenChange={setLocking}
         run={<RunName project={project} run={run} />}
-        cards={openList}
+        cards={unsettled}
         focus={focus}
         firstLook={first}
         whySwitch={whySwitch}

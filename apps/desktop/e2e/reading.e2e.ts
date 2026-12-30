@@ -224,6 +224,7 @@ test('with classical SEs and 526 rows, normality reads Not needed though Jarque-
   test.setTimeout(180_000);
   await readResult(await seed('classical', { outcome: 'wage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'classical' }, [], 'educ'), null);
   await onCheck();
+  await support.viewAll(page);
   const normality = page.getByRole('button', { name: /MLR\.6 Normality/ });
   await expect(normality).toContainText('Not needed: 526 rows', { timeout: 60_000 });
   await expect(normality.getByRole('img').first()).toHaveAccessibleName('Looks fine');

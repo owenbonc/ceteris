@@ -178,3 +178,10 @@ export const ringCuts = (page: Page) =>
     }
     return cuts;
   })()`);
+
+/** Every card of Check in its group, in place of what needs the user (5.6); the choice stays while the project is open. */
+export async function viewAll(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: /^(View all assumptions|Show what needs you)$/ });
+  await expect(toggle).toBeVisible({ timeout: 60_000 });
+  if ((await toggle.textContent()) === 'View all assumptions') await toggle.click();
+}

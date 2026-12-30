@@ -216,7 +216,7 @@ const STEPS: [string, string, string][] = [
     'Its own row in the sidebar opens its page. Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.',
   ],
   ['', 'Model', "Drag variables into the equation and press Estimate. On a panel, choose the estimator first. For 2SLS, give a regressor instruments from its details card. Test what belongs in the model."],
-  ['', 'Check', 'Open each assumption, then Lock and see result.'],
+  ['', 'Check', 'Work through the assumptions that need you, then Lock and see result.'],
   ['', 'Result', 'Read the result and test hypotheses about it.'],
   ['', 'Robustness', 'See what changes under other reasonable choices.'],
   ['', 'Report', "Read this estimand's report, then export it and the Python script. The project's menu exports every estimand in one report."],

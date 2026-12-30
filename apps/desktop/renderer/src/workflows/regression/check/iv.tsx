@@ -16,6 +16,7 @@ export function ivChecklist(at: IvContext): Checklist {
   const { overid, endogeneity } = verdictsOf(tests);
   const saved = savedInstruments(thread.id, thread.cards, iv);
   const marks = saved.each.map(({ answer }) => answer);
+  const waiting = iv.instruments.length > 1 && overid === undefined;
   const first = view?.firstStage;
   const weak = first?.weak;
   return [
@@ -53,13 +54,14 @@ export function ivChecklist(at: IvContext): Checklist {
         },
         {
           id: 'iv4',
-          status: overid === true ? 'violated' : iv.instruments.length > 1 && overid === undefined ? 'not-checked' : reasonedThrough(marks),
+          status: overid === true ? 'violated' : waiting ? 'not-checked' : reasonedThrough(marks),
           // A rejection still leaves the reasoning open.
-          open: saved.reasoned ? undefined : true,
+          open: overid === true && !saved.reasoned ? true : undefined,
+          problem: overid === false ? 'The instruments agree, which can’t show that any of them is valid' : undefined,
           // Without an overidentification test the instruments still have their reasoning.
           missing: tests.overid?.state === 'failed' ? cardWithoutNumbers('iv4', tests) : undefined,
           finding: () => (overid === true ? 'Rejects: the instruments don’t agree' : reasonedLine(marks)),
-          detail: reasonedLine(marks),
+          detail: saved.reasoned || waiting ? undefined : reasonedLine(marks),
           fails: "2SLS is biased, and more data doesn't fix it",
           fixable: overid === true,
           expands: 'card',

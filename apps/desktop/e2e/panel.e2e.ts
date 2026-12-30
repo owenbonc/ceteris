@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { brokenWords, launch, openSample, pickVariable, type Launched } from './support';
+import { brokenWords, launch, openSample, pickVariable, viewAll, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 let dir: string;
@@ -184,6 +184,7 @@ test('the builder opens on the period dummies, all in the file', async () => {
 
 test('Check shows fixed effects’ cards, with the robust Hausman test and no MLR card', async () => {
   await page.getByRole('button', { name: /Next: Check/ }).click();
+  await viewAll(page);
   await expect(cards().filter({ hasText: 'FE.3 Variation over time' })).toContainText('highest VIF', { timeout: 60_000 });
   await expect(cards().filter({ hasText: 'Fixed or random effects' })).toContainText('Consistent with fixed effects', { timeout: 60_000 });
   await expect(cards()).toHaveCount(8);
@@ -230,6 +231,7 @@ test('random effects from the results estimates at once, and its rejection reads
   await expect(page.locator('.res-table').first()).toContainText('educ', { timeout: 60_000 });
   await shoot('5-random-effects');
   await page.getByRole('button', { name: /Next: Check/ }).click();
+  await viewAll(page);
   await expect(cards().filter({ hasText: 'Fixed or random effects' })).toContainText('Rejects: the estimates differ', { timeout: 60_000 });
   await expect(cards()).toHaveCount(7);
   await cards().filter({ hasText: 'Fixed or random effects' }).click();

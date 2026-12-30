@@ -38,10 +38,12 @@ const CATALOGUE = {
   iv3: { name: '2SLS.3 Rank condition', subtitle: 'relevance', tests: [] },
   iv4: { name: '2SLS.4 Exogenous instruments', subtitle: 'exclusion', tests: ['overid'] },
   iv5: { name: '2SLS.5 Homoskedasticity', tests: [] },
-  endogeneity: { name: 'OLS or 2SLS', subtitle: 'endogeneity', tests: ['endogeneity'] },
+  endogeneity: { name: 'OLS or 2SLS', subtitle: 'endogeneity test', tests: ['endogeneity'] },
 } satisfies Record<string, Card>;
 export type CardId = keyof typeof CATALOGUE;
 export const CARDS: Record<CardId, Card> = CATALOGUE;
+/** A card's number, or the test a card without one is about, for a line that names several. */
+export const shortName = (id: CardId): string => /^\w+\.\d/.exec(CARDS[id].name)?.[0] ?? CARDS[id].subtitle ?? CARDS[id].name;
 /** A stored card id's name, as the lock's list of open cards names it in the report. */
 export const cardName = (id: string): string => (id in CARDS ? CARDS[id as CardId].name : id);
 

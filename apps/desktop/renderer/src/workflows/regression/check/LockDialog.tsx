@@ -1,5 +1,5 @@
 // The lock dialog (5.6, 4.3): never a gate. It opens on the estimand's first look, with its Pre-specified line, and
-// whenever cards are still open, listing them and offering Lock anyway; after the first look, locking a different model
+// whenever cards are violated or still open, listing them and offering Lock anyway; after the first look, locking a different model
 // asks Why switch to this model? (optional). Focus starts on Back, so Enter can't lock by accident.
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import type { ModelLabel } from '@ceteris/project';
@@ -10,7 +10,7 @@ import { Icon } from '../../../ui/icons';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, type Status } from '../../../ui/status';
 
-export type OpenCard = { id: string; name: string; status: Status; detail: string };
+export type UnsettledCard = { id: string; name: string; status: Status; detail: string };
 
 export function LockDialog({
   open,
@@ -28,7 +28,8 @@ export function LockDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   run: ReactNode;
-  cards: OpenCard[];
+  /** The violated cards and the open ones. */
+  cards: UnsettledCard[];
   /** The variable of interest's name, which a first look's title names. */
   focus: string;
   firstLook: boolean;
@@ -45,7 +46,11 @@ export function LockDialog({
   const [reason, setReason, clearReason] = useDraft(usePlaceKey(), `why-switch ${current}`, '');
   const field = useId();
   const n = cards.length;
-  const title = n > 0 ? `Lock with ${String(n)} ${n === 1 ? 'assumption' : 'assumptions'} open?` : firstLook ? `Lock this model and see the result on ${focus}?` : 'Lock this model?';
+  const violated = cards.filter(({ status }) => status === 'violated').length;
+  // The noun goes with the first count: "1 assumption violated and 2 open".
+  const counts = ([[violated, 'violated'], [n - violated, 'open']] as const).filter(([count]) => count > 0);
+  const said = counts.map(([count, what], i) => `${String(count)} ${i > 0 ? '' : count === 1 ? 'assumption ' : 'assumptions '}${what}`).join(' and ');
+  const title = n > 0 ? `Lock with ${said}?` : firstLook ? `Lock this model and see the result on ${focus}?` : 'Lock this model?';
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>

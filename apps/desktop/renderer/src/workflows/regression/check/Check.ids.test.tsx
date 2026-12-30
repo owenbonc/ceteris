@@ -108,6 +108,9 @@ test.each([
     const mark = within(dialog).queryByRole('button', { name: 'Mark as reasoned through' });
     if (mark) await user.click(mark);
   };
+  // The choice outlasts a case, as it does a visit.
+  const all = screen.queryByRole('button', { name: 'View all assumptions' });
+  if (all) await user.click(all);
   await user.click(document.querySelector('.check-item') as HTMLElement);
   const peek = await screen.findByRole('dialog');
   for (let i = document.querySelectorAll('.check-item').length; i > 0; i--) {

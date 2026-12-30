@@ -285,7 +285,10 @@ A card never holds a box. What the user should know about a card's content (the 
 The approved app icon (`docs/design/app-icon.svg`, bundled) at 22px beside the name at the top of the sidebar.
 
 ### Status symbols
-A symbol in its status colour, 20px with a 2 stroke: a ticked circle (looks fine), a triangle (violated), a question circle (can't be tested), a pen (reasoned through) and a dashed ring (not checked). The words are in the tooltip and accessible name, and a legend sits on Check and in Help.
+A symbol in its status colour, 20px with a 2 stroke: a ticked circle (looks fine), a triangle (violated), a question circle (can't be tested), a pen (reasoned through) and a dashed ring (not checked). The words are in the tooltip and accessible name, and a legend sits above Check's full list and in Help. The line of folded cards on Check pairs each symbol with its words, so it needs no legend.
+
+### Rows that need the user
+Check opens on them (SPEC 5.6): the status symbol, the card's name with one sentence of soft plum under it, and at the row's end what a press does ("Review", "Reason through") in the action blue before the chevron. The count above them is the group heading's size and weight, never a badge.
 
 ### Skeletons
 Rounded bars in the shape of the content that is loading, shimmering left to right over 1.4s, and still under reduced motion.

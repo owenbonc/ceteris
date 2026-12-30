@@ -14,7 +14,7 @@ import path from 'node:path';
 import { builtFrom, datasetColumns } from '@ceteris/project';
 import { APART, python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatR2, formatStat, formatValue } from '../renderer/src/ui/format';
-import { launch, openFile, pickVariable, saveTo } from './support';
+import { launch, openFile, pickVariable, saveTo, viewAll } from './support';
 
 let dir: string;
 let ceteris: ElectronApplication;
@@ -185,6 +185,9 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
 
   await button(/Next: Check/).click();
   await expect(heading('Check')).toBeVisible();
+  await expect(page.locator('.check-needs h4')).toHaveText(/attention$/, { timeout: 60_000 });
+  await look('Check as it opens');
+  await viewAll(page);
   await expect(page.getByRole('button', { name: /MLR\.6 Normality/ }).getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await look('Check');
   await button('Lock and see result').click();

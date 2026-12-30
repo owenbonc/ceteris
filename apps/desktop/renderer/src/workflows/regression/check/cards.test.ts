@@ -3,7 +3,7 @@
 import type { CardState, Estimator, LogEntry, Run, RunView, SeType, TestKind, TestView, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type Failed, type PanelKind, type Tests, type Verdicts } from './cards';
-import { cardsIn, openIn, type CardContext, type Checklist, type Shown } from './checklist';
+import { cardsIn, foldedLine, needOf, openIn, sorted, type CardContext, type Checklist, type Shown } from './checklist';
 import { ivChecklist } from './iv';
 import { olsChecklist } from './ols';
 import { panelChecklist } from './panel';
@@ -63,7 +63,7 @@ function contextOf(estimator: Estimator, se: SeType, cards: CardState[], tests: 
     released: [],
   };
   const read: RunView | null = view && { runId: 'r', visibility: 'hidden', estimator: estimator.kind, n: 526, df: 524, rowsLost: {}, coefs: [], fit: { state: 'hidden' }, binary: [], seType: se, mde: { unavailable: '' }, ...view };
-  return { run, thread, evidence: { view: read, viewFailed: null, tests, diagnose, focus: 'educ', outcome: 'lwage', related: () => '' }, unit: null, loaded: 526, cleaned: null, columns: [], controls: [], fixInModel: () => undefined };
+  return { run, thread, evidence: { view: read, viewFailed: null, tests, diagnose, focus: 'educ', outcome: 'lwage', related: () => '' }, unit: null, loaded: 526, cleaned: null, columns: [], controls: [], settling: false, fixInModel: () => undefined };
 }
 const idsOf = (cards: Shown[]) => cards.map((card) => card.id);
 const groupsOf = (checklist: Checklist) => checklist.map(({ name, cards }) => ({ name, cards: idsOf(cards) }));
@@ -88,7 +88,7 @@ test('MLR.5’s row never says classical SEs handle unequal spread', () => {
     const card = cardsIn(olsChecklist(contextOf({ kind: 'ols' }, se, [], answers({ breuschPagan: true, white: true }), null, {}))).find((c) => c.id === 'mlr5');
     return [card?.status, card?.finding('display')];
   };
-  expect(row('classical')).toEqual(['violated', 'Classical SEs assume equal spread']);
+  expect(row('classical')).toEqual(['violated', 'Equal spread is rejected, and classical SEs assume it']);
   expect(row('HC1')).toEqual(['violated', 'Handled by robust SEs']);
 });
 
@@ -192,6 +192,31 @@ describe('criterion 8: the cards a lock leaves open', () => {
   });
 });
 
+function sortsOnce(list: Checklist): void {
+  const { needs, waiting, rest } = sorted(list);
+  expect(needs.length + waiting + rest.length).toBe(cardsIn(list).length);
+  expect(new Set([...needs, ...rest]).size).toBe(needs.length + rest.length);
+  for (const card of rest) if (card.status === 'violated') expect(card.handled).toBe(true);
+  for (const card of needs) {
+    expect(needOf(card)).toMatch(/^[A-Z0-9].+\.$/);
+    // Not checked and listed: it says why, a check that didn't finish or SEs that assume it, never how far reasoning is.
+    if (card.status === 'not-checked') expect(needOf(card)).not.toMatch(/reasoned|checking/);
+  }
+  // Each folded card with a status is named once in the line.
+  expect(foldedLine(rest).flatMap(({ text }) => text.split(': ')[1]?.split(', ') ?? [])).toHaveLength(rest.filter(({ status }) => status !== null).length);
+}
+
+describe('5.6: what needs the user', () => {
+  test('every card is listed, still being checked or folded, once; a folded violation is one the SEs handle; every listed card says why', () => {
+    const marked = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
+    for (const verdicts of allVerdicts())
+      for (const cards of [[], marked])
+        for (const diagnose of [null, DIAGNOSE]) {
+          sortsOnce(ols({ cards, verdicts, diagnose, estimated: true }));
+        }
+  });
+});
+
 // P2.2's Check table: which cards each panel estimator has, and what each may read (P2-7, P2-9).
 const KINDS: PanelKind[] = ['fe', 're'];
 type PanelContext = { estimator: PanelKind; cards: CardState[]; se: 'classical' | 'cluster'; n: number; estimated: boolean; diagnose: Diagnosed; jarqueBera?: Verdict; hausman?: Verdict | 'nothing-to-compare' | TestView };
@@ -265,6 +290,20 @@ describe('an untestable card never shows looks fine (rule 7)', () => {
     // The MLR cards ask about other things, so their answers don't carry over.
     expect(panelCardStatus('fe4', panelContext({ cards: reasoned(['mlr4-omitted', 'mlr4-measurement', 'mlr4-bad', 'mlr4-proxy']) }))).toBe('cant-test');
   });
+});
+
+test('5.6: a control that looks new counts as still checking until the engine has said which are built from the variable of interest', () => {
+  const marked = [...REASONING.map((r) => r.id), 'mlr2'].map((card): CardState => ({ card, status: 'reasoned', answers: {} }));
+  const region = { key: 'south', ref: { term: 'region' }, about: { term: 'region' }, terms: ['south', 'west'] };
+  const list = (settling: boolean) => sorted(olsChecklist({ ...contextOf({ kind: 'ols' }, 'HC1', marked, answers({ reset: false, breuschPagan: false, white: false, jarqueBera: false }), DIAGNOSE, {}), controls: [region], settling }));
+  expect(list(true)).toMatchObject({ needs: [], waiting: 1 });
+  expect(list(false).waiting).toBe(0);
+  // A dummy set is named by all its dummies.
+  expect(list(false).needs.map(needOf)).toEqual(["The data can't test it. 3 of 4 reasoned · south and west are new."]);
+});
+
+test('5.6: on a panel model too, every card is listed, still being checked or folded, once', () => {
+  for (const c of everyContext()) sortsOnce(panel(c));
 });
 
 describe('the cards the estimate and the SE type decide', () => {
@@ -388,6 +427,27 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   const ivTests = (n: number) => testsOf({ kind: '2sls', endogenous: 'educ', instruments: ['z0', 'z1'].slice(0, n) });
   const ivCardStatus = (card: CardId, c: IvContext) => statusIn(checklist(c), card);
   const openIvCards = (c: IvContext) => idsOf(openIn(checklist(c)));
+
+  test('5.6: every card is listed, still being checked or folded, once, and 2SLS.4 is listed only once its test answers', () => {
+    for (const overid of [true, false, 'cant-test', undefined] as const)
+      for (const endogeneity of [true, false, undefined])
+        for (const reasoned of [[false], [true], [false, false], [true, false], [true, true]])
+          for (const weak of [true, false, undefined])
+            for (const se of ['classical', 'HC1'] as const) sortsOnce(checklist(iv({ overid, endogeneity, reasoned, weak, se })));
+    const needs = (c: IvContext, tests?: Tests) => {
+      const card = sorted(checklist(c, tests)).needs.find(({ id }) => id === 'iv4');
+      return card && needOf(card);
+    };
+    expect(needs(iv({ overid: undefined }))).toBeUndefined();
+    expect(needs(iv())).toBe('The instruments agree, which can’t show that any of them is valid. 0 of 2 reasoned.');
+    expect(needs(iv({ reasoned: [false], overid: undefined }))).toBe("The data can't test it. 0 of 1 reasoned.");
+    expect(needs(iv({ overid: true }))).toBe('Rejects: the instruments don’t agree. 0 of 2 reasoned.');
+    expect(needs(iv(), { overid: { state: 'failed', message: 'The engine stopped.' } })).toMatch(/didn't finish\.$/);
+  });
+
+  test('5.6: the folded line names a card without a number by its test', () => {
+    expect(foldedLine(sorted(checklist(iv())).rest).map(({ text }) => text)).toContain('2 look fine: endogeneity test, 2SLS.3');
+  });
 
   test('they sit in Wooldridge’s groups, and one instrument asks for no overidentification test', () => {
     expect(IV_GROUPS.map((g) => [g.name, g.cards])).toEqual([

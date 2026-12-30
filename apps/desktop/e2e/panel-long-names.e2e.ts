@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { brokenWords, launch, pickVariable, type Launched } from './support';
+import { brokenWords, launch, pickVariable, viewAll, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 const UNIT = 'household_identifier_assigned_at_the_first_interview';
@@ -149,6 +149,7 @@ test('Check’s bar keeps its numbers whole at 200% zoom, and the lock takes foc
   expect.soft(await sideways()).toEqual([]);
   await at('short');
   await press('Detailed explanations');
+  await viewAll(page);
   await page.locator('.check-item').filter({ hasText: 'Fixed or random effects' }).click();
   await expect(page.locator('.hausman')).toBeVisible({ timeout: 60_000 });
   for (const size of ['short', 'narrow', 'zoomed'] as const) {

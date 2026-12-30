@@ -60,7 +60,9 @@ export function useHidden(run: Run | null, recorded: Set<string>, view: RunView 
     actions.hidden(run.id).then((hidden) => {
       if (live) setFound({ runId: run.id, hidden });
     }, (error: unknown) => {
-      if (live && viewed) actions.fail(error);
+      if (!live || !viewed) return;
+      setFound({ runId: run.id, hidden: new Set(recorded) });
+      actions.fail(error);
     });
     return () => {
       live = false;
