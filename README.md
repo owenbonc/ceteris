@@ -38,13 +38,13 @@ The return to a year of education on the bundled WAGE1 sample, after the model w
 
 A project holds datasets and estimands. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome. Each dataset and each estimand has its own steps, and the sidebar keeps them in this order.
 
-<img src="docs/readme/steps.png" width="100%" alt="The steps in order. Each dataset: Data (load a file), Clean (health check, fixes you can undo), Summary (statistics per column). Each estimand, before you look: Estimand (question, outcome, variable of interest, expected sign), Model (build the equation), Check (one card per assumption). Then Lock and see result. After the lock: Result (reading, table, hypothesis tests), Robustness (other reasonable choices), Report (every model tried, exports).">
+<img src="docs/readme/steps.png" width="760" alt="The steps in order. Each dataset: Data (load a file), Clean (health check, fixes you can undo), Summary (statistics per column). Each estimand, before you look: Estimand (question, outcome, variable of interest, expected sign), Model (build the equation), Check (one card per assumption). Then Lock and see result. After the lock: Result (reading, table, hypothesis tests), Robustness (other reasonable choices), Report (every model tried, exports).">
 
 ## Look on purpose: the lock
 
 Running a regression, glancing at the coefficient and then adjusting the model until it looks right is the easiest way to fool yourself. Ceteris separates specifying a model from looking at its answer.
 
-<img src="docs/readme/lock.png" width="100%" alt="The wage equation's table before and after the lock. Before: educ's estimate reads 'shows at the lock' beside its standard error of 0.008, and R-squared is hidden, while exper, tenure and female show in full. After: educ's estimate is 0.087 and R-squared 0.3923, and every other number is the same.">
+<img src="docs/readme/lock.png" width="760" alt="The wage equation's table before and after the lock. Before: educ's estimate reads 'shows at the lock' beside its standard error of 0.008, and R-squared is hidden, while exper, tenure and female show in full. After: educ's estimate is 0.087 and R-squared 0.3923, and every other number is the same.">
 
 | | Before the lock | After the lock |
 | --- | --- | --- |
