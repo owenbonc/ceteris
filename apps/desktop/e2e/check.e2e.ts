@@ -235,7 +235,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // It opens on what needs the user, the rest folded: RESET rejects here, and two cards wait for reasoning (5.6).
   await expect(page.locator('.check-needs h4')).toHaveText('3 need your attention', { timeout: 60_000 });
   await expect(page.locator('.check-needs .check-item .check-name')).toContainText(['MLR.1 Linear', 'MLR.2 Random', 'MLR.4 Zero']);
-  await expect(page.locator('.check-folded')).toContainText('MLR.3, MLR.6');
+  await expect(page.locator('.check-folded')).toContainText('3 look fine: MLR.3, MLR.5, MLR.6');
   await shoot('needs');
   await support.viewAll(page);
   // Every check has run on Example 7.6's sort of model: RESET, Breusch-Pagan, White and Jarque-Bera.
