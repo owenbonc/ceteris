@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PreCompact and SessionStart (compact) hooks: an orchestrator session compacts within a stage instead of
 // handing over (pausing.md), so the summary is told what to keep and the resume note's live sections are put
-// back after it. The orchestrator writes the note's absolute path into .agents/resume-note; without that file,
+// back after it. The orchestrator writes the note's absolute path into .resume-note; without that file,
 // and inside subagents, both do nothing. Wired as the boncstack skill's apps/ files show.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ export const LIVE = ['Step in progress', 'In flight', 'Next, in order', 'Owner d
 
 /** @param {string} projectDir */
 export function notePath(projectDir) {
-  const pointer = path.join(projectDir, '.agents', 'resume-note');
+  const pointer = path.join(projectDir, '.resume-note');
   if (!existsSync(pointer)) return null;
   return readFileSync(pointer, 'utf8').trim() || null;
 }
@@ -38,7 +38,7 @@ function projectOf(input) {
 export function summaryInstructions(note) {
   return [
     `This session follows the boncstack skill; its resume note is ${note}.`,
-    'Keep word for word: the Priority, the stage, every In flight row (agent id, worktree, branch, report file), the Step in progress, owner decisions not yet in SPEC, and the next step.',
+    'Keep word for word: the Priority, the stage, every In flight row (agent id, worktree, branch, report file), the Step in progress, owner decisions not yet in SPEC, approvals with what they cover, and the next step.',
     'Drop file contents that can be read again.',
   ].join('\n');
 }
@@ -51,9 +51,17 @@ export function countCompaction(note, sessionId) {
   const file = `${note}.compactions.json`;
   /** @type {Record<string, number>} */
   let counts = {};
-  if (existsSync(file)) counts = JSON.parse(readFileSync(file, 'utf8'));
+  try {
+    counts = { ...JSON.parse(readFileSync(file, 'utf8')) };
+  } catch {
+    // No count yet, or one nobody can read: start again.
+  }
   counts[sessionId] = (counts[sessionId] ?? 0) + 1;
-  writeFileSync(file, `${JSON.stringify(counts, null, 2)}\n`);
+  try {
+    writeFileSync(file, `${JSON.stringify(counts, null, 2)}\n`);
+  } catch {
+    // The note matters more than its count, and a sandbox may keep the notes folder read-only.
+  }
   return counts[sessionId];
 }
 
