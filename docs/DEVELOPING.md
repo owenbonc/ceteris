@@ -2,6 +2,28 @@
 
 This page is for people who want to run or change the code. What the app does is in the [README](../README.md); what it must do is in [`SPEC.md`](../SPEC.md); the conventions for working in the repository are in [`AGENTS.md`](../AGENTS.md).
 
+## Build the app to use it
+
+You need git, Node.js 24.2 or later, and pnpm 9.15.9 (`corepack enable` provides it). From the folder that should hold the code:
+
+```bash
+git clone --depth 1 https://github.com/owenbonc/ceteris.git && cd ceteris
+pnpm install && pnpm build
+pnpm --filter @ceteris/desktop run package
+```
+
+The app is then in `apps/desktop/release/`:
+
+| System | What to do with it |
+| --- | --- |
+| macOS | Move `mac-arm64/Ceteris.app` (`mac/Ceteris.app` on an Intel Mac) to Applications. |
+| Windows | Run `win-unpacked/Ceteris.exe`, and keep that whole folder together. |
+| Linux | Run `linux-unpacked/ceteris`, and keep that whole folder together. |
+
+These steps have been tried on an Apple silicon Mac only. On Windows, pnpm must run the repository's scripts with Git's bash, so set it first: `pnpm config set script-shell "C:\Program Files\Git\bin\bash.exe"`.
+
+To update, run `git pull` and the last two commands again. Until the first release, a new build may refuse a project an older one saved, so keep your data files.
+
 ## Run from source
 
 Prerequisites:
