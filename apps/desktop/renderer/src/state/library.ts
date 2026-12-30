@@ -68,16 +68,6 @@ export const libraryActions = {
     await refreshLibrary();
   },
 
-  async forgetProject(projectId: string): Promise<void> {
-    await api().invoke('project:forget', { projectId });
-    await refreshLibrary();
-  },
-
-  /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
-  async deleteProject(projectId: string): Promise<void> {
-    if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
-  },
-
   async revealProject(projectId: string): Promise<void> {
     await api().invoke('project:reveal', { projectId });
   },

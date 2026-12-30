@@ -183,14 +183,14 @@ describe('saving a project', () => {
     expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, helper, stata: doFile }, versions })).toEqual({ path: file, projectId: 'p1' });
     const files = await unzipped(file);
     expect(Object.keys(files).sort()).toEqual(
-      ['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
+      ['README.txt', 'analysis.do', 'analysis.py', 'ctrs_func.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
     );
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(JSON.parse(text(files['recipe.json']))).toEqual(project);
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(JSON.parse(text(files['results.json']))).toEqual({ A: results });
     expect(text(files['analysis.py'])).toBe(script);
-    expect(text(files['ceteris_replication.py'])).toBe(helper);
+    expect(text(files['ctrs_func.py'])).toBe(helper);
     expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     expect(text(files['README.txt'])).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
@@ -486,17 +486,17 @@ describe('the replication package', () => {
     expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: script, helper, stata: doFile }, versions })).toBe(file);
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
     const files = await unzipped(file);
-    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
+    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ctrs_func.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(text(files['report.html'])).toBe(report);
     expect(text(files['analysis.py'])).toBe(script);
-    expect(text(files['ceteris_replication.py'])).toBe(helper);
+    expect(text(files['ctrs_func.py'])).toBe(helper);
     expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     const readme = text(files['README.txt']);
-    for (const name of ['report.html', 'analysis.py', 'ceteris_replication.py', 'analysis.do', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
+    for (const name of ['report.html', 'analysis.py', 'ctrs_func.py', 'analysis.do', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
     expect(readme).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
   });
@@ -1799,7 +1799,8 @@ describe('deleting a project with no file', () => {
     await started('p1', group.id);
     await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     answer(1);
-    expect(await invoke('project:delete', { projectId: 'p1' })).toBe(false);
+    expect(await invoke('project:confirmDelete', { projectId: 'p1' })).toBe(false);
+    await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('only once you confirm it');
     expect(dialog.showMessageBox).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Delete “Returns to education”?', detail: expect.stringContaining('can’t be undone') as unknown, buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1 }),
     );
@@ -1807,20 +1808,40 @@ describe('deleting a project with no file', () => {
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1' }]);
 
     answer(0);
-    expect(await invoke('project:delete', { projectId: 'p1' })).toBe(true);
+    expect(await invoke('project:confirmDelete', { projectId: 'p1' })).toBe(true);
+    await invoke('project:delete', { projectId: 'p1' });
     expect(await readdir(path.join(userData, 'working'))).toEqual([]);
     expect(await invoke('project:recent')).toEqual([]);
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: [] }]);
   });
 
-  it('is refused for the open project and for one with a file, asking nothing and keeping both', async () => {
+  it('is asked of the open project, which stays as it is until it is closed', async () => {
     await started('p1');
+    answer(0);
+    expect(await invoke('project:confirmDelete', { projectId: 'p1' })).toBe(true);
     await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('close it before deleting');
+    expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
+  });
+
+  it('is refused once a save after the question has given the project a file', async () => {
+    await started('p1');
+    answer(0);
+    await invoke('project:confirmDelete', { projectId: 'p1' });
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('has a file');
+    expect(await readFile(file)).toBeTruthy();
+  });
+
+  it('is refused for one with a file, asking nothing and keeping it', async () => {
+    await started('p1');
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
+    await expect(invoke('project:confirmDelete', { projectId: 'p1' })).rejects.toThrow('has a file');
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(await readFile(file)).toBeTruthy();
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: file }]);
@@ -1888,6 +1909,8 @@ describe('project groups', () => {
     await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
     expect(await invoke('project:recent')).toMatchObject([{ name: 'Wages' }]);
+    await expect(invoke('project:forget', { projectId: 'p1' })).rejects.toThrow('close it before removing');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await invoke('project:forget', { projectId: 'p1' });
     expect(await invoke('project:recent')).toEqual([]);
     expect(await readFile(file)).toBeTruthy();

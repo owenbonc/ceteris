@@ -336,7 +336,6 @@ test('Robustness has the classical SEs and OLS beside 2SLS, and the report names
   const file = path.join(dir, 'report.html');
   await saveTo(app.ceteris, file);
   await press('Export HTML');
-  await press('Save the file');
   await expect(page.getByText(/^Saved to .*report\.html/)).toBeVisible();
   expect(await stages('main.display', `new DOMParser().parseFromString(${JSON.stringify(await readFile(file, 'utf8'))}, 'text/html')`)).toEqual(onResult);
 

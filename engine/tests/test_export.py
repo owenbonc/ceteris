@@ -55,7 +55,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 GENERATOR = {"0", "1", "2", "3", "8", "250"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
-# A Python that reads nothing of the user's own, and still finds ceteris_replication.py beside analysis.py, unlike -I.
+# A Python that reads nothing of the user's own, and still finds ctrs_func.py beside analysis.py, unlike -I.
 APART = ("-E", "-s")
 
 
@@ -200,7 +200,7 @@ class Fixture:
         as JSON."""
         script = export_python(self.project)
         (self.folder / "analysis.py").write_text(script, encoding="utf-8")
-        (self.folder / "ceteris_replication.py").write_text(replication(), encoding="utf-8")
+        (self.folder / "ctrs_func.py").write_text(replication(), encoding="utf-8")
         out = self.folder / "rerun.json"
         code = f"import json, runpy; json.dump(runpy.run_path('analysis.py')['results'], open({str(out)!r}, 'w'))"
         done = subprocess.run([sys.executable, *APART, "-W", "error", "-c", code], cwd=self.folder, capture_output=True)
@@ -402,7 +402,7 @@ def check(fixture: Fixture) -> str:
     known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
     # The project holds left-out rows' positions, from 0, and the script their numbers, from 1.
     counters |= {str(row + 1) for run in fixture.project["runs"] for row in run["spec"].get("excludeRows", [])}
-    stray = set(NUMBER.findall(HASH.sub("", script))) - known - counters - GENERATOR
+    stray = set(NUMBER.findall(HASH.sub("", script).replace(export._replication_version(), ""))) - known - counters - GENERATOR
     assert not stray, stray
     nodes = list(ast.walk(ast.parse(script)))
     assert not [n for n in nodes if isinstance(n, ast.FunctionDef | ast.ClassDef | ast.Lambda)]
@@ -1705,7 +1705,7 @@ def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path, 
     monkeypatch.syspath_prepend(tmp_path)
     with contextlib.redirect_stdout(io.StringIO()) as shown:
         runpy.run_path(str(tmp_path / "analysis.py"))
-    sys.modules.pop("ceteris_replication")
+    sys.modules.pop("ctrs_func")
     assert "عمر" in shown.getvalue()
 
 
@@ -1842,7 +1842,7 @@ def test_a_version_mismatch_warns_and_still_runs(tmp_path):
     )
     helper = replication().replace(f'"pandas": "{pd.__version__}"', '"pandas": "0.0.0"')
     (tmp_path / "analysis.py").write_text(export_python(f.project))
-    (tmp_path / "ceteris_replication.py").write_text(helper)
+    (tmp_path / "ctrs_func.py").write_text(helper)
     done = subprocess.run(
         [sys.executable, *APART, "analysis.py"], cwd=tmp_path, check=True, capture_output=True, text=True
     )
@@ -1877,15 +1877,39 @@ def test_the_script_says_what_each_name_it_imports_does_and_what_is_missing_with
     logged = check(f)
     wanted = ["load", "fit", "estimate", "effects", "show"]
     for text, names in ((plain, wanted), (logged, [*wanted[:4], "tested", "reset", "show"])):
-        (imports,) = re.findall(r"^from ceteris_replication import \(\n(.*?),\n\)$", text, re.M | re.S)
+        (imports,) = re.findall(r"^from ctrs_func import \(\n(.*?),\n\)$", text, re.M | re.S)
         assert re.split(r",\s+", imports.strip()) == names
-        assert re.findall(r"^# (\w+): \S", text.partition(")\n\n")[2].partition("\n\n")[0], re.M) == names
+        assert re.findall(r"^# (\w+): \S", text.partition(",\n)\n\n")[2].partition("\n\n")[0], re.M) == names
     assert "import numpy" not in plain and "\nimport numpy as np\n" in logged
     assert export._VOCABULARY.keys() <= script.keys()
-    (tmp_path / "ceteris_replication.py").unlink()
+    (tmp_path / "ctrs_func.py").unlink()
     run = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
-    error = "No module named 'ceteris_replication'"
+    error = "No module named 'ctrs_func'"
     assert run.returncode == 1 and run.stderr.endswith(f"\nModuleNotFoundError: {error}\n") and f'"{error}"' in plain
+
+
+def test_the_script_runs_only_on_the_helper_version_it_was_exported_with(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wage1"), {"column": "educ"}, small_sample=False)
+    f.run(thread, "educ", {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"})
+    (tmp_path / "analysis.py").write_text(export_python(f.project))
+    helper = replication()
+    (version,) = re.findall(r'^VERSION = "(\w{12})"$', helper, re.M)
+    # The last has no version and none of the names the script imports.
+    for other in (helper.replace(version, "0" * 12), helper.replace("def fit(", "def fitted(").replace(version, "1" * 12), ""):
+        (tmp_path / "ctrs_func.py").write_text(other)
+        run = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+        assert (run.returncode, run.stdout, run.stderr) == (1, "", export.OTHER_VERSION + "\n")
+    (tmp_path / "ctrs_func.py").write_text(replication())
+    done = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode == 0 and "Run 1: wage on educ" in done.stdout
+
+
+def test_the_helper_version_follows_its_contents(monkeypatch):
+    before = export._replication_version()
+    assert export._replication_version() == before
+    monkeypatch.setattr(export, "TOO_LONG", "other words")
+    assert export._replication_version() != before
 
 
 def test_the_helper_file_defines_what_script_py_does_as_it_stands_and_every_name_it_uses(script):

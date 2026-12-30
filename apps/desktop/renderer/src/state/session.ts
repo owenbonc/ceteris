@@ -283,6 +283,25 @@ export const sessionActions = {
     await refreshLibrary();
   },
 
+  /** Remove from the list, closing the open project first as archiving does. */
+  async forgetProject(projectId: string): Promise<void> {
+    await queuedOpen(async () => {
+      if (state.session?.project.id === projectId) await close();
+      await api().invoke('project:forget', { projectId });
+    });
+    await refreshLibrary();
+  },
+
+  /** Delete project…, for a project with no file: main asks while it is still as it was, and only a Delete there closes and removes it. */
+  async deleteProject(projectId: string): Promise<void> {
+    if (!(await api().invoke('project:confirmDelete', { projectId }))) return;
+    await queuedOpen(async () => {
+      if (state.session?.project.id === projectId) await close();
+      await api().invoke('project:delete', { projectId });
+    });
+    await refreshLibrary();
+  },
+
   async archiveGroup(groupId: string, archived: boolean): Promise<void> {
     await queuedOpen(async () => {
       const openId = state.session?.project.id;

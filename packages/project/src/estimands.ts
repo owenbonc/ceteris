@@ -44,7 +44,7 @@ export const written = (thread: Thread): boolean => !sameValue(thread, freshThre
 /** Takes an estimand nothing was done under out of the project; the log keeps that it was there (5.4). */
 export function removeEstimand(project: Project, { threadId, now, log }: { threadId: string; now: string; log: LogEntry[] }): Change {
   threadOf(project, threadId);
-  if (!removable(log, threadId)) throw new Error('An estimand with a model, a released column or a copy can’t be removed: the report counts it (5.4).');
+  if (!removable(log, threadId)) throw new Error('An estimand with a model, a released column or a copy can’t be deleted: the report counts it (5.4).');
   return logged(project, { type: 'estimandRemoved', at: now, threadId });
 }
 

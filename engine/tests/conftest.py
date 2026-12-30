@@ -43,7 +43,7 @@ def wooldridge_data() -> Callable[[str], pd.DataFrame]:
 
 @pytest.fixture(scope="session")
 def script() -> dict:
-    """The names ceteris_replication.py defines, which an exported analysis.py runs on."""
-    names = {"__file__": __file__, "__name__": "ceteris_replication"}
-    exec(compile(replication(), "ceteris_replication.py", "exec"), names)
+    """The names ctrs_func.py defines, which an exported analysis.py runs on."""
+    names = {"__file__": __file__, "__name__": "ctrs_func"}
+    exec(compile(replication(), "ctrs_func.py", "exec"), names)
     return names

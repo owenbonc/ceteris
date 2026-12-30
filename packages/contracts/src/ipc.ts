@@ -10,7 +10,7 @@ const done = z.void();
 const projectId = z.strictObject({ projectId: id });
 // The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
 const versions = initResult.shape.versions;
-// analysis.py, the ceteris_replication.py it imports, and analysis.do, as the engine wrote them.
+// analysis.py, the ctrs_func.py it imports, and analysis.do, as the engine wrote them.
 const analysis = z.strictObject({ python: z.string(), helper: z.string(), stata: z.string() });
 export type Analysis = z.infer<typeof analysis>;
 // A report or script the renderer hands main to write; capped so one message can't exhaust main's memory.
@@ -119,7 +119,7 @@ export const channels = {
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
   // Saves a report (HTML), the Python script or the Stata do-file where the user picks in main's dialog; the path, or null when cancelled.
-  // helper: ceteris_replication.py, which main writes beside the Python script.
+  // helper: ctrs_func.py, which main writes beside the Python script.
   'file:save': {
     input: z.discriminatedUnion('kind', [
       z.strictObject({ name: id, kind: z.enum(['html', 'stata']), content: document }),
@@ -128,11 +128,12 @@ export const channels = {
     output: id.nullable(),
   },
   'project:recent': { input: none, output: z.array(recentProject) },
-  // Remove from list, for a project with a file: the file and any working copy stay on disk.
+  // Remove from the list, for a project with a file that isn't open (the renderer closes the open one first): the file and any working copy stay on disk.
   'project:forget': { input: projectId, output: done },
-  // Delete project…, for a project with no file that isn't open: asks first in main, then removes its working copy and
-  // its entry; false when the user cancelled.
-  'project:delete': { input: projectId, output: z.boolean() },
+  // Delete project…, for a project with no file, open or not: main asks; false when the user cancelled.
+  'project:confirmDelete': { input: projectId, output: z.boolean() },
+  // Once confirmed there, and once the renderer has closed the open one: removes its working copy and its entry.
+  'project:delete': { input: projectId, output: done },
   // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
   'project:archived': { input: none, output: z.array(id) },
   // Archives a project in the recent list that isn't open (the renderer closes the open one first), or brings it back with

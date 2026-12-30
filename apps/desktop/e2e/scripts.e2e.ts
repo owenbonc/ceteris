@@ -230,8 +230,8 @@ test('every number and test the report prints under each kind of Phase 2 model i
   await mkdir(alone);
   await saveTo(app.ceteris, path.join(alone, 'analysis.py'));
   await fileMenu('Export', 'Python Script');
-  await expect.poll(() => readdir(alone).then((names) => names.sort()), { timeout: 60_000 }).toEqual(['analysis.py', 'ceteris_replication.py']);
-  for (const name of ['analysis.py', 'ceteris_replication.py']) expect(await readFile(path.join(alone, name))).toEqual(await readFile(path.join(unzipped, name)));
+  await expect.poll(() => readdir(alone).then((names) => names.sort()), { timeout: 60_000 }).toEqual(['analysis.py', 'ctrs_func.py']);
+  for (const name of ['analysis.py', 'ctrs_func.py']) expect(await readFile(path.join(alone, name))).toEqual(await readFile(path.join(unzipped, name)));
   const printed = await printedIn(await readFile(path.join(unzipped, 'report.html'), 'utf8'));
   python([...APART, '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
   const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as Record<string, Rerun>;

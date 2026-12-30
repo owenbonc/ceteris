@@ -400,15 +400,15 @@ test('Remove takes a blank estimand out at once and a written one after asking, 
   await plus();
   await page.getByRole('textbox', { name: 'Question' }).fill(gone);
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: /^Remove/ }).click();
-  const asked = page.getByRole('alertdialog', { name: 'Remove this estimand?' });
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  const asked = page.getByRole('alertdialog', { name: 'Delete this estimand?' });
   await expect(asked).toContainText(gone);
-  await shot('remove-asks');
+  await shot('delete-asks');
   await asked.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(gone);
   await sidebar().getByRole('button', { name: `Menu of ${gone}` }).click();
-  await page.getByRole('menuitem', { name: /^Remove/ }).click();
-  await asked.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  await asked.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(menus).toHaveCount(0);
   await expect(page.locator('.crumb')).toHaveText(kept);
 

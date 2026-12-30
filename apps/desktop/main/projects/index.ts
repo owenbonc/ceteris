@@ -1,6 +1,6 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
 import type { Analysis, ChannelInput, Project } from '@ceteris/contracts';
-import { renameProject } from '@ceteris/project';
+import { plainName, renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { access, realpath } from 'node:fs/promises';
@@ -38,6 +38,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const working = workingCopies(userData);
   // The project open in the window: the only one the renderer may change.
   let current: string | null = null;
+  // The project the user last answered Delete for, until it is deleted or another is asked about.
+  let confirmedDelete: string | null = null;
   const now = () => new Date().toISOString();
   /** One job at a time on a project's files, so a save never reads them mid-write. */
   const inCopy = <T>(projectId: string, job: () => Promise<T>) => serial(working.dir(projectId), job);
@@ -105,8 +107,6 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return withExtension(filePath, extension);
   }
 
-  const plainName = (name: string) => name.replace(/[/\\:*?"<>|]/g, '-');
-
   const chooseTarget = (name: string) =>
     chooseSave(
       {
@@ -123,6 +123,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     const owner = window();
     const { canceled, filePaths } = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     return canceled ? null : (filePaths[0] ?? null);
+  }
+
+  /** The list's entry of a project Delete project… may remove: one with no file. */
+  async function deletable(projectId: string) {
+    const entry = await library.entry(projectId);
+    if (!entry) throw new Error('That project isn’t in the list.');
+    if (entry.path !== null) throw new Error('That project has a file, so Ceteris won’t delete it: remove it from the list instead.');
+    return entry;
   }
 
   /** Delete project's question, Cancel the default, so only a deliberate Delete removes a project (5.11). */
@@ -205,19 +213,30 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
 
   const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
-    'project:forget': ({ projectId }) => library.forget(projectId),
+    // The renderer closes the open project first, as for archiving.
+    'project:forget': async ({ projectId }) => {
+      if (projectId === current) throw new Error('That project is open: close it before removing it from the list.');
+      await library.forget(projectId);
+    },
+
+    // Asked while the project may still be open, so Cancel leaves it so; only this question's Delete lets project:delete run.
+    async 'project:confirmDelete'({ projectId }) {
+      confirmedDelete = null;
+      if (!(await confirmDelete((await deletable(projectId)).name))) return false;
+      confirmedDelete = projectId;
+      return true;
+    },
 
     async 'project:delete'({ projectId }) {
-      const entry = await library.entry(projectId);
-      if (!entry) throw new Error('That project isn’t in the list.');
-      if (entry.path !== null) throw new Error('That project has a file, so Ceteris won’t delete it: remove it from the list instead.');
-      return inCopy(projectId, async () => {
+      if (confirmedDelete !== projectId) throw new Error('Ceteris deletes a project only once you confirm it.');
+      confirmedDelete = null;
+      await inCopy(projectId, async () => {
+        // Checked in its turn: a save asked for after the question may have given it a file.
+        await deletable(projectId);
         if (projectId === current) throw new Error('That project is open: close it before deleting it.');
-        if (!(await confirmDelete(entry.name))) return false;
         // The entry goes first: a copy left by a failed removal is offered back, never listed without its files.
         await library.discard(projectId);
         await working.remove(projectId);
-        return true;
       });
     },
     'project:archived': () => library.archived(),

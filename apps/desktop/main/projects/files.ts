@@ -103,8 +103,8 @@ export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): 
   return parsed.data;
 }
 
-/** The app's own code that analysis.py imports, by this name, from its own folder (5.10). */
-export const HELPER = 'ceteris_replication.py';
+/** The app's own code that an exported Python script imports, by this name, from its own folder (5.10). */
+export const HELPER = 'ctrs_func.py';
 
 /** A save dialog's path with the extension added when the user left it off, as Linux's dialog never adds one. */
 export const withExtension = (file: string, extension: string): string => (file.endsWith(`.${extension}`) ? file : `${file}.${extension}`);

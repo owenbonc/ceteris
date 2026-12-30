@@ -43,7 +43,7 @@ export async function loadingWhile<T>(source: DatasetSource, of: OpenProject | n
   }
 }
 
-/** analysis.py, its ceteris_replication.py and analysis.do, regenerated on every save (5.10); a project still saves when the engine can't write one. */
+/** analysis.py, its ctrs_func.py and analysis.do, regenerated on every save (5.10); a project still saves when the engine can't write one. */
 export async function scripts(project: Project): Promise<Analysis> {
   const [python, stata] = await Promise.all([script('exportPython', project), script('exportStata', project)]);
   return { python: python.script, helper: python.helper, stata: stata.script };

@@ -194,7 +194,7 @@ describe('removing an estimand (5.4)', () => {
     done(story);
     const { project, log } = story;
     expect(removable(log, 't1')).toBe(false);
-    expect(() => removeEstimand(project, { threadId: 't1', now: at(9), log })).toThrow('can’t be removed');
+    expect(() => removeEstimand(project, { threadId: 't1', now: at(9), log })).toThrow('can’t be deleted');
   });
 
   it('another estimand’s run, look or release keeps nothing, and a source can go once its copy has', () => {

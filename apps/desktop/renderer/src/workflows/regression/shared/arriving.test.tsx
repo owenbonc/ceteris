@@ -168,7 +168,6 @@ describe.each<Kind>(['ols', 'fe', 're', '2sls'])('an estimate (%s) that answers 
     await waitFor(() => { expect(document.body.textContent).toContain('+ female'); });
     expect(reported(document.body)).toMatch(/^Run 2/);
     await press('Export HTML');
-    await press('Save the file');
     await waitFor(() => { expect(state.saved).toHaveLength(1); });
     expect(reported(new DOMParser().parseFromString(state.saved[0]?.content ?? '', 'text/html').documentElement)).toMatch(/^Run 2/);
   });

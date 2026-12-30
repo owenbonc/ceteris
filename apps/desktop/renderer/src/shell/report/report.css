@@ -177,22 +177,3 @@
   font-size: var(--text-lg);
   padding: var(--space-4) 18px 0;
 }
-.rep-export {
-  width: 340px;
-  padding: var(--space-3) var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.rep-export-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.rep-export-title {
-  font-size: var(--text-md);
-  font-weight: 600;
-}
-.rep-export-save {
-  align-self: flex-end;
-}

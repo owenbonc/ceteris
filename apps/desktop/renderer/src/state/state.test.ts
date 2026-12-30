@@ -148,6 +148,7 @@ function fakeMain() {
   const groups: ProjectGroup[] = [];
   // The library and the settings file as main holds them.
   const library: RecentProject[] = [];
+  let confirms = true;
   let settings: unknown = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
@@ -193,7 +194,9 @@ function fakeMain() {
         return undefined;
       case 'project:delete':
         library.splice(library.findIndex((r) => r.id === input.projectId), 1);
-        return true;
+        return undefined;
+      case 'project:confirmDelete':
+        return confirms;
       case 'groups:move':
         for (const g of groups) g.projects = g.id === input.groupId ? [...g.projects, input.projectId as string] : g.projects.filter((p) => p !== input.projectId);
         return undefined;
@@ -321,6 +324,10 @@ function fakeMain() {
     requests,
     /** The working copy the last replication package was made from. */
     packaged: () => packaged,
+    /** What the user answers Delete project's question. */
+    confirms(answer: boolean) {
+      confirms = answer;
+    },
     closeFails(error: Error | null) {
       closing = error;
     },
@@ -3952,6 +3959,47 @@ describe('saving after an autosave failed (5.11)', () => {
     await vi.waitFor(() => { expect(main.sent('project:appendLog')).toHaveLength(asked + 1); });
     release(new Error('the disk is full'));
     await editing;
+  });
+});
+
+describe('removing the open project from the list, and deleting it', () => {
+  it('closes it as Close does before it is removed from the list, and shows the start screen (4.1)', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project } = session();
+    await store.actions.forgetProject(project.id);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.indexOf('project:forget'));
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
+  });
+
+  it('asks before it closes anything: Cancel leaves it open as it was, and Delete closes it, then deletes it', async () => {
+    await ready();
+    const before = session();
+    main.confirms(false);
+    await store.actions.deleteProject(before.project.id);
+    expect(store.useSession()).toBe(before);
+    expect(main.sent('project:close')).toEqual([]);
+    expect(main.sent('project:delete')).toEqual([]);
+
+    main.confirms(true);
+    await store.actions.deleteProject(before.project.id);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.indexOf('project:close')).toBeLessThan(order.indexOf('project:delete'));
+    expect(main.sent('project:delete')).toEqual([{ projectId: before.project.id }]);
+    expect(store.useSession()).toBeNull();
+  });
+
+  it('keeps the project open and in the list when its close fails', async () => {
+    await ready();
+    const { project } = session();
+    main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+    await expect(store.actions.forgetProject(project.id)).rejects.toThrow('the disk is full');
+    await expect(store.actions.deleteProject(project.id)).rejects.toThrow('the disk is full');
+    expect([...main.sent('project:forget'), ...main.sent('project:delete')]).toEqual([]);
+    expect(store.useSession()?.project.id).toBe(project.id);
   });
 });
 

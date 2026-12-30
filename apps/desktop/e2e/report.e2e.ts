@@ -304,9 +304,8 @@ test('with values in the hundreds of billions no number is cut and nothing scrol
   await expect(expanded).toHaveCount(0);
 
   const html = path.join(dir, 'huge.html');
-  await page.getByRole('button', { name: 'Export HTML' }).click();
   await support.saveTo(ceteris, html);
-  await page.getByRole('button', { name: 'Save the file' }).click();
+  await page.getByRole('button', { name: 'Export HTML' }).click();
   await expect.poll(() => readFile(html, 'utf8').catch(() => '')).toContain('</html>');
   for (const drawing of ['display', 'full'] as const) expect.soft(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
   await closeProject();
@@ -389,11 +388,8 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
 
   // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).
   const html = path.join(dir, 'report.html');
-  await page.getByRole('button', { name: 'Export HTML' }).click();
-  await expect(page.getByRole('dialog', { name: 'Export HTML' })).toBeVisible();
-  await shoot('export');
   await support.saveTo(ceteris, html);
-  await page.getByRole('button', { name: 'Save the file' }).click();
+  await page.getByRole('button', { name: 'Export HTML' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved to' })).toBeVisible();
   const exported = await readFile(html, 'utf8');
   expect(exported).toMatch(/^<!DOCTYPE html>/);
@@ -431,7 +427,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const entries = unzipSync(await readFile(zip));
   const wage1 = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const hash = createHash('sha256').update(wage1).digest('hex');
-  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ctrs_func.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(entries[`data/${hash}/wage1.csv`]).toEqual(new Uint8Array(wage1));
   const report = new TextDecoder().decode(entries['report.html']);
   expect(report).toContain(question);
