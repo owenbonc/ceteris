@@ -198,6 +198,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
         cut.push(...(await win.webContents.executeJavaScript(`(async () => {
           const full = ${String(drawing === 'full')};
           document.getElementById('full').checked = full;
+          // Open, since a closed fold's cells keep the last width's layout.
+          for (const fold of document.querySelectorAll('details')) fold.open = true;
           if (full) for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
           while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
           const page = document.documentElement;

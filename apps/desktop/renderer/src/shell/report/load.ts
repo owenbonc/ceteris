@@ -14,7 +14,8 @@ import { blocksOf } from './blocks';
 export type RunData = { run: Run; number: number; tests: TestItem[] } & ({ view: RunView; failed?: string } | { view?: undefined; failed: string });
 /**
  * Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by (5.8), and
- * the same of each run in a block (5.10), by run id; panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be read.
+ * the same of each run in a block (5.10), by run id; panel: what the reported model's panel lets Robustness's estimator
+ * rows hold (P2.2), or why it can't be read.
  */
 export type EstimandData = Readings & {
   thread: Thread;
