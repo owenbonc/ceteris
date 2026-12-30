@@ -17,13 +17,21 @@ There is no release yet. The first one will put installers for macOS and Windows
 **Ask your agent.** Paste this into Claude Code, Codex, Cursor or any other agent that can run commands on your computer:
 
 ```text
-Install the desktop app Ceteris on this computer from https://github.com/owenbonc/ceteris
+Install the desktop app Ceteris on this computer from
+https://github.com/owenbonc/ceteris
 
-1. Look at the repository's Releases page. If it has a release, download the newest installer for my system and processor from there, and from nowhere else.
-2. If it has no release, clone the repository and follow "Build the app to use it" in docs/DEVELOPING.md. Ask me before you install any tool the build needs, such as Node.js or pnpm.
-3. Put the app where my other apps are, open it, and tell me when its start screen shows.
+1. Look at the repository's Releases page. If it has a release, download the
+   newest installer for my system and processor from there, and from nowhere
+   else.
+2. If it has no release, clone the repository and follow "Build the app to
+   use it" in docs/DEVELOPING.md. Ask me before you install any tool the
+   build needs, such as Node.js or pnpm.
+3. Put the app where my other apps are, open it, and tell me when its start
+   screen shows.
 
-The app isn't signed by Apple or Microsoft yet, so the system may block a downloaded copy. Don't turn off or work around that protection: tell me what it says and where I can allow the app myself.
+The app isn't signed by Apple or Microsoft yet, so the system may block a
+downloaded copy. Don't turn off or work around that protection: tell me what
+it says and where I can allow the app myself.
 ```
 
 The same words keep working once there is a release.
