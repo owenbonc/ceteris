@@ -1,0 +1,41 @@
+name: Bug report
+description: Something crashes, hangs, misreads a file or says something untrue
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please don't attach a dataset that isn't yours to share. A bundled sample or a small made-up file that shows the problem is enough.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. File, Open Sample Dataset, WAGE1
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ceteris version or commit
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS (Apple Silicon), macOS (Intel), Windows, Linux]
+    validations:
+      required: true

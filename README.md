@@ -24,6 +24,7 @@ The return to a year of education on the bundled WAGE1 sample, after the model w
 - [How the numbers are checked](#how-the-numbers-are-checked)
 - [Sample datasets](#sample-datasets)
 - [Status and what comes next](#status-and-what-comes-next)
+- [Contributing](#contributing)
 
 ## What you can do with it
 
@@ -255,6 +256,12 @@ Each ships with the app, under File, Open Sample Dataset. They are the public da
 - Agents that explain and suggest, running on your own API key, and never choosing the model.
 - A dataset agent.
 - Later, each specified when reached: difference-in-differences and event studies, regression discontinuity, binary outcomes and time series, industrial organization and competition workflows, an A/B test workflow, and a causal diagram builder.
+
+## Contributing
+
+The most useful report is a number that disagrees with Stata, R or a textbook: please [open an issue](https://github.com/owenbonc/ceteris/issues/new/choose) with the model and the value you expected. Bug reports, requests for a method or a check, and corrections to an explanation are welcome too.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how to help, with or without code, and [`SECURITY.md`](SECURITY.md) how to report a security problem privately.
 
 ## Licence
 

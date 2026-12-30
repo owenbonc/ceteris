@@ -1,0 +1,42 @@
+name: A number looks wrong
+description: A statistic in Ceteris disagrees with Stata, R, statsmodels or a textbook
+labels: [wrong number]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you. A wrong number is the most serious kind of bug here. Please use a bundled sample or public data, never a dataset that isn't yours to share.
+  - type: input
+    id: data
+    attributes:
+      label: Data
+      description: A bundled sample (such as WAGE1) or a link to public data.
+    validations:
+      required: true
+  - type: textarea
+    id: model
+    attributes:
+      label: Model
+      description: The outcome, the regressors, the estimator (OLS, fixed effects, random effects, 2SLS with its instruments) and the type of standard errors.
+      placeholder: "lwage on educ, exper, tenure. OLS, HC1."
+    validations:
+      required: true
+  - type: textarea
+    id: ceteris
+    attributes:
+      label: What Ceteris shows
+      description: The statistic and its value, with as many digits as you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and where it comes from
+      description: The value, and the command that gave it (Stata, R, Python) or the book, edition and page.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ceteris version or commit
+    validations:
+      required: true

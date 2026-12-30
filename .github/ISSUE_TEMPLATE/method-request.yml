@@ -1,0 +1,23 @@
+name: Method or check request
+description: An estimator, a test or an assumption check you would need for your own work
+labels: [method request]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you need
+      description: The estimator, test or check, with a reference if it has one.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: The question it would answer
+      description: The kind of data and research question you would use it for.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+      description: The Stata, R or Python command you use now, if any. It gives us a value to check against.
