@@ -3,7 +3,7 @@
 import type { CardState, Estimator, LogEntry, Run, RunView, SeType, TestKind, TestView, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type Failed, type PanelKind, type Tests, type Verdicts } from './cards';
-import { cardsIn, openIn, type CardContext, type Checklist, type Shown } from './checklist';
+import { cardsIn, foldedLine, needOf, openIn, sorted, type CardContext, type Checklist, type Shown } from './checklist';
 import { ivChecklist } from './iv';
 import { olsChecklist } from './ols';
 import { panelChecklist } from './panel';
@@ -189,6 +189,24 @@ describe('criterion 8: the cards a lock leaves open', () => {
     expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, diagnose: DIAGNOSE, estimated: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
     const reasoned = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
     expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, diagnose: DIAGNOSE, estimated: true })).toEqual([]);
+  });
+});
+
+describe('5.6: what needs the user', () => {
+  test('every card is listed, still being checked or folded, once; a folded violation is one the SEs handle; every listed card says why', () => {
+    const marked = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
+    for (const verdicts of allVerdicts())
+      for (const cards of [[], marked])
+        for (const diagnose of [null, DIAGNOSE]) {
+          const list = ols({ cards, verdicts, diagnose, estimated: true });
+          const { needs, waiting, rest } = sorted(list);
+          expect(needs.length + waiting + rest.length).toBe(cardsIn(list).length);
+          expect(new Set([...needs, ...rest]).size).toBe(needs.length + rest.length);
+          for (const card of rest) if (card.status === 'violated') expect(card.handled).toBe(true);
+          for (const card of needs) expect(needOf(card)).toMatch(/^[A-Z].+\.$/);
+          // Each folded card with a status is named once in the line.
+          expect(foldedLine(rest).flatMap(({ text }) => text.split(': ')[1]?.split(', ') ?? [])).toHaveLength(rest.filter(({ status }) => status !== null).length);
+        }
   });
 });
 

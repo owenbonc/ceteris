@@ -42,6 +42,8 @@ const CATALOGUE = {
 } satisfies Record<string, Card>;
 export type CardId = keyof typeof CATALOGUE;
 export const CARDS: Record<CardId, Card> = CATALOGUE;
+/** A card's number where it has one, for a line that names several. */
+export const shortName = (id: CardId): string => /^\w+\.\d/.exec(CARDS[id].name)?.[0] ?? CARDS[id].name;
 /** A stored card id's name, as the lock's list of open cards names it in the report. */
 export const cardName = (id: string): string => (id in CARDS ? CARDS[id as CardId].name : id);
 

@@ -27,6 +27,7 @@ export function olsChecklist(at: OlsContext): Checklist {
           id: 'mlr1',
           status: followed('mlr1', evidence),
           missing: cardWithoutNumbers('mlr1', tests),
+          problem: 'RESET rejects the functional form. A square, a log or an interaction may be missing',
           finding: (precision) => (tests.reset ? `RESET ${pIn(tests.reset, precision)}` : ''),
           fails: FAILS.shape,
           fixable: true,
@@ -55,7 +56,9 @@ export function olsChecklist(at: OlsContext): Checklist {
         {
           id: 'mlr5',
           status: spread,
+          handled: ses !== 'classical',
           missing: cardWithoutNumbers('mlr5', tests),
+          problem: 'Equal spread is rejected, and classical SEs assume it',
           finding: () => {
             if (spread === 'violated') return ses === 'classical' ? 'Classical SEs assume equal spread' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
             return spread === 'looks-fine' ? 'No evidence against equal spread' : '';

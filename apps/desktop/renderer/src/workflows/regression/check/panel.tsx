@@ -35,6 +35,7 @@ export function panelChecklist(at: PanelContext): Checklist {
     id: 'fe7',
     status: normal,
     missing: cardWithoutNumbers('fe7', tests),
+    problem: view ? `Jarque-Bera rejects normality, which classical SEs rest on with ${formatCount(view.n)} rows` : undefined,
     finding: (precision) => {
       if (view && !needed && normal === 'looks-fine') return `Not needed: ${view.seType === 'cluster' ? `SEs clustered by ${view.clusterBy ?? ''}` : `${formatCount(view.n)} rows`}`;
       return tests.jarqueBera ? `Jarque-Bera ${pIn(tests.jarqueBera, precision)}` : '';

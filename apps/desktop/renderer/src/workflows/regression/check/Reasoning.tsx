@@ -83,7 +83,7 @@ export function savedBadControls(threadId: string, cards: CardState[], id: 'mlr4
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 /** A question label starts with a capital, whatever the name it opens with. */
-const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+export const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const pick = <T extends string>(value: unknown, options: readonly T[]): T | null => (options.find((o) => o === value) ?? null);
 const SIGNS = ['+', '-', '?'] as const;
 // A picker's "none" choice: column names are never empty (contracts' name schema).

@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample, pickVariable, type Launched } from './support';
+import { launch, openSample, pickVariable, viewAll, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 const warning = (units: number) => `Only ${String(units)} units identify this term, so this clustered test tends to reject too often.`;
@@ -216,6 +216,7 @@ test.describe('25 workers', () => {
     await page.getByRole('menuitemradio', { name: /^Classical/ }).click();
     await expect(page.locator('.res-run')).toContainText(/classical/i, { timeout: 60_000 });
     await page.getByRole('button', { name: /Next: Check/ }).click();
+    await viewAll(page);
     const card = page.locator('.check-item').filter({ hasText: 'FE.7' });
     await expect(card.locator('.check-found')).toContainText(/^Jarque-Bera p/, { timeout: 60_000 });
     await press('Detailed explanations');

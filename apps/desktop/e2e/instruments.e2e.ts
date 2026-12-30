@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample, pickVariable, ringCuts, saveTo, sentenceFaults, type Launched } from './support';
+import { launch, openSample, pickVariable, ringCuts, saveTo, sentenceFaults, viewAll, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 let dir: string;
@@ -226,6 +226,7 @@ const reason = 'Mothers’ schooling <b>could</b> set wages through "connections
 
 test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => {
   await press('Next: Check');
+  await viewAll(page);
   await expect(item(/^2SLS\.3/)).toContainText('First-stage F 49.53', { timeout: 60_000 });
   await expect(item(/^OLS or 2SLS/)).toContainText('No evidence they differ', { timeout: 60_000 });
   await expect(item(/^2SLS\.4/)).toContainText('0 of 2 reasoned');

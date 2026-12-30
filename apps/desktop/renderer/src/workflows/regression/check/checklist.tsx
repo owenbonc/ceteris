@@ -4,11 +4,11 @@ import type { Run, Thread } from '@ceteris/contracts';
 import type { ReactNode } from 'react';
 import type { Status } from '../../../ui/status';
 import { formats, listed, type Precision } from '../shared';
-import { CARDS, verdictsOf, withoutDiagnose, withoutResult, type CardId, type NoNumbers, type ReasoningId } from './cards';
+import { CARDS, shortName, verdictsOf, withoutDiagnose, withoutResult, type CardId, type NoNumbers, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import type { Note } from './notes';
 import { UntestedShape } from './PanelCards';
-import { BadControls, savedBadControls, savedCard, Selection, type Columns, type Saved } from './Reasoning';
+import { BadControls, savedBadControls, savedCard, Selection, sentence, type Columns, type Saved } from './Reasoning';
 import { highestVif, Mlr3, spreadFinding, type Evidence } from './TestCards';
 
 /** What every family's cards are built from. */
@@ -71,9 +71,13 @@ export type Shown = Standing & {
   fixable?: boolean;
   /** Whether it opens in the expanded view too, and how wide. */
   expands?: 'card' | 'wide';
+  /** What a violated card asks the user to look at, where its finding alone doesn't say. */
+  problem?: string;
+  /** Violated, but the model's SEs allow for it. */
+  handled?: boolean;
   /** Whether a lock leaves it open, where its status alone doesn't say. */
   open?: boolean;
-  /** What the lock dialog says of it while open, unless that is only what it waits for. */
+  /** What is left of it while open, unless that is only a test still being checked or reasoning not begun. */
   detail?: string;
 } & Pages;
 
@@ -82,8 +86,47 @@ export type Checklist = { name: string; cards: Shown[] }[];
 /** The cards in the order the rows read in, which the side peek's arrows and the up and down keys follow. */
 export const cardsIn = (checklist: Checklist): Shown[] => checklist.flatMap((group) => group.cards);
 
+const isOpen = ({ status, open }: Shown) => open ?? (status === 'not-checked' || status === 'cant-test');
 /** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
-export const openIn = (checklist: Checklist): Shown[] => cardsIn(checklist).filter(({ status, open }) => open ?? (status === 'not-checked' || status === 'cant-test'));
+export const openIn = (checklist: Checklist): Shown[] => cardsIn(checklist).filter(isOpen);
+/** The cards the lock dialog lists: the open ones, and the violated ones nothing in the model handles. */
+export const unsettledIn = (checklist: Checklist): Shown[] => cardsIn(checklist).filter((card) => isOpen(card) || (card.status === 'violated' && !card.handled));
+
+/** Its test is still being checked, so it is neither the user's to act on nor settled. */
+const waits = ({ status, open, missing, detail }: Shown) => status === 'not-checked' && !open && !missing && !detail;
+
+/** The list as Check opens on it (5.6): what needs the user, how many cards are still being checked, and the rest. */
+export function sorted(checklist: Checklist): { needs: Shown[]; waiting: number; rest: Shown[] } {
+  const unsettled = unsettledIn(checklist);
+  const needs = unsettled.filter((card) => !waits(card));
+  return { needs, waiting: unsettled.length - needs.length, rest: cardsIn(checklist).filter((card) => !unsettled.includes(card)) };
+}
+
+/** What an unsettled card says in the lock dialog. */
+export function unsettledDetail({ status, open, missing, detail, finding }: Shown): string {
+  if (status === 'violated') return [finding('display'), ...(open && detail ? [detail] : [])].join(' · ');
+  return (missing?.lead ?? detail) || (status === 'cant-test' ? 'no reasoning yet' : 'still checking');
+}
+
+/** What a card that needs the user says under its name, in sentences. */
+export function needOf(card: Shown): string {
+  const { status, missing, problem, open, detail, finding } = card;
+  const said = status === 'violated' ? [problem ?? finding('display'), ...(open && detail ? [detail] : [])] : [...(status === 'cant-test' && !missing ? ["The data can't test it"] : []), unsettledDetail(card)];
+  return said.map((words) => `${sentence(words)}.`).join(' ');
+}
+
+const FOLDED = {
+  'looks-fine': (n: number) => (n === 1 ? 'looks fine' : 'look fine'),
+  violated: () => 'violated, handled by the SEs',
+  handled: () => 'handled by the SEs',
+  reasoned: () => 'reasoned through',
+};
+/** The cards that need nothing, by status, in the statuses' own words. */
+export const foldedLine = (rest: Shown[]): { status: Status; text: string }[] =>
+  (Object.keys(FOLDED) as (keyof typeof FOLDED)[]).flatMap((status) => {
+    const names = rest.filter((card) => card.status === status).map(({ id }) => shortName(id));
+    return names.length === 0 ? [] : [{ status, text: `${String(names.length)} ${FOLDED[status](names.length)}: ${names.join(', ')}` }];
+  });
 
 /**
  * The status of a card that follows its tests (5.6): looks fine when none rejects, not checked until every one has
@@ -116,15 +159,17 @@ export const FAILS = {
 export function sampling(at: CardContext, id: 'mlr2' | 'fe2' | 'iv2', fails: string, notes: Note[]): Shown {
   const { view, outcome } = at.evidence;
   const saved = savedCard(at.thread.id, at.thread.cards, id);
+  const lost = Object.entries(view?.rowsLost ?? {}).flatMap(([name, n]) => (n > 0 ? [name] : []));
+  const gone = `rows lost to missing ${lost.join(', ')}`;
   return {
     id,
     status: reasonedThrough([saved]),
     finding: () => {
       if (saved.reasoned) return 'Reasoned through';
       if (!view) return '';
-      const lost = Object.entries(view.rowsLost).filter(([, n]) => n > 0);
-      return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
+      return lost.length === 0 ? 'No rows lost to missing values' : sentence(gone);
     },
+    detail: lost.length === 0 ? undefined : `no reasoning yet, ${gone}`,
     fails,
     notes,
     mark: saved,

@@ -316,7 +316,8 @@ async function ready(reading: 'causal' | 'association' = 'causal'): Promise<stri
 /** The cards answered on Check: the estimand's page saves one of its own. */
 const answered = () => written?.threads[0]?.cards.filter((c) => c.card !== 'built-from');
 
-function show(threadId: string) {
+/** Check as it opens: on what needs the user (5.6). */
+function showNeeds(threadId: string) {
   return render(
     <ui.TipProvider>
       <ui.PlaceContext value={`project/estimand/${threadId}/check`}>
@@ -324,6 +325,13 @@ function show(threadId: string) {
       </ui.PlaceContext>
     </ui.TipProvider>,
   );
+}
+/** Check with every card in its group. */
+function show(threadId: string) {
+  const shown = showNeeds(threadId);
+  const all = screen.queryByRole('button', { name: 'View all assumptions' });
+  if (all) fireEvent.click(all);
+  return shown;
 }
 
 /** Everything the page holds: its text, every attribute value and so every accessible name. */
@@ -2482,6 +2490,118 @@ describe('Check', () => {
     expect(bad()?.answers.covers).toEqual([]);
   }, 20_000);
 
+  /** The list as it opens: its heading, each row's status, words and action, and the folded line's parts. */
+  const needs = () => ({
+    heading: document.querySelector('.check-needs h4')?.textContent,
+    rows: [...document.querySelectorAll('.check-needs .check-item')].map((b) => [b.querySelector('[role=img]')?.getAttribute('aria-label'), b.querySelector('.check-name')?.childNodes[0]?.textContent, b.querySelector('.check-found')?.textContent, b.querySelector('.check-act')?.textContent]),
+    folded: [...document.querySelectorAll('.check-folded li')].map((li) => li.textContent),
+  });
+  const TO_REASON = [
+    ["Can't be tested", 'MLR.2 Random sampling', "The data can't test it. No reasoning yet.", 'Reason through'],
+    ["Can't be tested", 'MLR.4 Zero conditional mean', "The data can't test it. 0 of 4 reasoned.", 'Reason through'],
+  ];
+
+  test('5.6: Check opens on what needs the user, with the rest folded and one press away', async () => {
+    p = { reset: { p: 0.0002, rejects: true }, breuschPagan: { p: 0.01, rejects: true } };
+    showNeeds(await ready());
+    // A violated MLR.5 the robust SEs handle needs nothing.
+    await waitFor(() => {
+      expect(needs()).toEqual({
+        heading: '3 need your attention',
+        rows: [['Violated', 'MLR.1 Linear in parameters', 'RESET rejects the functional form. A square, a log or an interaction may be missing.', 'Review'], ...TO_REASON],
+        folded: ['2 look fine: MLR.3, MLR.6', '1 violated, handled by the SEs: MLR.5', 'Influential points: 2 above the cut-off'],
+      });
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'View all assumptions' }));
+    expect(document.querySelectorAll('.check-group .check-item')).toHaveLength(7);
+    expect(screen.getByRole('list', { name: 'Assumption statuses' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show what needs you' }));
+    expect(needs().rows).toHaveLength(3);
+  });
+
+  test('5.6: a violated MLR.5 that classical SEs rest on needs the user', async () => {
+    p = { breuschPagan: { p: 0.01, rejects: true } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
+    showNeeds(threadId);
+    await waitFor(() => {
+      expect(needs().rows).toEqual([...TO_REASON, ['Violated', 'MLR.5 Homoskedasticity', 'Equal spread is rejected, and classical SEs assume it.', 'Review']]);
+    });
+  });
+
+  test('5.6: a card still being checked is neither listed nor folded, and one whose check fails is listed with why', async () => {
+    const held = Promise.withResolvers<undefined>();
+    checking = held.promise;
+    refused = { reset: { kind: 'internal', message: 'The engine stopped.' } as unknown as EngineFailure };
+    showNeeds(await ready());
+    await waitFor(() => { expect(needs()).toEqual({ heading: '2 need your attention · still checking 4', rows: TO_REASON, folded: [] }); });
+    held.resolve(undefined);
+    await waitFor(() => {
+      expect(needs()).toEqual({
+        heading: '3 need your attention',
+        rows: [['Not checked', 'MLR.1 Linear in parameters', "RESET didn't finish.", 'Review'], ...TO_REASON],
+        folded: ['3 look fine: MLR.3, MLR.5, MLR.6', 'Influential points: 2 above the cut-off'],
+      });
+    });
+  });
+
+  test('5.6: marking a card folds it with the panel still open, the arrows keep their order, and closing it puts focus on the folded line’s button', async () => {
+    const threadId = await ready();
+    await allReasoned(threadId);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'cant-test', answers: {} }));
+    showNeeds(threadId);
+    await waitFor(() => { expect(needs().heading).toBe('1 needs your attention'); });
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => {
+      expect(needs()).toEqual({
+        heading: 'Nothing left to act on, and every reasoning card is reasoned through.',
+        rows: [],
+        folded: ['4 look fine: MLR.1, MLR.3, MLR.5, MLR.6', '2 reasoned through: MLR.2, MLR.4', 'Influential points: 2 above the cut-off'],
+      });
+    });
+    expect(peekTitle()).toContain('MLR.2');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
+    expect(peekTitle()).toContain('MLR.4');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(document.activeElement?.textContent).toBe('View all assumptions'); });
+  });
+
+  test('5.6, 4.3: the lock dialog names violated cards apart from open ones, also when nothing is open, and the report’s open cards leave them out', async () => {
+    p = { reset: { p: 0.0002, rejects: true }, breuschPagan: { p: 0.01, rejects: true } };
+    const threadId = await ready();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const listed = async () => {
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+      const dialog = await screen.findByRole('alertdialog');
+      return { dialog, title: within(dialog).getByRole('heading').textContent, cards: [...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent) };
+    };
+    show(threadId);
+    await settled();
+    const first = await listed();
+    expect(first.title).toBe('Lock with 1 assumption violated and 2 open?');
+    expect(first.cards).toEqual([expect.stringMatching(/^MLR\.1 Linear in parameters · RESET p\s<\s0\.001$/), 'MLR.2 Random sampling · no reasoning yet', 'MLR.4 Zero conditional mean · 0 of 4 reasoned']);
+    cleanup();
+
+    await allReasoned(threadId);
+    show(threadId);
+    await settled();
+    const { dialog, title } = await listed();
+    expect(title).toBe('Lock with 1 assumption violated?');
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => { expect(lock.mock.calls[0]?.[2]).toEqual([]); });
+    await waitFor(() => { expect(written?.runs[0]?.lookedAt).toBeDefined(); });
+    cleanup();
+
+    // Past the first look, a violated card still brings the dialog up.
+    await store.actions.unlock(threadId);
+    show(threadId);
+    await settled();
+    expect((await listed()).title).toBe('Lock with 1 assumption violated?');
+  });
+
   test('two right-to-left terms of one control keep their order where Bad controls names it (section 10)', async () => {
     const threadId = await ready();
     await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]);
@@ -3368,10 +3488,12 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(within(rejected).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
     await userEvent.setup().keyboard('{Escape}');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
-    expect([...(await screen.findByRole('alertdialog')).querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByRole('heading').textContent).toBe('Lock with 1 assumption violated and 2 open?');
+    expect([...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
       '2SLS.1 Linear in parameters · no reasoning yet',
       '2SLS.2 Random sampling · no reasoning yet',
-      '2SLS.4 Exogenous instruments · 0 of 2 reasoned',
+      '2SLS.4 Exogenous instruments · Rejects: the instruments don’t agree · 0 of 2 reasoned',
     ]);
   });
 

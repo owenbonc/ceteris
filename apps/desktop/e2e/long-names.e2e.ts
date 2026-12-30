@@ -489,6 +489,7 @@ const rowsShown = (within = '.check-peek') =>
 test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR.3 keeps both its tables in view without scrolling as a whole', async () => {
   await openResult(await seed('check', 'HC1', 200));
   await step('Check').click();
+  await support.viewAll(page);
   const card = (name: string) => page.locator('.check-item').filter({ hasText: name });
   await expect(card('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   type Box = { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number };
@@ -520,6 +521,7 @@ test('at a display scale of 150% a table in Check’s panel that fits its room s
   expect(await page.evaluate('devicePixelRatio')).toBe(1.5);
   await openResult(await seed('scaled', 'HC1', 526, undefined, SETS));
   await step('Check').click();
+  await support.viewAll(page);
   await detailed();
   await page.locator('.check-item').filter({ hasText: 'Influential' }).click({ timeout: 60_000 });
   await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(1, { timeout: 60_000 });
@@ -683,6 +685,7 @@ test('at 200% zoom every decision button stays in view, cards stack, the questio
     for (const button of await page.locator('.decision-bar button').all()) await expect.soft(button, name).toBeInViewport({ ratio: 1 });
     expect.soft(await page.locator('main').evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
   }
+  await support.viewAll(page);
   for (const [name, tables] of [['MLR.3 No perfect', 2], ['MLR.5 Homo', 1], ['Influential', 1]] as const) {
     await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });
     await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables, { timeout: 60_000 });
@@ -747,6 +750,7 @@ test('at 200% zoom Robustness never scrolls sideways as a whole: its numbers scr
 test('at 200% zoom an expanded Check card never cuts anything off', async () => {
   await zoomed();
   await step('Check').click();
+  await support.viewAll(page);
   await detailed();
   for (const name of ['MLR.1 Linear', 'MLR.3 No perfect', 'MLR.5 Homo', 'MLR.6 Normality', 'Influential']) {
     await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });

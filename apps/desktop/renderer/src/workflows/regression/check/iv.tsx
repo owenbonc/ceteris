@@ -59,7 +59,7 @@ export function ivChecklist(at: IvContext): Checklist {
           // Without an overidentification test the instruments still have their reasoning.
           missing: tests.overid?.state === 'failed' ? cardWithoutNumbers('iv4', tests) : undefined,
           finding: () => (overid === true ? 'Rejects: the instruments don’t agree' : reasonedLine(marks)),
-          detail: reasonedLine(marks),
+          detail: saved.reasoned ? undefined : reasonedLine(marks),
           fails: "2SLS is biased, and more data doesn't fix it",
           fixable: overid === true,
           expands: 'card',

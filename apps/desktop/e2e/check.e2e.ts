@@ -232,6 +232,12 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
   await page.getByRole('button', { name: /Next: Check/ }).click({ timeout: 60_000 });
   await expect(page.locator('.top-title')).toHaveText('Check');
+  // It opens on what needs the user, the rest folded: RESET doesn't reject here, so only the reasoning is left (5.6).
+  await expect(page.locator('.check-needs h4')).toHaveText('2 need your attention', { timeout: 60_000 });
+  await expect(page.locator('.check-needs .check-item')).toHaveCount(2);
+  await expect(page.locator('.check-folded')).toContainText('MLR.1, MLR.3');
+  await shoot('needs');
+  await support.viewAll(page);
   // Every check has run on Example 7.6's sort of model: RESET, Breusch-Pagan, White and Jarque-Bera.
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await expect(row('MLR.1 Linear').getByRole('img').first()).not.toHaveAccessibleName('Not checked');
@@ -350,6 +356,7 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
+  await support.viewAll(page);
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await size(1280, 800);
   // MLR.5's long SE table gives way too, scrolling inside itself, but keeps its first rows.
@@ -479,6 +486,7 @@ test('MLR.4’s Use an instrument puts the keyboard in the instruments row on Mo
 test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, the lock doesn’t call it still checking, and the report prints the reason', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   const mlr1 = row('MLR.1 Linear');
   await expect(mlr1.getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
   await expect(mlr1.locator('.check-found')).toHaveText("RESET can't be run on this model");
@@ -512,6 +520,7 @@ test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, 
 test('MLR.5 shows every row of its SE table, the reasons under it, when the data can’t give some SEs', async () => {
   await open(await seed('groups', 'groups'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   const table = peek().locator('.check-mlr5 .shrink .scroll');
   // Side by side, then stacked in Detailed's narrower column, where the SE table has a row of its own to lose.
@@ -562,6 +571,7 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
   await open(await seed('switched', 'switched'));
   await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
   await page.locator('.side').getByText('Check', { exact: true }).click();
+  await support.viewAll(page);
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await row('MLR.5 Homo').click();
   const ses = peek().locator('.scroll-rows');
@@ -595,6 +605,7 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
 test('a click made with a candidate still in the naming field lands: a guess on the one on screen, and on another candidate', async () => {
   await open(await seed('naming', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   await row('MLR.4 Zero').click();
   const name = async (candidate: string) => {
     await peek().getByRole('button', { name: 'Name a variable left out of the model' }).click();
@@ -618,6 +629,7 @@ test('a click made with a candidate still in the naming field lands: a guess on 
 test('MLR.2’s panel keeps its diagram in place while its rows, questions and verdict scroll', async () => {
   await open(await seed('groups', 'groups'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   for (const view of ['concise', 'detailed']) {
     if (view === 'detailed') await page.getByRole('button', { name: 'Detailed explanations' }).click();
@@ -639,6 +651,7 @@ test('MLR.2’s panel keeps its diagram in place while its rows, questions and v
 test('MLR.5 keeps why White’s test can’t be run clear of its standard errors and their reasons, which the keyboard reaches', async () => {
   await open(await seed('level', 'level'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await row('MLR.5 Homo').click();
   // The lead is what Breusch-Pagan found, though White's test has nothing to add to it.
@@ -692,6 +705,7 @@ test('with Jarque-Bera alone failing at length, MLR.6 keeps its figures and its 
 test('a very long reason a test has no numbers scrolls to its end inside its own box, in the panel and expanded', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await support.viewAll(page);
   await expect(row('MLR.1 Linear').getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
   await row('MLR.1 Linear').click();
   // No fixture makes the engine fail at this length, so the reason is lengthened in place.

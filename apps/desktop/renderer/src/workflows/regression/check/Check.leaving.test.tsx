@@ -5,6 +5,7 @@ import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Project, Run, RunView, TestRequest, TestView, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({
@@ -129,6 +130,7 @@ test('MLR.5’s row says how the violation is handled though White didn’t fini
     return Promise.resolve(answer);
   });
   show();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'View all assumptions' }));
   const row = await screen.findByRole('button', { name: /MLR\.5/ });
   await waitFor(() => {
     expect(row.textContent).toContain('Handled by robust SEs');
