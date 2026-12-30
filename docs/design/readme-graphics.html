@@ -152,6 +152,30 @@
   <use href="#i-lock" x="365" y="46" width="30" height="30"/>
 </svg>
 
+<!-- The loop: change the model as often as you like, and the report says whether you had looked. -->
+<svg class="board" id="loop" width="760" height="440" viewBox="0 0 760 440">
+  <linearGradient id="loop-route" gradientUnits="userSpaceOnUse" x1="0" y1="130" x2="0" y2="360"><stop stop-color="#ddb0f6"/><stop offset=".5" stop-color="#a9b5fb"/><stop offset="1" stop-color="#7499f3"/></linearGradient>
+  <rect x=".75" y=".75" width="758.5" height="438.5" rx="24" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <path d="M124 132H600a36 36 0 0 1 36 36V200a36 36 0 0 1-36 36H380V360H636" fill="none" stroke="url(#loop-route)" stroke-width="16"/>
+  <path d="M249 126l6 6l-6 6M505 126l6 6l-6 6M505 354l6 6l-6 6M374 279l6 6l6-6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="#685b7c" stroke-width="2.5" stroke-linecap="round" stroke-dasharray=".1 8"><path d="M636 82V60a20 20 0 0 0-20-20H144a20 20 0 0 0-20 20V72"/><path d="M282 360H144a20 20 0 0 1-20-20V194"/></g>
+  <path d="M117 67l7 9l7-9M117 197l7-9l7 9" fill="none" stroke="#685b7c" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-size="18" class="mid"><rect x="292" y="20" width="176" height="40" rx="20" fill="#fff"/><text x="380" y="46">change the model</text>
+  <rect x="34" y="246" width="180" height="62" fill="#fff"/><text><tspan x="124" y="272">change the model</tspan><tspan x="124" y="295">after looking</tspan></text></g>
+  <rect x="28" y="84" width="192" height="96" rx="18" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <text class="mid"><tspan x="124" y="128" font-size="23" class="strong">Specify</tspan><tspan x="124" y="153" font-size="18" class="soft">the model</tspan></text>
+  <rect x="284" y="84" width="192" height="96" rx="18" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <text class="mid"><tspan x="380" y="120" font-size="23" class="strong">Estimate</tspan><tspan x="380" y="145" font-size="18" class="soft">the answer</tspan><tspan x="380" y="166" font-size="18" class="soft">stays hidden</tspan></text>
+  <rect x="540" y="84" width="192" height="96" rx="18" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <text class="mid"><tspan x="636" y="128" font-size="23" class="strong">Check</tspan><tspan x="636" y="153" font-size="18" class="soft">the assumptions</tspan></text>
+  <rect x="284" y="312" width="192" height="96" rx="18" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <text class="mid"><tspan x="380" y="356" font-size="23" class="strong">Result</tspan><tspan x="380" y="381" font-size="18" class="soft">the look is logged</tspan></text>
+  <rect x="540" y="312" width="192" height="96" rx="18" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <text class="mid"><tspan x="636" y="348" font-size="23" class="strong">Report</tspan><tspan x="636" y="373" font-size="18" class="soft">pre-specified, or</tspan><tspan x="636" y="394" font-size="18" class="soft">chosen after looking</tspan></text>
+  <g filter="url(#float)"><rect x="240" y="210" width="280" height="52" rx="16" fill="url(#primary)"/></g>
+  <use href="#i-lock" x="262" y="222" width="26" height="26"/><text x="298" y="243" font-size="21" class="strong">Lock and see result</text>
+</svg>
+
 <!-- The app's screenshots, 2720 by 1700, given a window's corners and edge in place. After retaking one, export again; the finished ones are skipped. -->
 <img class="board shot" id="check-assumption-cards" src="../readme/check-assumption-cards.png" alt="">
 <img class="board shot" id="clean-health-check" src="../readme/clean-health-check.png" alt="">

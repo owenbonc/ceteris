@@ -55,18 +55,7 @@ Running a regression, glancing at the coefficient and then adjusting the model u
 | Assumption checks and specification tests | Shown | Shown |
 | How precise the model is: the standard error and the smallest effect it could detect | Shown | Shown |
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ffffff", "primaryBorderColor": "#a9b5fb", "primaryTextColor": "#4f3f63", "lineColor": "#857c93", "edgeLabelBackground": "#f6f4f9", "tertiaryTextColor": "#4f3f63"}}}%%
-flowchart TB
-  specify["Specify the model"] --> estimate["Estimate<br/>the answer on your variable stays hidden"]
-  estimate --> check["Check the assumptions"]
-  check -- "change the model" --> specify
-  check --> lock{{"Lock and see result"}}
-  lock --> result["Result<br/>the look is logged"]
-  result -- "change the model after looking" --> specify
-  result --> report["Report<br/>pre-specified, or chosen after looking"]
-  style lock fill:#c6cfff,stroke:#8eb7ff
-```
+<img src="docs/readme/loop.png" width="760" alt="The loop. Specify the model, estimate it with the answer on your variable hidden, and check the assumptions; from Check you can change the model and go round again. Then Lock and see result: the look is logged. From Result you can change the model after looking, or go on to the report, which says whether the model was pre-specified or chosen after looking.">
 
 You can always unlock, change the model and lock again. Nothing is forbidden; it is recorded. The report lists every model that was estimated and when each was first looked at, and labels the reported one **Pre-specified** only if it was settled before the first look.
 
