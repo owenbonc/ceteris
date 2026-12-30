@@ -1,32 +1,43 @@
 #!/usr/bin/env node
 // PreCompact and SessionStart (compact) hooks: an orchestrator session compacts within a stage instead of
 // handing over (pausing.md), so the summary is told what to keep and the resume note's live sections are put
-// back after it. The orchestrator writes the note's absolute path into .claude/resume-note; without that file,
-// and inside subagents, both do nothing. Wire it in .claude/settings.json:
-//   { "hooks": {
-//       "PreCompact": [ { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/compact-hooks.mjs" } ] } ],
-//       "SessionStart": [ { "matcher": "compact", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR\"/scripts/compact-hooks.mjs" } ] } ] } }
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// back after it. The orchestrator writes the note's absolute path into .agents/resume-note; without that file,
+// and inside subagents, both do nothing. Wired as the boncstack skill's apps/ files show.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const DEFAULT_CAP = 2;
-// Claude Code saves SessionStart output past 10,000 characters to a file and shows only a preview.
+// Past about 10,000 characters (Claude Code) or 2,500 tokens (Codex) a session sees only a preview.
 export const CAP = 9000;
 // The note's sections a session needs to act, most urgent first; the agent log stays in the file.
 export const LIVE = ['Step in progress', 'In flight', 'Next, in order', 'Owner decisions since the spec was agreed', 'Standing rules', 'State', 'Where things are'];
 
 /** @param {string} projectDir */
 export function notePath(projectDir) {
-  const pointer = path.join(projectDir, '.claude', 'resume-note');
+  const pointer = path.join(projectDir, '.agents', 'resume-note');
   if (!existsSync(pointer)) return null;
   return readFileSync(pointer, 'utf8').trim() || null;
+}
+
+/**
+ * @typedef {{ agent_id?: string, cwd?: string, hook_event_name?: string, source?: string, session_id?: string, trigger?: string }} Input
+ */
+
+/**
+ * Claude Code names the project; Codex gives only the session's directory, which may be a subfolder.
+ * @param {Input} input
+ */
+function projectOf(input) {
+  if (process.env.CLAUDE_PROJECT_DIR) return process.env.CLAUDE_PROJECT_DIR;
+  const cwd = input.cwd ?? process.cwd();
+  return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' }).trim();
 }
 
 /** @param {string} note */
 export function summaryInstructions(note) {
   return [
-    `This session follows the orchestrated-build skill; its resume note is ${note}.`,
+    `This session follows the boncstack skill; its resume note is ${note}.`,
     'Keep word for word: the Priority, the stage, every In flight row (agent id, worktree, branch, report file), the Step in progress, owner decisions not yet in SPEC, and the next step.',
     'Drop file contents that can be read again.',
   ].join('\n');
@@ -67,34 +78,24 @@ export function liveSections(text, room) {
   return kept.join('\n\n');
 }
 
-/** @param {string} text */
-export function cap(text) {
-  const set = text.match(/^- Hand over after (\d+) compactions?\b/m);
-  return set ? Number(set[1]) : DEFAULT_CAP;
-}
-
 /**
  * @param {string} note
  * @param {number} count
  */
 export function afterCompaction(note, count) {
   const lines = [`This session has compacted ${count} time${count === 1 ? '' : 's'} (pausing.md, After a compaction).`];
-  const text = existsSync(note) ? readFileSync(note, 'utf8') : '';
-  if (count >= cap(text)) {
-    lines.push('This session is at its cap: hand over at the next milestone, and at once if context reaches the compaction line first.');
-  }
-  lines.push('If the orchestrated-build rules are no longer in your context, invoke the skill again. Check the summary against git before building on it.');
+  lines.push('If the boncstack rules are no longer in your context, invoke the skill again. Check the summary against git before building on it.');
   if (!existsSync(note)) {
     lines.push(`The resume note ${note} is missing: rebuild the state from git and GitHub (pausing.md, Pick up), then write the note again.`);
     return lines.join('\n');
   }
   lines.push(`The resume note's live sections follow; the whole note, agent log included, is ${note}. Its decisions are settled; its "done" claims are claims until checked.`);
   const head = `${lines.join('\n')}\n\n`;
-  return head + liveSections(text, CAP - head.length);
+  return head + liveSections(readFileSync(note, 'utf8'), CAP - head.length);
 }
 
 /**
- * @param {{ agent_id?: string, hook_event_name?: string, source?: string, session_id?: string, trigger?: string }} input
+ * @param {Input} input
  * @param {string} projectDir
  */
 export function run(input, projectDir) {
@@ -108,11 +109,12 @@ export function run(input, projectDir) {
   return '';
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// Real path, because an app may load the skill through a linked folder.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   // Always exit 0: exit 2 on PreCompact would block a compaction the session needs.
   try {
     const input = JSON.parse(readFileSync(0, 'utf8'));
-    const out = run(input, process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd());
+    const out = run(input, projectOf(input));
     if (out) process.stdout.write(`${out}\n`);
   } catch (error) {
     process.stderr.write(`compact-hooks: ${error instanceof Error ? error.message : error}\n`);
