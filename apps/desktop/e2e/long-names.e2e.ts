@@ -690,7 +690,8 @@ test('at 200% zoom every decision button stays in view, cards stack, the questio
   type Row = { querySelector: (selector: string) => { getBoundingClientRect: () => { left: number; top: number; bottom: number } } };
   const laid = await page.locator('.check-need').evaluateAll((rows: Row[]) =>
     rows.map((r) => {
-      const [name, found, act, chevron] = ['.check-name', '.check-found', '.check-act', '.icon-sm'].map((part) => r.querySelector(part).getBoundingClientRect());
+      const box = (part: string) => r.querySelector(part).getBoundingClientRect();
+      const [name, found, act, chevron] = [box('.check-name'), box('.check-found'), box('.check-act'), box('.icon-sm')] as const;
       return found.left === name.left && found.top >= name.bottom && chevron.top < act.bottom && chevron.bottom > act.top;
     }),
   );
