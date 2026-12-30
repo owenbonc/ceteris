@@ -7,6 +7,7 @@ import { Icon } from '../../../ui/icons';
 import { Sentence } from '../../../ui/name';
 import { STATUS, StatusLegend, type Status } from '../../../ui/status';
 import { CARDS, type CardId } from './cards';
+import { sentence } from './Reasoning';
 import { cardsIn, foldedLine, needOf, sorted, type Checklist, type Shown } from './checklist';
 
 function Symbol({ status }: { status: Status | null }) {
@@ -28,7 +29,7 @@ function Symbol({ status }: { status: Status | null }) {
 function headingOf(needs: number, waiting: number): string {
   const still = `still checking ${String(waiting)}`;
   if (needs > 0) return `${String(needs)} ${needs === 1 ? 'needs' : 'need'} your attention${waiting > 0 ? ` · ${still}` : ''}`;
-  return waiting > 0 ? `S${still.slice(1)}` : 'Nothing left to act on, and every reasoning card is reasoned through.';
+  return waiting > 0 ? sentence(still) : 'Nothing left to act on, and every reasoning card is reasoned through.';
 }
 
 export function AssumptionList({
@@ -86,7 +87,7 @@ export function AssumptionList({
       >
         <Symbol status={status} />
         {needs ? <span className="check-what">{words}</span> : words}
-        {needs && <span className="check-act">{status !== 'violated' && (shown.mark ?? shown.tabs) ? 'Reason through' : 'Review'}</span>}
+        {needs && <span className="check-act">{status === 'cant-test' && (shown.mark ?? shown.tabs) ? 'Reason through' : 'Review'}</span>}
         <Icon name="chev" small />
       </button>
     );

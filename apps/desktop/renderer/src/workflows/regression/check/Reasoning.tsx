@@ -62,12 +62,12 @@ export function savedCard(threadId: string, cards: CardState[], id: ReasoningId)
 
 /**
  * A Bad controls card's saved state. Its mark covers the controls of the model it was given in, so one added since, never
- * asked about, opens the card again (rule 7), with every answer kept. added: those, by the name of their row.
+ * asked about, opens the card again (rule 7), with every answer kept. added: those, by their terms.
  */
 export function savedBadControls(threadId: string, cards: CardState[], id: 'mlr4-bad' | 'fe4-bad', controls: ControlRow[]): Saved & { added: string[] } {
   const saved = savedCard(threadId, cards, id);
   const beyond = (covered: VariableRef[]) => controls.filter(({ about }) => !covered.some((ref) => sameRef(ref, about)));
-  const added = saved.reasoned ? beyond(coveredOf(saved.answers)).map(({ key }) => key) : [];
+  const added = saved.reasoned ? beyond(coveredOf(saved.answers)).flatMap(({ terms }) => terms) : [];
   return {
     ...saved,
     added,

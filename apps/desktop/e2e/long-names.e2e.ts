@@ -685,6 +685,17 @@ test('at 200% zoom every decision button stays in view, cards stack, the questio
     for (const button of await page.locator('.decision-bar button').all()) await expect.soft(button, name).toBeInViewport({ ratio: 1 });
     expect.soft(await page.locator('main').evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
   }
+  // What needs the user: each reason under its card's name, and what a press does on the row's one line with the chevron.
+  await expect(page.locator('.check-need').first()).toBeVisible({ timeout: 60_000 });
+  type Row = { querySelector: (selector: string) => { getBoundingClientRect: () => { left: number; top: number; bottom: number } } };
+  const laid = await page.locator('.check-need').evaluateAll((rows: Row[]) =>
+    rows.map((r) => {
+      const [name, found, act, chevron] = ['.check-name', '.check-found', '.check-act', '.icon-sm'].map((part) => r.querySelector(part).getBoundingClientRect());
+      return found.left === name.left && found.top >= name.bottom && chevron.top < act.bottom && chevron.bottom > act.top;
+    }),
+  );
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid.every(Boolean)).toBe(true);
   await support.viewAll(page);
   for (const [name, tables] of [['MLR.3 No perfect', 2], ['MLR.5 Homo', 1], ['Influential', 1]] as const) {
     await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });

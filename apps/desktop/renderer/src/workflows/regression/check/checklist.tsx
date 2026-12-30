@@ -23,6 +23,8 @@ export type CardContext = {
   cleaned: number | null;
   columns: Columns;
   controls: ControlRow[];
+  /** The engine hasn't said yet which of them it finds are built from the variable of interest. */
+  settling: boolean;
   fixInModel: () => void;
 };
 
@@ -71,12 +73,14 @@ export type Shown = Standing & {
   fixable?: boolean;
   /** Whether it opens in the expanded view too, and how wide. */
   expands?: 'card' | 'wide';
-  /** What a violated card asks the user to look at, where its finding alone doesn't say. */
+  /** What a card that needs the user says first, where its status and finding don't say it. */
   problem?: string;
-  /** Violated, but the model's SEs allow for it. */
+  /** The model's SEs allow for a violation. */
   handled?: boolean;
   /** Whether a lock leaves it open, where its status alone doesn't say. */
   open?: boolean;
+  /** Whether the engine has yet to answer something it rests on, where its status alone doesn't say. */
+  waits?: boolean;
   /** What is left of it while open, unless that is only a test still being checked or reasoning not begun. */
   detail?: string;
 } & Pages;
@@ -89,16 +93,16 @@ export const cardsIn = (checklist: Checklist): Shown[] => checklist.flatMap((gro
 const isOpen = ({ status, open }: Shown) => open ?? (status === 'not-checked' || status === 'cant-test');
 /** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
 export const openIn = (checklist: Checklist): Shown[] => cardsIn(checklist).filter(isOpen);
-/** The cards the lock dialog lists: the open ones, and the violated ones nothing in the model handles. */
+/** The cards the lock dialog lists, and Check's own list once their tests answer: the open ones, and the violated ones nothing in the model handles. */
 export const unsettledIn = (checklist: Checklist): Shown[] => cardsIn(checklist).filter((card) => isOpen(card) || (card.status === 'violated' && !card.handled));
 
 /** Its test is still being checked, so it is neither the user's to act on nor settled. */
-const waits = ({ status, open, missing, detail }: Shown) => status === 'not-checked' && !open && !missing && !detail;
+const isWaiting = ({ status, waits, open, missing, detail }: Shown) => waits ?? (status === 'not-checked' && !open && !missing && !detail);
 
 /** The list as Check opens on it (5.6): what needs the user, how many cards are still being checked, and the rest. */
 export function sorted(checklist: Checklist): { needs: Shown[]; waiting: number; rest: Shown[] } {
   const unsettled = unsettledIn(checklist);
-  const needs = unsettled.filter((card) => !waits(card));
+  const needs = unsettled.filter((card) => !isWaiting(card));
   return { needs, waiting: unsettled.length - needs.length, rest: cardsIn(checklist).filter((card) => !unsettled.includes(card)) };
 }
 
@@ -111,7 +115,7 @@ export function unsettledDetail({ status, open, missing, detail, finding }: Show
 /** What a card that needs the user says under its name, in sentences. */
 export function needOf(card: Shown): string {
   const { status, missing, problem, open, detail, finding } = card;
-  const said = status === 'violated' ? [problem ?? finding('display'), ...(open && detail ? [detail] : [])] : [...(status === 'cant-test' && !missing ? ["The data can't test it"] : []), unsettledDetail(card)];
+  const said = status === 'violated' ? [problem ?? finding('display'), ...(open && detail ? [detail] : [])] : [...(status === 'cant-test' && !missing ? [problem ?? "The data can't test it"] : []), unsettledDetail(card)];
   return said.map((words) => `${sentence(words)}.`).join(' ');
 }
 
@@ -210,13 +214,16 @@ export function collinearity({ evidence }: CardContext, id: 'mlr3' | 'fe3' | 're
 }
 
 /** MLR.4, FE.4 and RE.4, reasoned through one tab at a time. */
-export function exogeneity({ evidence }: CardContext, id: 'mlr4' | 'fe4' | 're4', tabs: Tab[]): Shown {
+export function exogeneity({ evidence, settling }: CardContext, id: 'mlr4' | 'fe4' | 're4', tabs: Tab[]): Shown {
   const parts = tabs.map((tab) => tab.saved);
   const added = tabs.flatMap((tab) => tab.added ?? []);
+  const fails = `the estimate on ${evidence.focus} is biased, and more data doesn't fix it`;
+  // What looks new may turn out to be built from the variable of interest, so no control at all.
+  if (settling && added.length > 0) return { id, status: reasonedThrough(parts), waits: true, finding: () => '', detail: 'still checking', fails, tabs };
   // More names than two would crowd the row out; the card gives them all.
   const named = added.length > 2 ? `${String(added.length)} controls` : listed(added);
   const line = `${reasonedLine(parts)}${added.length === 0 ? '' : ` · ${named} ${added.length === 1 ? 'is' : 'are'} new`}`;
-  return { id, status: reasonedThrough(parts), finding: () => line, detail: line, fails: `the estimate on ${evidence.focus} is biased, and more data doesn't fix it`, tabs };
+  return { id, status: reasonedThrough(parts), finding: () => line, detail: line, fails, tabs };
 }
 
 /** FE.5, RE.5, FE.6 and 2SLS.5, which no test here checks: SEs that allow for a failure handle it, classical ones assume there is none. */

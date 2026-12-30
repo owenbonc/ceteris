@@ -77,7 +77,6 @@
 .check-needs > .check-group-name {
   padding-top: 14px;
 }
-/* What needs the user reads as a name with its reason under it, and what a press does at the row's end. */
 .check-need {
   grid-template-columns: 22px minmax(0, 1fr) auto auto;
 }
@@ -192,9 +191,12 @@
   .check-item {
     grid-template-columns: 22px minmax(0, 1fr) auto;
   }
-  .check-found {
+  .check-item > .check-found {
     grid-column: 2;
     grid-row: 2;
+  }
+  .check-item.check-need {
+    grid-template-columns: 22px minmax(0, 1fr) auto auto;
   }
 }
 .check-mde-full :is(dt, dd) {
@@ -769,6 +771,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  overflow-wrap: anywhere;
 }
 .lock-why {
   resize: vertical;

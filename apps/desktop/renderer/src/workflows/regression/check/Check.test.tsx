@@ -2602,6 +2602,28 @@ describe('Check', () => {
     expect((await listed()).title).toBe('Lock with 1 assumption violated?');
   });
 
+  test('5.6: a control the engine finds is built from the variable of interest is never called new', async () => {
+    inferred = ['tenure'];
+    const threadId = await ready();
+    await allReasoned(threadId);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { covers: [{ column: 'exper' }] } }));
+    showNeeds(threadId);
+    await waitFor(() => { expect(needs().heading).toBe('Nothing left to act on, and every reasoning card is reasoned through.'); });
+    expect(document.body.textContent).not.toContain('is new');
+  });
+
+  test('a new control’s right-to-left name is isolated in the lock dialog (section 10)', async () => {
+    const threadId = await ready();
+    await allReasoned(threadId);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { covers: [] } }));
+    await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]);
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'خبرة'])));
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('3 of 4 reasoned · \u2068خبرة\u2069 is new');
+  });
+
   test('two right-to-left terms of one control keep their order where Bad controls names it (section 10)', async () => {
     const threadId = await ready();
     await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]);
@@ -3232,7 +3254,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     await waitFor(() => {
       expect(rowsOf()).toEqual([
         ['2SLS.1 Linear in parameters', "Can't be tested", 'No test for this estimator'],
-        ['OLS or 2SLSendogeneity', 'Looks fine', 'No evidence they differ'],
+        ['OLS or 2SLSendogeneity test', 'Looks fine', 'No evidence they differ'],
         ['2SLS.2 Random sampling', "Can't be tested", 'No rows lost to missing values'],
         ['2SLS.3 Rank conditionrelevance', 'Looks fine', 'First-stage F 49.53'],
         ['2SLS.4 Exogenous instrumentsexclusion', "Can't be tested", '0 of 2 reasoned'],

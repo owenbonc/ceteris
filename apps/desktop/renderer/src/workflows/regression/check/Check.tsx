@@ -179,7 +179,8 @@ function CheckStep({
   const loaded = columnRecipes(snapshot.meta.columns, clean);
   const binary = view?.binary ?? [];
   // A column the data show is built from the variable of interest is no control either (5.1).
-  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)), view);
+  const recorded = builtFrom(focus, recipes, datasetColumns(dataset, clean));
+  const built = useHidden(run, recorded, view);
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
@@ -200,6 +201,8 @@ function CheckStep({
     cleaned,
     columns,
     controls,
+    // useHidden gives back what it was given until the engine answers, which it never does for a result that failed.
+    settling: built === recorded && !viewFailed,
     fixInModel,
   };
   const checklist = panel ? panelChecklist({ ...at, panel, left }) : iv ? ivChecklist({ ...at, iv }) : olsChecklist({ ...at, instrument: thread.estimand.reading === 'causal' ? instruments : undefined });
@@ -247,11 +250,13 @@ function CheckStep({
   });
 
   const stillOpen = openIn(checklist);
+  // The variables a row or the lock dialog may name.
+  const named = [...Object.keys(view?.rowsLost ?? {}), ...run.spec.regressors];
   const unsettled: UnsettledCard[] = unsettledIn(checklist).map((shown) => ({
     id: shown.id,
     name: CARDS[shown.id].name,
     status: shown.status ?? 'not-checked',
-    detail: unsettledDetail(shown),
+    detail: isolated(unsettledDetail(shown), named),
   }));
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
@@ -336,7 +341,7 @@ function CheckStep({
               }}
               onOpen={setOpen}
               found={(shown) => found(shown, 'display')}
-              names={[...new Set([...Object.keys(view?.rowsLost ?? {}), ...run.spec.regressors])]}
+              names={named}
               loading={!view && !viewFailed}
               handled={estimator.kind !== 'ols'}
             />

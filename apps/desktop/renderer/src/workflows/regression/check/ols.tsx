@@ -58,9 +58,8 @@ export function olsChecklist(at: OlsContext): Checklist {
           status: spread,
           handled: ses !== 'classical',
           missing: cardWithoutNumbers('mlr5', tests),
-          problem: 'Equal spread is rejected, and classical SEs assume it',
           finding: () => {
-            if (spread === 'violated') return ses === 'classical' ? 'Classical SEs assume equal spread' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
+            if (spread === 'violated') return ses === 'classical' ? 'Equal spread is rejected, and classical SEs assume it' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
             return spread === 'looks-fine' ? 'No evidence against equal spread' : '';
           },
           fails: `${FAILS.spread}. The estimates stay unbiased`,

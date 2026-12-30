@@ -232,10 +232,10 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
   await page.getByRole('button', { name: /Next: Check/ }).click({ timeout: 60_000 });
   await expect(page.locator('.top-title')).toHaveText('Check');
-  // It opens on what needs the user, the rest folded: RESET doesn't reject here, so only the reasoning is left (5.6).
-  await expect(page.locator('.check-needs h4')).toHaveText('2 need your attention', { timeout: 60_000 });
-  await expect(page.locator('.check-needs .check-item')).toHaveCount(2);
-  await expect(page.locator('.check-folded')).toContainText('MLR.1, MLR.3');
+  // It opens on what needs the user, the rest folded: RESET rejects here, and two cards wait for reasoning (5.6).
+  await expect(page.locator('.check-needs h4')).toHaveText('3 need your attention', { timeout: 60_000 });
+  await expect(page.locator('.check-needs .check-item .check-name')).toContainText(['MLR.1 Linear', 'MLR.2 Random', 'MLR.4 Zero']);
+  await expect(page.locator('.check-folded')).toContainText('MLR.3, MLR.6');
   await shoot('needs');
   await support.viewAll(page);
   // Every check has run on Example 7.6's sort of model: RESET, Breusch-Pagan, White and Jarque-Bera.
@@ -332,7 +332,8 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // Lock with cards open: the dialog lists them and Lock anyway locks; Result opens.
   await page.getByRole('button', { name: 'Lock and see result' }).click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.getByRole('heading')).toHaveText('Lock with 2 assumptions open?');
+  await expect(dialog.getByRole('heading')).toHaveText('Lock with 1 assumption violated and 2 open?');
+  await expect(dialog).toContainText('MLR.1 Linear in parameters');
   await expect(dialog).toContainText('MLR.2 Random sampling');
   await expect(dialog).toContainText('MLR.4 Zero conditional mean · 1 of 4 reasoned');
   await expect(dialog).toContainText('First lock in this estimand: Pre-specified if it is the model you report');
