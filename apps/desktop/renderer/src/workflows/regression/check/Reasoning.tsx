@@ -18,7 +18,7 @@ import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import type { useInstrumentsLink } from '../model/instruments';
-import { answersAbout, columnIn, debatableOf, settled, unmatchedIn, withAnswers } from './answers';
+import { answersAbout, columnIn, coveredOf, debatableOf, settled, unmatchedIn, withAnswers } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
@@ -56,6 +56,27 @@ export function savedCard(threadId: string, cards: CardState[], id: ReasoningId)
           };
         }),
       );
+    },
+  };
+}
+
+/**
+ * A Bad controls card's saved state. Its mark covers the controls of the model it was given in, so one added since, never
+ * asked about, opens the card again (rule 7), with every answer kept. added: those, by the name of their row.
+ */
+export function savedBadControls(threadId: string, cards: CardState[], id: 'mlr4-bad' | 'fe4-bad', controls: ControlRow[]): Saved & { added: string[] } {
+  const saved = savedCard(threadId, cards, id);
+  const beyond = (covered: VariableRef[]) => controls.filter(({ about }) => !covered.some((ref) => sameRef(ref, about)));
+  const added = saved.reasoned ? beyond(coveredOf(saved.answers)).map(({ key }) => key) : [];
+  return {
+    ...saved,
+    added,
+    reasoned: saved.reasoned && added.length === 0,
+    save(change) {
+      const { reasoned } = change;
+      const covers = (now: Answers) => (reasoned ? [...coveredOf(now), ...beyond(coveredOf(now)).map(({ about }) => about)] : []);
+      // The mark is pressed on its own, so no answer comes with it.
+      saved.save(reasoned === undefined ? change : { ...change, answers: (now) => ({ covers: covers(now) }) });
     },
   };
 }
@@ -710,7 +731,8 @@ const badOptions = [
   { value: 'unsure', label: 'Unsure' },
 ];
 
-export function BadControls({ saved, focus, outcome, controls }: { saved: Saved; focus: string; outcome: string; controls: ControlRow[] }) {
+/** added: the controls the card's mark never covered. */
+export function BadControls({ saved, focus, outcome, controls, added }: { saved: Saved; focus: string; outcome: string; controls: ControlRow[]; added: string[] }) {
   const answer = (row: ControlRow, question: 'channel' | 'caused') => pick(answersAbout(saved.answers.controls, row.about)[question], BAD);
   const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
     saved.save({ answers: (now) => ({ controls: withAnswers(now.controls, row.about, { [question]: value }) }) });
@@ -728,6 +750,7 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
   const markable = controls.flatMap((row) => (row.ref !== null && (said(row, ['maybe', 'unsure']) || marked(row.ref)) ? [{ row, ref: row.ref }] : []));
   return (
     <>
+      {added.length > 0 && <Notice>New since you marked this: {isolated(added.join(', '), added)}. Your other answers are kept.</Notice>}
       <BadControlDiagram focus={focus} outcome={outcome} control={doubtful[0]?.key ?? 'occupation'} />
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>

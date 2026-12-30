@@ -3,9 +3,9 @@ import { groupedBy } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import type { useInstrumentsLink } from '../model/instruments';
 import { cardWithoutNumbers, withoutDiagnose } from './cards';
-import { collinearity, exogeneity, FAILS, followed, sampling, tabOf, type CardContext, type Checklist } from './checklist';
+import { badControls, collinearity, exogeneity, FAILS, followed, sampling, tabOf, type CardContext, type Checklist } from './checklist';
 import { olsNotes } from './notes';
-import { BadControls, Measurement, Omitted, Proxy } from './Reasoning';
+import { Measurement, Omitted, Proxy } from './Reasoning';
 import { Influence, Mlr1, Mlr5, Mlr6, pIn, sesOf } from './TestCards';
 
 /** instrument: absent when the estimand's reading is an association. */
@@ -45,7 +45,7 @@ export function olsChecklist(at: OlsContext): Checklist {
           tabOf(at, 'mlr4-omitted', 'Omitted variables', notes['mlr4-omitted'], (saved) => <Omitted saved={saved} focus={focus} outcome={outcome} instrument={at.instrument} />),
           tabOf(at, 'mlr4-measurement', 'Measurement error', notes['mlr4-measurement'], (saved) => <Measurement saved={saved} estimand={at.thread.estimand} focus={focus} outcome={outcome} />),
           tabOf(at, 'mlr4-proxy', 'Proxy variables', notes['mlr4-proxy'], (saved) => <Proxy saved={saved} focus={focus} outcome={outcome} columns={at.columns} />),
-          tabOf(at, 'mlr4-bad', 'Bad controls', notes['mlr4-bad'], (saved) => <BadControls saved={saved} focus={focus} outcome={outcome} controls={at.controls} />),
+          badControls(at, 'mlr4-bad', notes['mlr4-bad']),
         ]),
       ],
     },

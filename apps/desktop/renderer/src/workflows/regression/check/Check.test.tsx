@@ -369,9 +369,10 @@ async function pick(user: ReturnType<typeof userEvent.setup>, label: string | Re
   await user.click(await screen.findByRole('option', { name: option }));
 }
 
-/** Every reasoning card marked reasoned through and every test passing: no card is left open. */
+/** Every reasoning card marked reasoned through on ready()'s model and every test passing: no card is left open. */
 async function allReasoned(threadId: string) {
-  for (const card of ['mlr2', 'mlr4-omitted', 'mlr4-measurement', 'mlr4-proxy', 'mlr4-bad']) await store.actions.setCard(threadId, () => ({ card, status: 'reasoned', answers: {} }));
+  for (const card of ['mlr2', 'mlr4-omitted', 'mlr4-measurement', 'mlr4-proxy']) await store.actions.setCard(threadId, () => ({ card, status: 'reasoned', answers: {} }));
+  await store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { covers: [{ column: 'exper' }, { column: 'tenure' }] } }));
 }
 
 describe('Check', () => {
@@ -2416,6 +2417,70 @@ describe('Check', () => {
     expect(debatableControls(written?.threads[0]?.cards ?? [], 'ols')).toEqual([{ column: 'tenure' }]);
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark tenure as debatable' }).getAttribute('aria-pressed')).toBe('true');
   });
+
+  test('5.6: a control added since Bad controls was marked opens it again and is named, with every answer kept; a model without it stays reasoned through', async () => {
+    const threadId = await ready();
+    const estimate = (regressors: string[]) => store.actions.estimate(threadId, draftOf(model(regressors)));
+    await estimate(['educ', 'exper']);
+    await allReasoned(threadId);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'cant-test', answers: {} }));
+    const bad = () => written?.threads[0]?.cards.find((c) => c.card === 'mlr4-bad');
+    const user = userEvent.setup();
+    const openBad = async () => {
+      show(threadId);
+      await settled();
+      await user.click(row('MLR.4 Zero'));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+      return screen.getByRole('dialog');
+    };
+    const found = () => row('MLR.4 Zero').querySelector('.check-found')?.textContent;
+
+    await openBad();
+    await pick(user, 'Is exper a channel of educ?', 'No');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(statusOf('MLR.4 Zero')).toBe('Reasoned through'); });
+    cleanup();
+
+    // A square of a control it covers is no new control.
+    await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
+    await estimate(['educ', 'exper', 'expersq']);
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.4 Zero')).toBe('Reasoned through');
+    cleanup();
+
+    await estimate(['educ', 'exper', 'tenure', 'female']);
+    let peek = await openBad();
+    expect([statusOf('MLR.4 Zero'), found()]).toEqual(["Can't be tested", '3 of 4 reasoned · tenure and female are new']);
+    expect(peek.textContent).toContain('New since you marked this: tenure, female. Your other answers are kept.');
+    expect(within(peek).getByRole('combobox', { name: 'Is exper a channel of educ?' }).textContent).toContain('No');
+    // An answer is no mark.
+    await pick(user, 'Is tenure a channel of educ?', 'Maybe');
+    expect(statusOf('MLR.4 Zero')).toBe("Can't be tested");
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('MLR.4 Zero conditional mean · 3 of 4 reasoned · tenure and female are new');
+    cleanup();
+
+    await estimate(['educ', 'exper']);
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.4 Zero')).toBe('Reasoned through');
+    cleanup();
+
+    await estimate(['educ', 'exper', 'tenure', 'female']);
+    peek = await openBad();
+    await user.click(within(peek).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(statusOf('MLR.4 Zero')).toBe('Reasoned through'); });
+    expect(peek.textContent).not.toContain('New since you marked this');
+    expect(bad()?.answers.controls).toEqual([{ variable: { column: 'exper' }, channel: 'no' }, { variable: { column: 'tenure' }, channel: 'maybe' }]);
+
+    // Taking the mark back forgets what it covered, so a mark given in a smaller model covers that model alone.
+    await user.click(within(peek).getByRole('button', { name: 'Reasoned through' }));
+    await waitFor(() => { expect(statusOf('MLR.4 Zero')).toBe("Can't be tested"); });
+    expect(bad()?.answers.covers).toEqual([]);
+  }, 20_000);
 
   test('two right-to-left terms of one control keep their order where Bad controls names it (section 10)', async () => {
     const threadId = await ready();

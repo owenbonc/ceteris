@@ -3,12 +3,12 @@
 import type { Run, Thread } from '@ceteris/contracts';
 import type { ReactNode } from 'react';
 import type { Status } from '../../../ui/status';
-import { formats, type Precision } from '../shared';
+import { formats, listed, type Precision } from '../shared';
 import { CARDS, verdictsOf, withoutDiagnose, withoutResult, type CardId, type NoNumbers, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import type { Note } from './notes';
 import { UntestedShape } from './PanelCards';
-import { savedCard, Selection, type Columns, type Saved } from './Reasoning';
+import { BadControls, savedBadControls, savedCard, Selection, type Columns, type Saved } from './Reasoning';
 import { highestVif, Mlr3, spreadFinding, type Evidence } from './TestCards';
 
 /** What every family's cards are built from. */
@@ -37,11 +37,18 @@ type Standing =
   | { id: 'mlr1' | 'mlr3' | 'mlr5' | 'mlr6' | 'fe3' | 'fe7' | 're3' | 'hausman' | 'iv3' | 'endogeneity'; status: Status };
 
 /** What is reasoned through on its own inside a card, as a tab. */
-export type Tab = { id: ReasoningId; name: string; notes: Note[]; saved: Saved; body: ReactNode };
+export type Tab = { id: ReasoningId; name: string; notes: Note[]; saved: Saved; body: ReactNode; /** The controls its mark never covered. */ added?: string[] };
 
 export function tabOf({ thread }: CardContext, id: ReasoningId, name: string, notes: Note[], body: (saved: Saved) => ReactNode): Tab {
   const saved = savedCard(thread.id, thread.cards, id);
   return { id, name, notes, saved, body: body(saved) };
+}
+
+/** MLR.4's and FE.4's bad controls, whose mark covers the controls it was given for. */
+export function badControls({ thread, controls, evidence: { focus, outcome } }: CardContext, id: 'mlr4-bad' | 'fe4-bad', notes: Note[]): Tab {
+  const saved = savedBadControls(thread.id, thread.cards, id, controls);
+  const { added } = saved;
+  return { id, name: 'Bad controls', notes, saved, added, body: <BadControls saved={saved} focus={focus} outcome={outcome} controls={controls} added={added} /> };
 }
 
 type Page = {
@@ -160,7 +167,10 @@ export function collinearity({ evidence }: CardContext, id: 'mlr3' | 'fe3' | 're
 /** MLR.4, FE.4 and RE.4, reasoned through one tab at a time. */
 export function exogeneity({ evidence }: CardContext, id: 'mlr4' | 'fe4' | 're4', tabs: Tab[]): Shown {
   const parts = tabs.map((tab) => tab.saved);
-  const line = reasonedLine(parts);
+  const added = tabs.flatMap((tab) => tab.added ?? []);
+  // More names than two would crowd the row out; the card gives them all.
+  const named = added.length > 2 ? `${String(added.length)} controls` : listed(added);
+  const line = `${reasonedLine(parts)}${added.length === 0 ? '' : ` · ${named} ${added.length === 1 ? 'is' : 'are'} new`}`;
   return { id, status: reasonedThrough(parts), finding: () => line, detail: line, fails: `the estimate on ${evidence.focus} is biased, and more data doesn't fix it`, tabs };
 }
 

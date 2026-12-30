@@ -7,11 +7,11 @@ import { isolated } from '../../../ui/name';
 
 export { settledAnswers as settled } from '@ceteris/project';
 
+const refsIn = (stored: unknown): VariableRef[] => z.array(variableRef).safeParse(stored).data ?? [];
 /** The controls a Bad controls card's answers mark debatable (5.6), each as the variable it rides with. */
-export function debatableOf({ debatable }: CardState['answers']): VariableRef[] {
-  const parsed = z.array(variableRef).safeParse(debatable);
-  return parsed.success ? parsed.data : [];
-}
+export const debatableOf = ({ debatable }: CardState['answers']): VariableRef[] => refsIn(debatable);
+/** The controls its mark as reasoned through was given for (5.6). */
+export const coveredOf = ({ covers }: CardState['answers']): VariableRef[] => refsIn(covers);
 
 const said = z.enum(['yes', 'no', 'unsure']);
 const instrumentAnswer = z.object({
