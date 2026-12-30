@@ -51,9 +51,14 @@ export function countCompaction(note, sessionId) {
   const file = `${note}.compactions.json`;
   /** @type {Record<string, number>} */
   let counts = {};
-  if (existsSync(file)) counts = JSON.parse(readFileSync(file, 'utf8'));
+  try {
+    counts = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {}
   counts[sessionId] = (counts[sessionId] ?? 0) + 1;
-  writeFileSync(file, `${JSON.stringify(counts, null, 2)}\n`);
+  // The note matters more than its count, and a sandbox may keep the notes folder read-only.
+  try {
+    writeFileSync(file, `${JSON.stringify(counts, null, 2)}\n`);
+  } catch {}
   return counts[sessionId];
 }
 
