@@ -61,6 +61,7 @@ test.each([
   ['−123,456.000', '', false],
   // Words count by their longest, since they wrap at spaces.
   ['−1,234.567', 'Doesn’t hold', false],
+  ['−1,234.567', 'clustered', false],
   ['−1,234.567', 'heteroskedasticity', true],
 ])('the normal view stacks a table of five numbers as long as %s beside “%s”: %s', (number, words, stacked) => {
   const five = [1, 2, 3, 4, 5];

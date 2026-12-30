@@ -17,7 +17,7 @@ const PAGE = 718;
 /** A tabular digit in macOS's system font at the file's size. */
 const LETTER = 8.2;
 /** A cell's padding, and the least room for the row's name. */
-const [PADDING, NAME] = [16, 140];
+const [PADDING, NAME] = [16, 130];
 
 /** Whether the table's numbers, each on one line, and its words leave its names no room on the page. */
 function tooLong(table: HTMLTableElement): boolean {
