@@ -53,12 +53,15 @@ export function countCompaction(note, sessionId) {
   let counts = {};
   try {
     counts = { ...JSON.parse(readFileSync(file, 'utf8')) };
-  } catch {}
+  } catch {
+    // No count yet, or one nobody can read: start again.
+  }
   counts[sessionId] = (counts[sessionId] ?? 0) + 1;
-  // The note matters more than its count, and a sandbox may keep the notes folder read-only.
   try {
     writeFileSync(file, `${JSON.stringify(counts, null, 2)}\n`);
-  } catch {}
+  } catch {
+    // The note matters more than its count, and a sandbox may keep the notes folder read-only.
+  }
   return counts[sessionId];
 }
 
