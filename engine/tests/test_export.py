@@ -402,7 +402,12 @@ def check(fixture: Fixture) -> str:
     known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
     # The project holds left-out rows' positions, from 0, and the script their numbers, from 1.
     counters |= {str(row + 1) for run in fixture.project["runs"] for row in run["spec"].get("excludeRows", [])}
-    stray = set(NUMBER.findall(HASH.sub("", script).replace(export._replication_version(), ""))) - known - counters - GENERATOR
+    stray = (
+        set(NUMBER.findall(HASH.sub("", script).replace(export._replication_version(), "")))
+        - known
+        - counters
+        - GENERATOR
+    )
     assert not stray, stray
     nodes = list(ast.walk(ast.parse(script)))
     assert not [n for n in nodes if isinstance(n, ast.FunctionDef | ast.ClassDef | ast.Lambda)]
@@ -1896,7 +1901,11 @@ def test_the_script_runs_only_on_the_helper_version_it_was_exported_with(tmp_pat
     helper = replication()
     (version,) = re.findall(r'^VERSION = "(\w{12})"$', helper, re.M)
     # The last has no version and none of the names the script imports.
-    for other in (helper.replace(version, "0" * 12), helper.replace("def fit(", "def fitted(").replace(version, "1" * 12), ""):
+    for other in (
+        helper.replace(version, "0" * 12),
+        helper.replace("def fit(", "def fitted(").replace(version, "1" * 12),
+        "",
+    ):
         (tmp_path / "ctrs_func.py").write_text(other)
         run = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
         assert (run.returncode, run.stdout, run.stderr) == (1, "", export.OTHER_VERSION + "\n")

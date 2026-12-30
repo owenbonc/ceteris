@@ -415,7 +415,7 @@ def _imports(code: str) -> str:
         "",
         "import sys",
         "",
-        "# Python looks in this folder last, so a script here named like a library, such as numbers.py, doesn't hide it.",
+        "# Python looks in this folder last, so a file here named like a library, such as numbers.py, doesn't hide it.",
         "sys.path.append(sys.path.pop(0))",
         "",
         *(["import numpy as np", ""] if "np" in used else []),
