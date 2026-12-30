@@ -210,7 +210,9 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
             <thead>
               <tr>
                 <Th scope="col">
-                  <FocusName name={focus ?? ''} among={labels} /> by SE type
+                  <span className="rep-title">
+                    <FocusName name={focus ?? ''} among={labels} /> by SE type
+                  </span>
                 </Th>
                 {['SE', 't', 'df', 'p'].map((head) => (
                   <Th key={head} scope="col" num>
@@ -255,7 +257,9 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
               <Table className="rep-by-se">
                 <thead>
                   <tr>
-                    <Th scope="col">{heading(line, `, df ${formatCount(line.row.view.df)}`)}</Th>
+                    <Th scope="col">
+                      <span className="rep-title">{heading(line, `, df ${formatCount(line.row.view.df)}`)}</span>
+                    </Th>
                     <Th scope="col" num>
                       t
                     </Th>
