@@ -596,7 +596,7 @@ async function report(threadId: string) {
   await settle();
 }
 
-const label = () => screen.getByText(/^Run \d+: (Pre-specified|Chosen after)/).textContent;
+const label = () => screen.getByText(/^(Pre-specified|Chosen after)/).textContent;
 
 describe('Report', () => {
   test('the combined report is off in a project with no estimand, and its line says why (section 10)', async () => {
@@ -636,7 +636,7 @@ describe('Report', () => {
     await store.actions.unlock(threadId);
     await store.actions.lock(threadId, a, []);
     await report(threadId);
-    expect(label()).toBe('Run 1: Pre-specified');
+    expect(label()).toBe('Pre-specified');
     expect(screen.queryByText(/Why switch/)).toBeNull();
     expect(screen.getByText(/The label covers this project only/)).toBeTruthy();
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
@@ -662,13 +662,13 @@ describe('Report', () => {
     await store.actions.lock(threadId, a, []);
     await store.actions.lock(threadId, b, [], 'Tenure affects both education and pay.');
     await report(threadId);
-    expect(label()).toBe('Run 2: Chosen after looking at 1 of 2 models');
+    expect(label()).toBe('Chosen after looking at 1 of 2 models');
     expect(screen.getByText('“Tenure affects both education and pay.”')).toBeTruthy();
     cleanup();
     const c = await run(threadId, ['educ', 'exper', 'tenure', 'south'], b);
     await store.actions.lock(threadId, c, []);
     await report(threadId);
-    expect(label()).toBe('Run 3: Chosen after looking at 2 of 3 models');
+    expect(label()).toBe('Chosen after looking at 2 of 3 models');
     expect(screen.getByText('no reason given')).toBeTruthy();
   });
 
@@ -848,10 +848,10 @@ describe('Report', () => {
     await store.actions.promote(threadId, main, clustered.id);
     await report(threadId);
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
-    const row = within(section).getByRole('row', { name: /^Run 2: / });
+    const row = within(section).getByRole('row', { name: /^SE: clustered/ });
     // HC3 finds the estimate significant, so its p on this row would hold.
     expect([...row.querySelectorAll('td')].map((c) => c.textContent)).toEqual(['clustered by female', formatValue(secretsOf(2).estimate), formatValue(CLUSTERED.se), formatP(CLUSTERED.p), ...CLUSTERED.ci.map(formatValue), '', '200', 'Doesn’t hold']);
-    expect(row.querySelector('th')?.textContent).toBe('Run 2: SE: clustered by female');
+    expect(row.querySelector('th')?.textContent).toBe('SE: clustered by female');
   });
 
   test('a clustered row under 40 clusters says so under its SE type, on the page and in the file, and none at 40 (P2-6)', async () => {
@@ -921,7 +921,7 @@ describe('Report', () => {
   test.each([
     // A row under another SE type is judged by its own p, so why HC3 has none explains nothing on it.
     ['a row its own SEs judge', {}, { classical: 'no HC3 SE here' }, ['Holds', 'Holds'], []],
-    ['such a row without its own SE either', { classical: 'no classical SE here' }, { classical: 'no HC3 SE here' }, ['Can’t be tested', 'Holds'], ['Run 2: SE: classical: no classical SE here']],
+    ['such a row without its own SE either', { classical: 'no classical SE here' }, { classical: 'no HC3 SE here' }, ['Can’t be tested', 'Holds'], ['SE: classical: no classical SE here']],
     ['the locked result', {}, { HC1: 'no HC3 SE here' }, ['', ''], ['Main result (locked): no HC3 SE here']],
   ])('the robustness table says why HC3’s p can’t be given only where HC3 judges: %s (5.8)', async (_, own, hc3, marks, reasons) => {
     small = true;
@@ -952,8 +952,8 @@ describe('Report', () => {
     const mark = within(section).getAllByRole('row').at(-1)?.querySelector('td:last-child');
     expect(mark?.textContent).toBe('Can’t be tested');
     const why = within(section).getByText('can’t be given').closest('td');
-    expect(document.getElementById(why?.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Run 2: Without exper: no HC3 SE here');
-    expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
+    expect(document.getElementById(why?.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Without exper: no HC3 SE here');
+    expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Without exper: no HC3 SE here']);
   });
 
   test('5.1: reads each model by the recipes its columns had when it was asked for, whatever they are named since', async () => {
@@ -990,7 +990,7 @@ describe('Report', () => {
       render(wrap(threadId, <views.Report threadId={threadId} />));
       await screen.findByText('Reported model');
       expect(page()).toContain('Panel: south over female · 545 units · 8 periods · balanced');
-      expect(screen.getByText('lwage on educ, tenure · Random effects · clustered by south')).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'lwage on educ, tenure · random effects by south' })).toBeTruthy();
       expect(cellsOf(listed()).map((row) => [row[0], row[2], row[4]])).toEqual([
         ['Run', 'Estimator', 'Tests run'],
         ['Run 1', 'Pooled OLS', 'None'],
@@ -1034,7 +1034,7 @@ describe('Report', () => {
       const fixed = await under(threadId, { kind: 'fe', unit: 'south' });
       await store.actions.lock(threadId, alone, []);
       await report(threadId);
-      expect(screen.getByText('lwage on educ · OLS · HC1')).toBeTruthy();
+      expect(screen.getByRole('heading', { level: 4, name: 'lwage on educ · OLS' })).toBeTruthy();
       expect(cellsOf(listed()).map((row) => row[2])).toEqual(['Estimator', 'OLS', 'Pooled OLS', 'Fixed effects']);
       cleanup();
       render(wrap(threadId, <views.Compare threadId={threadId} runIds={[alone, pooled, fixed]} onClose={() => undefined} />));
@@ -1198,7 +1198,7 @@ describe('Report', () => {
       const iv = (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['south'] }, se: 'HC1' }))).run.id;
       await store.actions.lock(threadId, iv, []);
       render(wrap(threadId, <views.Report threadId={threadId} />));
-      expect(await screen.findByText('lwage on educ, tenure · instruments: south · 2SLS · HC1')).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'lwage on educ, tenure · instruments: south · 2SLS' })).toBeTruthy();
       expect(cellsOf(listed()).map((row) => row[2])).toEqual(['Estimator', 'OLS', '2SLS']);
     });
   });
@@ -1475,7 +1475,7 @@ describe('Report', () => {
     await report(threadId);
     const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
     const labels = section.getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent);
-    expect(labels).toEqual(['Main result (locked)', 'Run 1: Without exper, tenure']);
+    expect(labels).toEqual(['Main result (locked)', 'Without exper, tenure']);
     expect(section.getByText(/^Holds in/).textContent).toBe('Holds in 1 of 1 alternative:');
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     const role = (n: number) => within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')[n]?.querySelector('td:last-child')?.textContent;
@@ -1531,9 +1531,9 @@ describe('Report', () => {
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
     const row = within(section).getByRole('row', { name: /SE: classical/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['classical', '0.111', 'can’t be given', '', '', '', '525', 'Can’t be tested']);
-    expect(within(section).getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`Run 3: SE: classical: ${why}`]);
+    expect(within(section).getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`SE: classical: ${why}`]);
     // A screen reader hears it with the marked cell.
-    expect(within(row).getAllByRole('cell').map((c) => document.getElementById(c.getAttribute('aria-describedby') ?? '')?.textContent ?? '')).toEqual(['', '', `Run 3: SE: classical: ${why}`, '', '', '', '', '']);
+    expect(within(row).getAllByRole('cell').map((c) => document.getElementById(c.getAttribute('aria-describedby') ?? '')?.textContent ?? '')).toEqual(['', '', `SE: classical: ${why}`, '', '', '', '', '']);
     expect(page()).not.toMatch(/undefined|NaN/);
   });
 
@@ -1551,7 +1551,7 @@ describe('Report', () => {
       });
       return copied.pop() ?? { html: '', text: '' };
     };
-    const unlooked = await copy(/^Run 1:/);
+    const unlooked = await copy(/^lwage on educ, exper · OLS$/);
     for (const form of [unlooked.html, unlooked.text]) {
       expect(form).toContain('educ');
       for (const secret of shown(2)) expect(form).not.toContain(secret);
@@ -1570,7 +1570,7 @@ describe('Report', () => {
     await store.actions.runTest(b, { kind: 'joint', terms: ['exper', 'tenure'] });
     await store.actions.lock(threadId, b, []);
     await report(threadId);
-    expect(screen.getAllByRole('heading', { name: /^Run \d+:/ }).map((h) => h.textContent)).toEqual(['Run 1: educ, exper']);
+    expect(screen.getAllByRole('heading', { name: / · OLS$/ }).map((h) => h.textContent)).toEqual(['lwage on educ, exper, tenure · OLS', 'lwage on educ, exper · OLS']);
     expect(screen.getAllByText('Do exper and tenure matter together?')).toHaveLength(1);
     expect(screen.getAllByText('Is the functional form right? (RESET)')).toHaveLength(1);
     expect(document.querySelectorAll('.res-table')).toHaveLength(2);
@@ -1581,7 +1581,7 @@ describe('Report', () => {
   describe('runs that differ only in SE type (5.10)', () => {
     const terms = ['educ', 'exper'];
     const clustered = async (threadId: string, clusterBy: string, parentId?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: terms, estimator: { kind: 'ols' }, se: 'cluster', clusterBy }), { parentId })).run.id;
-    const block = () => screen.getByRole('heading', { name: /Runs / }).closest('.rep-block') as HTMLElement;
+    const block = () => document.querySelector('.rep-block') as HTMLElement;
     const tables = () => [...block().querySelectorAll('.rep-table > table')].map((table) => [...table.querySelectorAll('tr')].map((row) => [...row.cells].map((cell) => cell.textContent.replace(/\s+/g, ' ').trim())));
     const exported = async (threadId: string) => {
       await exportAs('report', session(), threadId);
@@ -1602,11 +1602,11 @@ describe('Report', () => {
       await store.actions.lock(threadId, main, []);
       for (const id of [hc0, byFemale]) await store.actions.promote(threadId, main, id);
       await report(threadId);
-      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['The reported model’s equation under other SE types: Runs 1, 2 and 3', 'Run 4: Without exper']);
+      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['lwage on educ, exper · OLS', 'The reported model’s equation under other SE types', 'lwage on educ · OLS']);
       expect(project().runs.map(({ id }) => id)).toEqual([main, hc0, byFemale, alone]);
       const [coefs, focus] = tables();
       expect(coefs).toEqual([
-        ['Term', 'Estimate', 'SE (HC1) Run 1', 'SE (HC0) Run 2', 'SE (clustered by female) Run 3'],
+        ['Term', 'Estimate', 'SE (HC1)', 'SE (HC0)', 'SE (clustered by female)'],
         ['educ', '0.222', '(0.007)', '(0.007)', '(0.012)'],
         ['exper', '0.027', '(0.005)', '(0.005)', '(0.005)'],
         ['constant', '0.027', '(0.005)', '(0.005)', '(0.005)'],
@@ -1616,9 +1616,9 @@ describe('Report', () => {
       ]);
       expect(focus).toEqual([
         ['educ by SE type', 'SE', 't', 'df', 'p', '[95% conf. interval]'],
-        ['HC1 Run 1', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
-        ['HC0 Run 2', '0.007', '22.22', '520', '0.022', '0.032', '0.042'],
-        ['clustered by female Run 3', '0.012', '22.22', '59', '0.071', '−0.002', '0.044'],
+        ['HC1', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
+        ['HC0', '0.007', '22.22', '520', '0.022', '0.032', '0.042'],
+        ['clustered by female', '0.012', '22.22', '59', '0.071', '−0.002', '0.044'],
       ]);
       const fold = block().querySelector('details') as HTMLDetailsElement;
       expect(fold.open).toBe(false);
@@ -1641,13 +1641,13 @@ describe('Report', () => {
       await store.actions.lock(threadId, other, []);
       await report(threadId);
       const [coefs, focus] = tables();
-      expect(coefs?.[0]).toEqual(['Term', 'Estimate', 'SE (clustered by female) Run 1, not looked at', 'SE (HC1) Run 2', 'SE (HC2) Run 3, not looked at']);
+      expect(coefs?.[0]).toEqual(['Term', 'Estimate', 'SE (clustered by female) not looked at', 'SE (HC1)', 'SE (HC2) not looked at']);
       expect(coefs?.[1]).toEqual(['educ', '0.222', '(0.012)', '(0.007)', '(0.007)']);
       expect(coefs?.slice(4).map(([name, value]) => [name, value])).toEqual([['Number of obs', '524'], ['R-squared', '0.5202'], ['Adj R-squared', '0.5192']]);
       expect(focus?.slice(1)).toEqual([
-        ['clustered by female Run 1, not looked at', '0.012', '', '59', '', '', ''],
-        ['HC1 Run 2', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
-        ['HC2 Run 3, not looked at', '0.007', '', '520', '', '', ''],
+        ['clustered by female not looked at', '0.012', '', '59', '', '', ''],
+        ['HC1', '0.007', '22.22', '520', '0.002', '0.212', '0.246'],
+        ['HC2 not looked at', '0.007', '', '520', '', '', ''],
       ]);
       expect(project().runs.find(({ id }) => id === estimate)?.lookedAt).toBeUndefined();
       // The fold leaves out the terms a run's view withholds: educ of both runs not looked at.
@@ -1662,6 +1662,72 @@ describe('Report', () => {
       for (const x of own) for (const text of [box, file, forms.html, forms.text]) for (const form of [formatValue(x), String(x)]) expect(text).not.toContain(form);
     });
 
+    const show = (what: 'Standard errors' | 'p values') => userEvent.setup().click(within(block()).getByRole('radio', { name: what }));
+
+    test('the switch starts on standard errors; on p values the cells, their headings, the note, the copy and every exported report hold p values', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, terms);
+      await store.actions.lock(threadId, main, []);
+      await store.actions.promote(threadId, main, await run(threadId, terms, main, 'HC0'));
+      await report(threadId);
+      const first = () => tables()[0]?.slice(0, 2);
+      const errors = [['Term', 'Estimate', 'SE (HC1)', 'SE (HC0)'], ['educ', '0.222', '(0.007)', '(0.007)']];
+      const ps = [['Term', 'Estimate', 'p (HC1)', 'p (HC0)'], ['educ', '0.222', '(0.002)', '(0.022)']];
+      expect(first()).toEqual(errors);
+      expect(within(block()).getByText('Standard errors in parentheses')).toBeTruthy();
+      const besides = tables().slice(1);
+
+      await show('p values');
+      expect(first()).toEqual(ps);
+      expect(within(block()).getByText('p values in parentheses')).toBeTruthy();
+      expect(tables().slice(1)).toEqual(besides);
+      expect((await copy()).text.split('\n').slice(0, 2)).toEqual(['Term\tEstimate\tp (HC1)\tp (HC0)', `educ\t${String(secretsOf(2).estimate)}\t(${String(secretsOf(2).p)})\t(${String(SE_ROWS.HC0?.p)})`]);
+      await exportAs('report', session(), threadId);
+      await exportAs('projectReport', session(), threadId);
+      await exportAs('package', session(), threadId);
+      for (const html of [...saved.map((file) => file.content), ...packaged.map((file) => file.report)]) {
+        const file = new DOMParser().parseFromString(html, 'text/html');
+        expect([...file.querySelectorAll('main.display .rep-block table')][0]?.textContent).toContain('p (HC1)');
+        expect(file.body.textContent).toContain('p values in parentheses');
+        expect(file.body.textContent).not.toContain('Standard errors in parentheses');
+        expect(file.querySelector('[role=radiogroup], input:not(#full)')).toBeNull();
+      }
+      await report(threadId);
+      expect(first()).toEqual(ps);
+      await show('Standard errors');
+      expect(first()).toEqual(errors);
+    });
+
+    test('rule 5: on p values a run not looked at shows no p of the variable of interest, in the block, its copy or the exported file', async () => {
+      const threadId = await ready();
+      const hidden = await clustered(threadId, 'female');
+      const looked = await run(threadId, terms, hidden);
+      await run(threadId, terms, looked, 'HC2');
+      await store.actions.lock(threadId, looked, []);
+      await store.actions.lock(threadId, await run(threadId, [...terms, 'tenure'], looked), []);
+      await report(threadId);
+      await show('p values');
+      const [coefs] = tables();
+      expect(coefs?.slice(0, 2)).toEqual([
+        ['Term', 'Estimate', 'p (clustered by female) not looked at', 'p (HC1)', 'p (HC2) not looked at'],
+        ['educ', '0.222', '', '(0.002)', ''],
+      ]);
+      const forms = await copy();
+      const box = block().outerHTML;
+      const file = await exported(threadId);
+      for (const { p } of [CLUSTERED, SE_ROWS.HC2 as typeof CLUSTERED]) for (const text of [box, file, forms.html, forms.text]) for (const form of [formatP(p), String(p)]) expect(text).not.toContain(form);
+    });
+
+    test('rule 5: on p values a block with no run looked at shows no p of the variable of interest and no estimate', async () => {
+      const threadId = await ready();
+      const first = await run(threadId, terms);
+      await run(threadId, terms, first, 'HC0');
+      await store.actions.lock(threadId, await run(threadId, [...terms, 'tenure'], first), []);
+      await report(threadId);
+      await show('p values');
+      expect(tables()[0]?.[1]).toEqual(['educ', 'shows at the lock', '', '']);
+    });
+
     test('rule 5: a test that only the reported model shows an answer to is neither printed in the block nor called the same as another run’s', async () => {
       bySe = true;
       const threadId = await ready();
@@ -1673,7 +1739,7 @@ describe('Report', () => {
       expect(block().querySelector('.tl-item')).toBeNull();
       expect(within(block()).queryByText(/^The same numbers/)).toBeNull();
       // The reported model's line leads, wherever its run stands.
-      expect(tables()[1]?.slice(1).map(([name]) => name)).toEqual(['HC1 Run 2', 'clustered by female Run 1, not looked at']);
+      expect(tables()[1]?.slice(1).map(([name]) => name)).toEqual(['HC1', 'clustered by female not looked at']);
     });
 
     test('rule 5: with none of them looked at, the block shows no estimate of the variable of interest, no R² and no F', async () => {
@@ -1702,7 +1768,7 @@ describe('Report', () => {
       await clustered(threadId, 'female', main);
       await store.actions.lock(threadId, main, []);
       await report(threadId);
-      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['The reported model’s equation under other SE types: Runs 1 and 3', 'Run 2: SE: clustered by south']);
+      expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['lwage on educ, exper · OLS', 'The reported model’s equation under other SE types', 'lwage on educ, exper · OLS · SE: clustered by south']);
     });
 
     test('a test whose numbers the SE type leaves alone prints once, another with a row per SE type, and one the same as the reported model’s only under the result', async () => {
@@ -1735,11 +1801,11 @@ describe('Report', () => {
       await store.actions.lock(threadId, main, []);
       const rows = () => tables()[1]?.slice(1).map(([name, , t]) => [name, t]);
       await report(threadId);
-      expect(rows()).toEqual([['HC1 Run 1', '22.22'], ['HC3 Run 2, not looked at', ''], ['HC3 beside Run 1', '3.30'], ['classical Run 3, not looked at', '']]);
+      expect(rows()).toEqual([['HC1', '22.22'], ['HC3 not looked at', ''], ['HC3 beside HC1', '3.30'], ['classical not looked at', '']]);
       cleanup();
       await store.actions.promote(threadId, main, hc3);
       await report(threadId);
-      expect(rows()).toEqual([['HC1 Run 1', '22.22'], ['HC3 Run 2', '22.22'], ['classical Run 3, not looked at', '']]);
+      expect(rows()).toEqual([['HC1', '22.22'], ['HC3', '22.22'], ['classical not looked at', '']]);
     });
 
     test('under the small-sample rule the block’s F and tests have HC3’s own numbers once, beside the run looked at', async () => {
@@ -1752,7 +1818,7 @@ describe('Report', () => {
       await store.actions.lock(threadId, classical, []);
       await store.actions.lock(threadId, main, []);
       await report(threadId);
-      expect(tables()[1]?.slice(1).map(([name, , t]) => [name, t])).toEqual([['HC1 Run 3', '22.22'], ['HC2 Run 1, not looked at', ''], ['HC3 beside Run 2', '3.30'], ['classical Run 2', '22.22']]);
+      expect(tables()[1]?.slice(1).map(([name, , t]) => [name, t])).toEqual([['HC1', '22.22'], ['HC2 not looked at', ''], ['HC3 beside classical', '3.30'], ['classical', '22.22']]);
       const rows = (selector: string) => [...block().querySelectorAll(`${selector} tr`)].map((row) => [...(row as HTMLTableRowElement).cells].map((cell) => cell.textContent));
       expect(rows('.res-ftable').slice(0, 2)).toEqual([['', 'HC1', 'HC3', 'classical'], ['F(2, 520)', '130.86', '57.57', '130.86']]);
       expect(rows('.tl-stats tbody').map((cells) => cells.slice(0, 2))).toEqual([['HC1', 'F(2, 520) = 33.33'], ['HC3', 'F(2, 520) = 35.35'], ['classical', 'F(2, 520) = 31.31']]);
@@ -1767,7 +1833,7 @@ describe('Report', () => {
       await store.actions.lock(threadId, await run(threadId, ['educ', 'educ_sq'], main, 'HC0'), []);
       await store.actions.lock(threadId, main, []);
       await report(threadId);
-      expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1 Run 1', '0.007'], ['HC0 Run 2', '0.007'], ['educ’s effect at educ = 12.560 (its mean): 0.091'], ['HC1 Run 1', '0.012'], ['HC0 Run 2', '0.032']]);
+      expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1', '0.007'], ['HC0', '0.007'], ['educ’s effect at educ = 12.560 (its mean): 0.091'], ['HC1', '0.012'], ['HC0', '0.032']]);
     });
 
     test('Copy table copies the block’s two tables, and the folded ones once they are open', async () => {
@@ -1782,7 +1848,7 @@ describe('Report', () => {
       expect(opened.html.match(/<table/g)).toHaveLength(4);
       expect(opened.text.split('\n\n')).toHaveLength(4);
       expect(opened.text).toContain(String(secretsOf(2).estimate));
-      expect(opened.text.split('\n')[0]).toBe('Term\tEstimate\tSE (HC1) Run 1\tSE (HC0) Run 2, not looked at');
+      expect(opened.text.split('\n')[0]).toBe('Term\tEstimate\tSE (HC1)\tSE (HC0) not looked at');
       // The copy takes each value's digits from here (section 10).
       expect([...block().querySelectorAll('.rep-fit [data-exact]')].map((value) => value.getAttribute('data-exact'))).toEqual(['0.5202', '0.5192']);
     });
@@ -1800,11 +1866,17 @@ describe('Report', () => {
       const [table, ...others] = [...block().querySelectorAll('.rep-copied table')];
       expect(table?.className).toBe('stacked');
       expect(others.some((other) => other.className === 'stacked')).toBe(false);
-      expect([...(table?.querySelectorAll('tbody:first-of-type tr:first-child td') ?? [])].map((cell) => cell.getAttribute('data-label')?.replace(/\s+/g, ' '))).toEqual(['Estimate', 'SE (HC1) Run 1', 'SE (HC0) Run 2, not looked at']);
+      expect([...(table?.querySelectorAll('tbody:first-of-type tr:first-child td') ?? [])].map((cell) => cell.getAttribute('data-label')?.replace(/\s+/g, ' '))).toEqual(['Estimate', 'SE (HC1)', 'SE (HC0) not looked at']);
       expect(table?.querySelector('.rep-fit td')?.getAttribute('data-label')).toBe('');
+      await show('p values');
+      const labels = () => [...block().querySelectorAll('.rep-copied .stacked tbody:first-of-type tr:first-child td')].map((cell) => cell.getAttribute('data-label')?.replace(/\s+/g, ' '));
+      expect(labels()).toEqual(['Estimate', 'p (HC1)', 'p (HC0) not looked at']);
+      await show('Standard errors');
+      expect(labels()).toEqual(['Estimate', 'SE (HC1)', 'SE (HC0) not looked at']);
+      const [redrawn] = [...block().querySelectorAll('.rep-copied table')];
       width.mockRestore();
       first();
-      expect(table?.className).toContain('res-table');
+      expect(redrawn?.className).toContain('res-table');
     });
   });
 
@@ -1865,7 +1937,7 @@ describe('Report', () => {
     const row = within(screen.getByRole('heading', { name: 'Result' }).closest('section') as HTMLElement).getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['−0.046', '0.040', '−1.14', '0.256', '−0.124', '0.033']);
     const robust = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
-    const line = robust.getByRole('row', { name: /^Run 2: SE: HC0, at educ = 12\.560 \(its mean\)/ });
+    const line = robust.getByRole('row', { name: /^SE: HC0, at educ = 12\.560 \(its mean\)/ });
     expect(within(line).getAllByRole('cell').map((c) => c.textContent).slice(0, 6)).toEqual(['HC0', '−0.046', '0.040', '0.256', '−0.124', '0.033']);
     expect(robust.getByRole('row', { name: /^Main result \(locked\), at educ = 12\.560 \(its mean\)/ }).textContent).toContain('−0.046');
     expect(robust.getByText('Holds in 1 of 1 alternative:').parentElement?.textContent).toContain('same sign, not significant at 5%');
@@ -1888,8 +1960,8 @@ describe('Report', () => {
     await store.actions.lock(threadId, main, []);
     await store.actions.promote(threadId, main, await run(threadId, ['educ', 'female', 'educ_female'], main, 'HC0'));
     await report(threadId);
-    expect(line(/^Run 2: SE: HC0, at female = 0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
-    expect(line(/^Run 2: SE: HC0, at female = 1/)).toEqual(expect.arrayContaining(['0.051', 'Doesn’t hold']));
+    expect(line(/^SE: HC0, at female = 0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
+    expect(line(/^SE: HC0, at female = 1/)).toEqual(expect.arrayContaining(['0.051', 'Doesn’t hold']));
     expect(robustness().getByText('Holds in 0 of 1 alternative:')).toBeTruthy();
   });
 
@@ -1900,7 +1972,7 @@ describe('Report', () => {
     await store.actions.promote(threadId, main, await run(threadId, ['exper']));
     await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, 'HC0'));
     await report(threadId);
-    expect(line(/^Run 3: SE: HC0/)[1]).toBe('0.222');
+    expect(line(/^SE: HC0/)[1]).toBe('0.222');
     expect(robustness().getByRole('table').textContent).not.toMatch(/Holds.*Holds|Doesn’t hold/);
     expect(robustness().queryByText(/^Holds in/)).toBeNull();
   });
@@ -1939,23 +2011,23 @@ describe('Report', () => {
     const threadId = await failing(kind, what, 'row');
     await report(threadId);
     expect(line(/^Main result/)[1]).toBe('0.091');
-    expect(line(/^Run 3: SE: HC2/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
-    expect(line(/^Run 2: SE: HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
-    expect(robustness().getByText('Run 2: SE: HC0: No answer came.')).toBeTruthy();
+    expect(line(/^SE: HC2/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
+    expect(line(/^SE: HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
+    expect(robustness().getByText('SE: HC0: No answer came.')).toBeTruthy();
     expect(robustness().getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
-    expect(line(/^Run 2: SE: HC0/)[6]).toBe(what === 'runView' ? '' : '524');
+    expect(line(/^SE: HC0/)[6]).toBe(what === 'runView' ? '' : '524');
     expect(every().queryAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual([what === 'runView' ? 'Couldn’t give this model’s numbers: No answer came.' : 'Couldn’t give a reading of educ under HC0: No answer came.']);
     // The run keeps its row in the block, with the reason in place of its numbers.
-    expect(every().getByRole('heading', { name: /^The reported model’s equation under other SE types: Runs 1, 2 and 3$/ })).toBeTruthy();
-    expect(bySeType(/^HC0 Run 2/)).toEqual(what === 'runView' ? ['Couldn’t give this model’s numbers: No answer came.'] : ['0.007', '22.22', '520', '0.022', '0.032', '0.042']);
+    expect(every().getByRole('heading', { name: /^The reported model’s equation under other SE types$/ })).toBeTruthy();
+    expect(bySeType(/^HC0/)).toEqual(what === 'runView' ? ['Couldn’t give this model’s numbers: No answer came.'] : ['0.007', '22.22', '520', '0.022', '0.032', '0.042']);
     await exportAs('report', session(), threadId);
     expect(saved[0]?.content).toContain('No answer came.');
   });
 
   test('a test on a row the engine gives no answer for costs that test alone: the row keeps its numbers (5.10)', async () => {
     await report(await failing('internal', 'runTest', 'row'));
-    expect(line(/^Run 2: SE: HC0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
-    expect(every().getAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(['Couldn’t give every test on Run 2: No answer came.']);
+    expect(line(/^SE: HC0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
+    expect(every().getAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(['Couldn’t give every test under HC0: No answer came.']);
   });
 
   test('a test that stops the engine leaves the tests before it, which were asked for one at a time (5.10, section 8)', async () => {
@@ -1978,7 +2050,7 @@ describe('Report', () => {
     });
     await report(threadId);
     await waitFor(() => { expect(asked.slice(0, 2)).toEqual(['reset', 'white']); });
-    expect(every().getByText('Couldn’t give every test on Run 2: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
+    expect(every().getByText('Couldn’t give every test under HC0: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
   });
 
   test.each(['stopped', 'internal'] as const)('a test with no answer (%s) leaves the tests after it, the reason after them (5.10, section 8)', async (kind) => {
@@ -1994,7 +2066,7 @@ describe('Report', () => {
       return message ? Promise.reject(new EngineError({ kind, message })) : real(of, test);
     });
     await report(threadId);
-    const box = every().getByText('Couldn’t give every test on Run 2: No answer came.').closest('.rep-run');
+    const box = every().getByText('Couldn’t give every test under HC0: No answer came.').closest('.rep-run');
     expect(box?.querySelectorAll('.tl-item')).toHaveLength(2);
   });
 
@@ -2081,7 +2153,7 @@ describe('Report', () => {
     await store.actions.promote(threadId, main, earlier);
     await report(threadId);
     expect(line(/^Main result \(locked\), per 1%, at log_educ = 2\.394 \(its mean\)/)[1]).toBe('0.023');
-    expect(line(/^Run 1: .*, per 1%, the same at every value/)[1]).toBe('0.011');
+    expect(line(/^(?!Main).*, per 1%, the same at every value/)[1]).toBe('0.011');
     expect(robustness().getByText('Holds in 1 of 1 alternative:')).toBeTruthy();
   });
 
@@ -2101,9 +2173,9 @@ describe('Report', () => {
     await report(threadId);
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found positive');
     expect(line(/^Main result/)[1]).toBe('0.091');
-    expect(line(/^Run 2: SE: HC0 HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
-    expect(robustness().getByText(/^Run 2.*: No reading of educ\.$/)).toBeTruthy();
-    expect(within(robustness().getByRole('row', { name: /^Run 2/ })).getAllByRole('cell')[1]?.getAttribute('aria-describedby')).toBeTruthy();
+    expect(line(/^SE: HC0 HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
+    expect(robustness().getByText(/^SE: HC0: No reading of educ\.$/)).toBeTruthy();
+    expect(within(robustness().getByRole('row', { name: /^SE: HC0/ })).getAllByRole('cell')[1]?.getAttribute('aria-describedby')).toBeTruthy();
   });
 
   test('a square with a coefficient of 0 leaves the report its marginal effect, with why there is no turning point (5.5)', async () => {

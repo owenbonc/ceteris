@@ -214,7 +214,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect(page.getByRole('row', { name: /^Without (marrmale|marrfem|singfem), (marrmale|marrfem|singfem), (marrmale|marrfem|singfem) / })).toBeVisible({ timeout: 60_000 });
   await button('Next: Report').click();
   await expect(heading('Report')).toBeVisible();
-  await expect(page.getByText('Run 2: Pre-specified')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Pre-specified', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   file = path.join(dir, 'returns.ctrs');
   await saveTo(ceteris, file);

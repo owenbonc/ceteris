@@ -1,15 +1,24 @@
-import type { Thread } from '@ceteris/contracts';
+import type { ModelSpec, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { dateAndTime } from '../../ui/format';
-import { blockLine, labelLine, markingLine, roleOf, testName } from './lines';
+import { blockLine, labelLine, markingLine, modelLine, roleOf, testName } from './lines';
 
 test('tests named as the list of models shows them', () => {
-  const run = (id: string) => (id === 'r1' ? 1 : 0);
+  const run = (id: string) => (id === 'r1' ? 'Run 1' : id);
   expect(testName({ kind: 'breuschPagan' }, run)).toBe('Breusch-Pagan');
   expect(testName({ kind: 'joint', terms: ['exper', 'expersq'] }, run)).toBe('joint: exper, expersq');
   expect(testName({ kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0.1 }, run)).toBe('Is educ different from 0.1?');
   const against = { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
   expect(testName({ kind: 'nested', against }, run)).toBe('difference from Run 1');
+});
+
+test('a model’s heading says what it is to a reader who has never seen the app (5.10)', () => {
+  const spec = (more: Partial<ModelSpec>) => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1', ...more }) as ModelSpec;
+  const panel = { unit: 'nr', time: 'year' };
+  expect(modelLine({ spec: spec({}), panel: null })).toBe('lwage on educ, exper · OLS');
+  expect(modelLine({ spec: spec({ excludeRows: [4, 9] }), panel })).toBe('lwage on educ, exper · pooled OLS, 2 rows left out');
+  expect(modelLine({ spec: spec({ estimator: { kind: 'fe', unit: 'nr' } }), panel })).toBe('lwage on educ, exper · fixed effects by nr');
+  expect(modelLine({ spec: spec({ estimator: { kind: '2sls', endogenous: 'educ', instruments: ['nearc4'] } }), panel: null })).toBe('lwage on educ, exper · instruments: nearc4 · 2SLS');
 });
 
 describe('report lines', () => {

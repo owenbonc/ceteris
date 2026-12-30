@@ -1,17 +1,34 @@
 // The report's lines in words (5.10): the log-derived label and marking, tests, Clean blocks and each run's part.
-import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
-import { lastLock, type EstimandMarking, type ModelLabel } from '@ceteris/project';
-import { dateAndTime, formatPercent } from '../../ui/format';
+import type { CleanBlock, Estimand, Project, Run, TestRequest, Thread } from '@ceteris/contracts';
+import { estimatorName, lastLock, runName, unitOf, type EstimandMarking, type ModelLabel } from '@ceteris/project';
+import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { numberStyle } from '../datasets/logic';
-import { questionOf } from '../../workflows/regression/shared';
+import { equationLine, questionOf } from '../../workflows/regression/shared';
 
 const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera', hausman: 'Hausman', overid: 'Overidentification', endogeneity: 'Endogeneity' };
 
-/** A test as the report's list of models names it; run: a run's number by its id, for a nested test's other run. */
-export function testName(test: TestRequest, run: (runId: string) => number): string {
+/** A model as a reader who has never seen the app knows it: its equation, estimator, unit and how many rows it leaves out. */
+export function modelLine({ spec, panel }: Pick<Run, 'spec' | 'panel'>): string {
+  const [unit, left] = [unitOf(spec), spec.excludeRows?.length ?? 0];
+  return `${equationLine(spec)} · ${estimatorName(spec.estimator.kind, panel !== null)}${unit === null ? '' : ` by ${unit}`}${left > 0 ? `, ${formatCount(left)} ${left === 1 ? 'row' : 'rows'} left out` : ''}`;
+}
+
+/** Each model's heading, by its run's id: what it is, then what changed in it where another model reads the same. */
+export function headingsOf(project: Project, runs: Run[]): Map<string, string> {
+  return new Map(
+    runs.map((run) => {
+      const line = modelLine(run);
+      const twin = run.parentId !== undefined && runs.some((other) => other !== run && modelLine(other) === line);
+      return [run.id, twin ? `${line} · ${runName(project, run)}` : line];
+    }),
+  );
+}
+
+/** A test as the report's list of models names it; other: how a nested test's other run is called, by its id. */
+export function testName(test: TestRequest, other: (runId: string) => string): string {
   if (test.kind in DIAGNOSTIC_NAMES) return DIAGNOSTIC_NAMES[test.kind as keyof typeof DIAGNOSTIC_NAMES];
   if (test.kind === 'joint') return `joint: ${test.terms.join(', ')}`;
-  if (test.kind === 'nested') return `difference from Run ${String(run(test.against.runId))}`;
+  if (test.kind === 'nested') return `difference from ${other(test.against.runId)}`;
   return questionOf(test);
 }
 

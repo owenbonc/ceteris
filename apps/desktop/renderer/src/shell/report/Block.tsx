@@ -3,10 +3,12 @@
 import type { CoefView } from '@ceteris/contracts';
 import { runName, unitOf } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
+import { ChoiceGroup } from '../../ui/fields';
 import { formatCount } from '../../ui/format';
 import { Cut, Name, Sentence } from '../../ui/name';
+import { placeKey, useDraft } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
-import { FTable, FocusName, NoSeMark, Num, SeWarningsCell, SeWarningsNote, TestResult, Waits, alike, constLast, fitPairs, formats, listed, namesOf, noSeReasons, overallF, ownNumbers, rowsLostLine, seChoiceLabel, termLabel, type Precision, type Read, type TestSide } from '../../workflows/regression/shared';
+import { FTable, FocusName, NoSeMark, Num, SeWarningsCell, SeWarningsNote, TestResult, Waits, alike, constLast, equationLine, fitPairs, formats, listed, namesOf, noSeReasons, overallF, ownNumbers, rowsLostLine, seChoiceLabel, termLabel, type Precision, type Read, type TestSide } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { anchorOf, cellOf, linesOf, type LineCell, type RunBlock, type SeLine } from './blocks';
 import { CopyTableButton } from './copy';
@@ -14,7 +16,14 @@ import { testName } from './lines';
 import type { EstimandData, ReportData } from './load';
 import { stackedWhenWide } from './stack';
 
-const runOf = ({ row, beside }: SeLine) => `${beside ? 'beside ' : ''}Run ${String(row.number)}${row.view.visibility === 'revealed' ? '' : ', not looked at'}`;
+type Shows = 'se' | 'p';
+const SHOWS: { value: Shows; label: string }[] = [
+  { value: 'se', label: 'Standard errors' },
+  { value: 'p', label: 'p values' },
+];
+/** What every block's first table holds in parentheses: kept while the project is open, so an exported report carries it too (5.10). */
+const useShows = () => useDraft<Shows>(placeKey(true, 'report'), 'shows', 'se');
+
 const seOf = (cell: LineCell) => cell && ('unavailable' in cell ? cell : cell.se);
 
 /** t, p and the interval, each empty where the view withholds it or the data can't give it. */
@@ -48,8 +57,9 @@ const INTERVAL = (
   </Th>
 );
 
-export function Block({ data, estimand, block, precision }: { data: ReportData; estimand: EstimandData; block: RunBlock; precision: Precision }) {
+export function Block({ data, estimand, block, heading: title, precision }: { data: ReportData; estimand: EstimandData; block: RunBlock; heading: string; precision: Precision }) {
   const id = useId();
+  const [shows, setShows] = useShows();
   const { project } = data;
   const { thread, runs: every, judged } = estimand;
   const { runs, failed } = block;
@@ -80,16 +90,34 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
     names,
   );
 
-  const heading = (line: SeLine, more = ''): ReactNode => (
+  /** What sets a line apart from another of its SE type, and whether its run has been looked at. */
+  const about = ({ row, se, beside }: SeLine, more = ''): ReactNode => {
+    const twin = !beside && lines.some((other) => other.row !== row && other.se === se && !other.beside);
+    const said = [beside && `beside ${seChoiceLabel(row.run.spec)}`, twin && runName(project, row.run), row.view.visibility !== 'revealed' && 'not looked at', more].filter(Boolean).join(', ');
+    return (
+      said && (
+        <>
+          {' '}
+          <span className="rep-of muted">
+            <Sentence text={said} names={names} />
+          </span>
+        </>
+      )
+    );
+  };
+  const heading = (line: SeLine, more?: string): ReactNode => (
     <>
-      <Sentence text={line.se} names={names} />{' '}
-      <span className="rep-of muted">
-        {runOf(line)}
-        {more}
-      </span>
+      <Sentence text={line.se} names={names} />
+      {about(line, more)}
     </>
   );
   const seCells = (cell: LineCell): ReactNode => cell && ('unavailable' in cell ? <NoSeMark /> : <Num x={cell.se} format={f.value} />);
+  /** A run not looked at has no p in its view, so its cell is empty (rule 5). */
+  const inParentheses = (cell: LineCell): ReactNode => {
+    if (!cell || 'unavailable' in cell) return seCells(cell);
+    if (shows === 'se') return <span>({seCells(cell)})</span>;
+    return 'p' in cell && <span>(<Num x={cell.p} format={f.p} />)</span>;
+  };
   const { sample, fit } = fitPairs({ ...anchor, precision });
   const estimateRow = (coef: CoefView) => {
     const isFocus = coef.term === focus;
@@ -104,7 +132,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
           const cell = cellOf(line, coefIn(line, coef.term));
           return (
             <Td key={i} num aria-describedby={whyOf(seOf(cell))}>
-              {cell && 'se' in cell ? <span>({seCells(cell)})</span> : seCells(cell)}
+              {inParentheses(cell)}
             </Td>
           );
         })}
@@ -143,28 +171,21 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
     const above = sides.some(({ run }) => run === reported?.run) && alike(sides, ownNumbers).length === 1;
     return [{ request, sides, above }];
   });
-  const printedAbove = tests.filter(({ above }) => above).map(({ request }) => testName(request, (runId) => every.find(({ run }) => run.id === runId)?.number ?? 0));
-  const numbers = [...runs, ...failed].map(({ number }) => number).sort((a, b) => a - b).map(String);
-  const [first] = others;
+  const printedAbove = tests.filter(({ above }) => above).map(({ request }) => testName(request, (runId) => every.flatMap(({ run }) => (run.id === runId ? [equationLine(run.spec)] : [])).join()));
 
   return (
     <div className="rep-run rep-block">
       <div className="rep-copied" data-copy="all">
         <div className="rep-head">
-          <h4>
-            {reported ? 'The reported model’s equation under other SE types: ' : ''}Runs {listed(numbers)}
-            {!reported && first && (
-              <>
-                : <Sentence text={runName(project, first.run)} names={names} />
-              </>
-            )}
-          </h4>
+          <h4>{reported ? 'The reported model’s equation under other SE types' : <Sentence text={title} names={names} />}</h4>
           <CopyTableButton />
         </div>
         <p className="small muted">
           <Sentence text={rowsLostLine(anchor.view)} names={Object.keys(anchor.view.rowsLost)} />
         </p>
-        <Place precision={precision}>
+        <ChoiceGroup label="In parentheses" value={shows} onChange={setShows} options={SHOWS} />
+        {/* Drawn anew for each choice, since a stacked table's cells carry its headings. */}
+        <Place key={shows} precision={precision}>
           <Table className="res-table">
             <thead>
               <tr>
@@ -174,7 +195,8 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
                 </Th>
                 {lines.map((line, i) => (
                   <Th key={i} scope="col" num>
-                    SE (<Sentence text={line.se} names={names} />) <span className="rep-of muted">{runOf(line)}</span>
+                    {shows === 'se' ? 'SE' : 'p'} (<Sentence text={line.se} names={names} />)
+                    {about(line)}
                   </Th>
                 ))}
               </tr>
@@ -205,6 +227,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
             </tbody>
           </Table>
         </Place>
+        <p className="small muted">{shows === 'se' ? 'Standard errors' : 'p values'} in parentheses</p>
         <Place precision={precision}>
           <Table className="rep-by-se">
             <thead>
@@ -224,10 +247,10 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
             </thead>
             <tbody>
               {lines.map((line, i) => seRow(line, cellOf(line, focus === null ? undefined : coefIn(line, focus)), i))}
-              {failed.map(({ run, number, failed: why }) => (
+              {failed.map(({ run, failed: why }) => (
                 <tr key={run.id}>
                   <th scope="row">
-                    <Sentence text={seChoiceLabel(run.spec)} names={names} /> <span className="rep-of muted">Run {number}</span>
+                    <Sentence text={seChoiceLabel(run.spec)} names={names} />
                   </th>
                   <Td colSpan={6} className="muted">
                     Couldn’t give this model’s numbers: {why}
@@ -258,7 +281,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
                 <thead>
                   <tr>
                     <Th scope="col">
-                      <span className="rep-title">{heading(line, `, df ${formatCount(line.row.view.df)}`)}</span>
+                      <span className="rep-title">{heading(line, `df ${formatCount(line.row.view.df)}`)}</span>
                     </Th>
                     <Th scope="col" num>
                       t
@@ -315,10 +338,10 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
         </p>
       )}
       {runs.map(
-        ({ run, number, failed: why }) =>
+        ({ run, failed: why }) =>
           why !== undefined && (
             <p key={run.id} className="small muted">
-              Couldn’t give every test on Run {number}: {why}
+              Couldn’t give every test under <Sentence text={seChoiceLabel(run.spec)} names={names} />: {why}
             </p>
           ),
       )}

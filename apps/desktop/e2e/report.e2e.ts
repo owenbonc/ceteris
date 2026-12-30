@@ -359,7 +359,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(page.locator('.top-title')).toHaveText('Report');
   const models = page.locator('.rep-models');
   await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
-  await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
+  await expect(page.getByText('Pre-specified', { exact: true })).toBeVisible();
   await expect(models).toContainText('difference from Run 1');
   // The long name wraps in its own column; no word in the other columns breaks across lines.
   // A page script, as the e2e config has no DOM types: each word outside those two columns sits on one line.
@@ -383,7 +383,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(cards).toContainText('MLR.2 Random sampling');
   const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
   await expect(robustness).toContainText(/Holds in \d of 5 alternatives: same sign, significant at 5%/);
-  for (const row of ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3']) await expect(robustness.getByRole('row', { name: new RegExp(`^Run \\d+: ${row}`) })).toBeVisible();
+  for (const row of ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3']) await expect(robustness.getByRole('row', { name: new RegExp(`^${row}`) })).toBeVisible();
   await shoot('report');
 
   // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).

@@ -15,11 +15,11 @@ import { Table, Td, Th } from '../../ui/table';
 import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
 import { panelUnread } from '../../workflows/regression/robustness/alternatives';
 import { robustnessTable, type Line } from '../../workflows/regression/robustness/table';
-import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
+import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { Block } from './Block';
 import { CopyTableButton } from './copy';
-import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
+import { SIGNS, blockLine, headingsOf, labelLine, markingLine, modelLine, roleOf, testName } from './lines';
 import { type EstimandData, type PanelData, type ReportData, type RunData } from './load';
 
 const PanelLine = ({ panel }: { panel: PanelData | undefined }) =>
@@ -113,13 +113,13 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
   return (
     <section className="rep-sec">
       <h3>Reported model</h3>
+      <h4>
+        <Sentence text={modelLine(locked.run)} names={namesOf(data.project)} />
+      </h4>
       <p>
-        <b>
-          Run {locked.number}: {labelLine(label)}
-        </b>{' '}
-        <InfoLink entry="label" />
+        <b>{labelLine(label)}</b> <InfoLink entry="label" />
       </p>
-      <p className="small">{[equationLine(locked.run.spec), estimatorOf(locked.run), runSe(locked)].join(' · ')}</p>
+      <p className="small">SE type: {runSe(locked)}</p>
       <p className="small">
         Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
@@ -281,7 +281,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const rest = 'unavailable' in effect ? ['', '', ''] : [<Num x={effect.p} format={f.p} />, ...effect.ci.map(value)];
     return [value(effect.estimate), seCell(seIn(effect), value), ...rest];
   };
-  const nameOf = ({ row, label, where }: Line<typeof locked>) => `${row === locked ? '' : `Run ${String(row.number)}: `}${label}${where && `, ${where}`}`;
+  const nameOf = ({ label, where }: Line<typeof locked>) => `${label}${where && `, ${where}`}`;
   const drawn = lines.map((line) => ({ ...line, name: nameOf(line), effect: line.read?.effect, hc3: line.read && judgingHc3(line.read.effect, line.row.run.spec.se, locked.run.spec.se) }));
   const withHc3 = drawn.some(({ hc3 }) => hc3);
   const { reasons, whyOf } = noSeReasons(
@@ -442,12 +442,12 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
 }
 
 /** A run whose equation no other run shares, in a table of its own with its tests. */
-function Alone({ data: { project }, estimand: { thread }, row, precision }: { data: ReportData; estimand: EstimandData; row: RunData; precision: Precision }) {
+function Alone({ data: { project }, estimand: { thread }, row, heading, precision }: { data: ReportData; estimand: EstimandData; row: RunData; heading: string; precision: Precision }) {
   return (
     <div className="rep-run" data-copy>
       <div className="rep-head">
         <h4>
-          Run {row.number}: <Sentence text={runName(project, row.run)} names={namesOf(project)} />
+          <Sentence text={heading} names={namesOf(project)} />
         </h4>
         {row.view && <CopyTableButton />}
       </div>
@@ -467,6 +467,8 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
   const named = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
+  const firstOf = (item: EstimandData['blocks'][number]) => ('runs' in item ? item.runs[0] : item).run;
+  const headings = headingsOf(data.project, estimand.blocks.map(firstOf));
   return (
     <section className="rep-sec rep-models" data-copy>
       <div className="rep-head">
@@ -497,7 +499,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                 {named && <Td>{estimatorOf(row.run)}</Td>}
                 <Td className="rep-names">{runSe(row)}</Td>
                 <Td className="rep-names">
-                  <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
+                  <Sentence text={row.run.tests.map((t) => testName(t, (runId) => `Run ${String(number(runId))}`)).join(', ') || 'None'} names={names} />
                 </Td>
                 <Td className="tn">
                   {row.run.lookedAt ? (
@@ -515,8 +517,10 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         </Table>
       </div>
       {estimand.blocks.map((item) => {
-        if ('runs' in item) return <Block key={item.runs[0].run.id} data={data} estimand={estimand} block={item} precision={precision} />;
-        return item.run.id !== thread.lockedRunId && <Alone key={item.run.id} data={data} estimand={estimand} row={item} precision={precision} />;
+        const { id } = firstOf(item);
+        const heading = headings.get(id) ?? '';
+        if ('runs' in item) return <Block key={id} data={data} estimand={estimand} block={item} heading={heading} precision={precision} />;
+        return id !== thread.lockedRunId && <Alone key={id} data={data} estimand={estimand} row={item} heading={heading} precision={precision} />;
       })}
     </section>
   );
