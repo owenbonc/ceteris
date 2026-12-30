@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ceteris: README graphics</title>
+<!-- The master of the README's graphics and the social preview. `node docs/design/readme-graphics.mjs` exports each board to docs/readme/<id>.png. -->
+<style>
+  @font-face {
+    font-family: 'Google Sans Flex';
+    src: url('../../apps/desktop/node_modules/@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2') format('woff2');
+    font-weight: 1 1000;
+  }
+  body { margin: 32px; font-family: 'Google Sans Flex'; }
+  .board { display: block; margin-bottom: 32px; }
+  .shot { width: 1360px; border-radius: 20px; outline: 2px solid #ddd7e6; outline-offset: -2px; }
+  text { fill: #4f3f63; }
+  .strong { font-weight: 600; }
+  .soft { fill: #685b7c; }
+  .mid { text-anchor: middle; }
+  .end { text-anchor: end; }
+  .num { font-feature-settings: 'tnum'; text-anchor: end; }
+  .focus { fill: url(#focus); }
+  .icon { fill: none; stroke: #4f3f63; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+
+<svg width="0" height="0" style="position: absolute">
+  <defs>
+    <linearGradient id="focus"><stop stop-color="#b0327c"/><stop offset="1" stop-color="#6b3fa0"/></linearGradient>
+    <linearGradient id="primary" x1="0" y1="0" x2="1" y2=".4"><stop stop-color="#c6cfff"/><stop offset="1" stop-color="#8eb7ff"/></linearGradient>
+    <filter id="blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="62"/></filter>
+    <filter id="ridge" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="16"/></filter>
+    <filter id="mark" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#3a2e5c" flood-opacity=".22"/></filter>
+    <filter id="float" x="-80%" y="-80%" width="260%" height="300%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#4f3f63" flood-opacity=".18"/></filter>
+
+    <!-- The Aurora Blend: pale where the words sit, the app icon's deeper steps where the white mark does. -->
+    <symbol id="aurora" viewBox="0 0 1012 480" preserveAspectRatio="none">
+      <rect width="1012" height="480" fill="#ffe3e8"/>
+      <g filter="url(#blur)">
+        <ellipse cx="90" cy="40" rx="280" ry="150" fill="#fff0ec"/>
+        <ellipse cx="560" cy="10" rx="300" ry="170" fill="#fbb9d6"/>
+        <ellipse cx="960" cy="20" rx="240" ry="170" fill="#ddb0f6"/>
+        <ellipse cx="300" cy="300" rx="260" ry="120" fill="#efdcff"/>
+        <path d="M-80 560C240 440 420 440 580 330S820 150 1100 130V600H-80Z" fill="#a9b5fb"/>
+        <path d="M480 620C700 500 760 330 1120 270V620Z" fill="#7499f3"/>
+      </g>
+      <path d="M-40 500C240 430 420 420 570 318S800 120 1060 96" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="26" filter="url(#ridge)"/>
+    </symbol>
+
+    <!-- The app icon's graph with the README's wage equation in it: the controls boxed, so held fixed, and the dotted paths through them closed. -->
+    <symbol id="graph" viewBox="0 0 420 420" overflow="visible">
+      <g filter="url(#mark)" fill="#fff">
+        <rect x="137" y="12" width="146" height="146" rx="42" fill-opacity=".62" stroke="#fff" stroke-width="16"/>
+        <g opacity=".9"><circle cx="132" cy="186" r="9"/><circle cx="115" cy="213" r="9"/><circle cx="98" cy="240" r="9"/><circle cx="288" cy="186" r="9"/><circle cx="305" cy="213" r="9"/><circle cx="322" cy="240" r="9"/></g>
+        <circle cx="62" cy="318" r="62"/><circle cx="358" cy="318" r="62"/>
+        <path d="M151 318H238" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
+        <path d="M236 296L270 318L236 340Z" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>
+      </g>
+      <g font-size="23" class="mid"><text x="210" y="63">exper</text><text x="210" y="93">tenure</text><text x="210" y="123">female</text></g>
+      <text x="62" y="327" font-size="29" class="mid focus strong">educ</text>
+      <text x="358" y="327" font-size="29" class="mid strong">wage</text>
+    </symbol>
+
+    <!-- The app's own icons (apps/desktop/renderer/src/ui/icons.tsx) -->
+    <symbol id="i-data" viewBox="0 0 24 24"><path class="icon" d="M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M10 5v14"/></symbol>
+    <symbol id="i-clean" viewBox="0 0 24 24"><path class="icon" d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2"/></symbol>
+    <symbol id="i-summary" viewBox="0 0 24 24"><path class="icon" d="M17 6H7l6 6-6 6h10"/></symbol>
+    <symbol id="i-estimand" viewBox="0 0 24 24"><path class="icon" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></symbol>
+    <symbol id="i-model" viewBox="0 0 24 24"><path class="icon" d="M6 9h12M6 15h12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path class="icon" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.5l3 3 5-6"/></symbol>
+    <symbol id="i-result" viewBox="0 0 24 24"><path class="icon" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></symbol>
+    <symbol id="i-robustness" viewBox="0 0 24 24"><path class="icon" d="M6 8v8M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 10c0 4-8 2-11 6"/></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><path class="icon" d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path class="icon" d="M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+
+    <symbol id="banner" viewBox="0 0 1012 480">
+      <image href="app-icon.svg" x="46" y="98" width="96" height="96"/>
+      <text x="150" y="172" font-size="76" class="strong" letter-spacing="-1.5">Ceteris</text>
+      <text font-size="38" font-weight="500" letter-spacing="-.4"><tspan x="56" y="262">Regression estimates</tspan><tspan x="56" y="308">you can defend.</tspan></text>
+      <text x="56" y="366" font-size="22">A free desktop app for applied econometrics</text>
+      <use href="#graph" x="564" y="50" width="392" height="392"/>
+      <text x="850" y="137" font-size="22">all else equal</text>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- The banner, and the same as GitHub's social preview (Settings, General, Social preview) -->
+<svg class="board" id="hero" width="1012" height="480" viewBox="0 0 1012 480">
+  <clipPath id="hero-clip"><rect width="1012" height="480" rx="28"/></clipPath>
+  <g clip-path="url(#hero-clip)"><use href="#aurora" width="1012" height="480"/></g>
+  <use href="#banner" width="1012" height="480"/>
+</svg>
+<svg class="board" id="social-preview" width="640" height="320" viewBox="0 0 640 320">
+  <use href="#aurora" width="640" height="320"/>
+  <use href="#banner" x="12" y="14" width="616" height="292"/>
+</svg>
+
+<!-- The steps, on one route: each group's lane leads into its row, and the lock is the last lane. -->
+<svg class="board" id="steps" width="760" height="704" viewBox="0 0 760 704">
+  <linearGradient id="route" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="566"><stop stop-color="#fbb4cb"/><stop offset=".4" stop-color="#ddb0f6"/><stop offset=".75" stop-color="#a9b5fb"/><stop offset="1" stop-color="#7499f3"/></linearGradient>
+  <rect x=".75" y=".75" width="758.5" height="702.5" rx="24" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/>
+  <path d="M380 34H72a36 36 0 0 0-36 36a36 36 0 0 0 36 36H688a36 36 0 0 1 36 36V228a36 36 0 0 1-36 36H72a36 36 0 0 0-36 36a36 36 0 0 0 36 36H688a36 36 0 0 1 36 36V458a36 36 0 0 1-36 36H72a36 36 0 0 0-36 36a36 36 0 0 0 36 36H624" fill="none" stroke="url(#route)" stroke-width="16"/>
+  <path d="M255 100l6 6l-6 6M499 100l6 6l-6 6M255 330l6 6l-6 6M499 330l6 6l-6 6M255 560l6 6l-6 6M499 560l6 6l-6 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-size="19" class="mid"><rect x="308" y="14" width="144" height="40" rx="20" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><text x="380" y="41">Each dataset</text>
+  <rect x="226" y="244" width="308" height="40" rx="20" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><text x="380" y="271">Each estimand, before you look</text></g>
+  <g filter="url(#float)"><rect x="240" y="468" width="280" height="52" rx="16" fill="url(#primary)"/></g>
+  <use href="#i-lock" x="262" y="480" width="26" height="26"/><text x="298" y="501" font-size="21" class="strong">Lock and see result</text>
+
+  <circle cx="136" cy="106" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-data" x="119" y="89" width="34" height="34"/>
+  <text class="mid"><tspan x="136" y="174" font-size="26" class="strong">Data</tspan><tspan x="136" y="202" font-size="19" class="soft">load a file</tspan></text>
+  <circle cx="380" cy="106" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-clean" x="363" y="89" width="34" height="34"/>
+  <text class="mid"><tspan x="380" y="174" font-size="26" class="strong">Clean</tspan><tspan x="380" y="202" font-size="19" class="soft">health check,</tspan><tspan x="380" y="226" font-size="19" class="soft">fixes you can undo</tspan></text>
+  <circle cx="624" cy="106" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-summary" x="607" y="89" width="34" height="34"/>
+  <text class="mid"><tspan x="624" y="174" font-size="26" class="strong">Summary</tspan><tspan x="624" y="202" font-size="19" class="soft">statistics per</tspan><tspan x="624" y="226" font-size="19" class="soft">column</tspan></text>
+
+  <circle cx="136" cy="336" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-estimand" x="119" y="319" width="34" height="34"/>
+  <text class="mid"><tspan x="136" y="404" font-size="26" class="strong">Estimand</tspan><tspan x="136" y="432" font-size="19" class="soft">question, outcome,</tspan><tspan x="136" y="456" font-size="19" class="soft">expected sign</tspan></text>
+  <circle cx="380" cy="336" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-model" x="363" y="319" width="34" height="34"/>
+  <text class="mid"><tspan x="380" y="404" font-size="26" class="strong">Model</tspan><tspan x="380" y="432" font-size="19" class="soft">build the equation</tspan></text>
+  <circle cx="624" cy="336" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-check" x="607" y="319" width="34" height="34"/>
+  <text class="mid"><tspan x="624" y="404" font-size="26" class="strong">Check</tspan><tspan x="624" y="432" font-size="19" class="soft">one card per</tspan><tspan x="624" y="456" font-size="19" class="soft">assumption</tspan></text>
+
+  <circle cx="136" cy="566" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-result" x="119" y="549" width="34" height="34"/>
+  <text class="mid"><tspan x="136" y="634" font-size="26" class="strong">Result</tspan><tspan x="136" y="662" font-size="19" class="soft">reading, table,</tspan><tspan x="136" y="686" font-size="19" class="soft">hypothesis tests</tspan></text>
+  <circle cx="380" cy="566" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-robustness" x="363" y="549" width="34" height="34"/>
+  <text class="mid"><tspan x="380" y="634" font-size="26" class="strong">Robustness</tspan><tspan x="380" y="662" font-size="19" class="soft">other reasonable</tspan><tspan x="380" y="686" font-size="19" class="soft">choices</tspan></text>
+  <circle cx="624" cy="566" r="34" fill="#fff" stroke="#ddd7e6" stroke-width="1.5"/><use href="#i-report" x="607" y="549" width="34" height="34"/>
+  <text class="mid"><tspan x="624" y="634" font-size="26" class="strong">Report</tspan><tspan x="624" y="662" font-size="19" class="soft">every model tried,</tspan><tspan x="624" y="686" font-size="19" class="soft">exports</tspan></text>
+</svg>
+
+<!-- What the lock hides: the wage equation's own numbers, before and after. -->
+<svg class="board" id="lock" width="760" height="440" viewBox="0 0 760 440">
+  <clipPath id="lock-clip"><rect width="760" height="440" rx="24"/></clipPath>
+  <g clip-path="url(#lock-clip)"><use href="#aurora" width="760" height="440"/></g>
+  <g filter="url(#float)"><rect x="28" y="28" width="338" height="384" rx="20" fill="#fff"/></g>
+  <text x="52" y="72" font-size="25" class="strong">Before the lock</text>
+  <g font-size="17"><text x="52" y="122" class="soft strong">Term</text><text x="254" y="122" class="end soft strong">Estimate</text><text x="342" y="122" class="end soft strong">SE</text></g>
+  <path d="M28 96H366M52 136H342M52 196H342M52 244H342M52 292H342M28 346H366" stroke="#e7e3ee" stroke-width="1.5"/>
+  <text x="52" y="174" font-size="23" class="focus">educ</text><text font-size="17" class="end soft"><tspan x="254" y="161">shows at</tspan><tspan x="254" y="181">the lock</tspan></text><text x="342" y="174" font-size="23" class="num">0.008</text>
+  <g font-size="23"><text x="52" y="228">exper</text><text x="254" y="228" class="num">0.005</text><text x="342" y="228" class="num">0.002</text></g>
+  <g font-size="23"><text x="52" y="276">tenure</text><text x="254" y="276" class="num">0.017</text><text x="342" y="276" class="num">0.004</text></g>
+  <g font-size="23"><text x="52" y="324">female</text><text x="254" y="324" class="num">−0.301</text><text x="342" y="324" class="num">0.038</text></g>
+  <g font-size="21"><text x="52" y="387" class="soft">R-squared</text><text x="342" y="387" class="end soft">hidden</text></g>
+  <g filter="url(#float)"><rect x="394" y="28" width="338" height="384" rx="20" fill="#fff"/></g>
+  <text x="442" y="72" font-size="25" class="strong">After the lock</text>
+  <g font-size="17"><text x="418" y="122" class="soft strong">Term</text><text x="620" y="122" class="end soft strong">Estimate</text><text x="708" y="122" class="end soft strong">SE</text></g>
+  <path d="M394 96H732M418 136H708M418 196H708M418 244H708M418 292H708M394 346H732" stroke="#e7e3ee" stroke-width="1.5"/>
+  <text x="418" y="174" font-size="23" class="focus">educ</text><text x="620" y="174" font-size="23" class="num strong">0.087</text><text x="708" y="174" font-size="23" class="num">0.008</text>
+  <g font-size="23"><text x="418" y="228">exper</text><text x="620" y="228" class="num">0.005</text><text x="708" y="228" class="num">0.002</text></g>
+  <g font-size="23"><text x="418" y="276">tenure</text><text x="620" y="276" class="num">0.017</text><text x="708" y="276" class="num">0.004</text></g>
+  <g font-size="23"><text x="418" y="324">female</text><text x="620" y="324" class="num">−0.301</text><text x="708" y="324" class="num">0.038</text></g>
+  <g font-size="21"><text x="418" y="387" class="soft">R-squared</text><text x="708" y="387" class="num strong">0.3923</text></g>
+  <g filter="url(#float)"><rect x="351" y="33" width="58" height="58" rx="18" fill="url(#primary)" stroke="#fff" stroke-width="5"/></g>
+  <use href="#i-lock" x="365" y="46" width="30" height="30"/>
+</svg>
+
+<!-- The app's screenshots, 2720 by 1700, given a window's corners and edge in place. After retaking one, export again; the finished ones are skipped. -->
+<img class="board shot" id="check-assumption-cards" src="../readme/check-assumption-cards.png" alt="">
+<img class="board shot" id="clean-health-check" src="../readme/clean-health-check.png" alt="">
+<img class="board shot" id="estimand" src="../readme/estimand.png" alt="">
+<img class="board shot" id="iv-result" src="../readme/iv-result.png" alt="">
+<img class="board shot" id="model-hidden-estimate" src="../readme/model-hidden-estimate.png" alt="">
+<img class="board shot" id="panel-hausman" src="../readme/panel-hausman.png" alt="">
+<img class="board shot" id="panel-model" src="../readme/panel-model.png" alt="">
+<img class="board shot" id="panel-result" src="../readme/panel-result.png" alt="">
+<img class="board shot" id="report-grouped" src="../readme/report-grouped.png" alt="">
+<img class="board shot" id="result-after-lock" src="../readme/result-after-lock.png" alt="">
+<img class="board shot" id="robustness" src="../readme/robustness.png" alt="">
+</html>
