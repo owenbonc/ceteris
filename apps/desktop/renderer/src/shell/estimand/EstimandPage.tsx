@@ -100,7 +100,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const built = useBuiltTerms(dataset, focusName);
   const needs = pageNeeds(thread);
   const done = needs.length === 0;
-  const needed = needs.map((part) => (part === 'others' ? `No others, once every term built from ${isolated(focusName ?? '', names)} is listed` : PARTS[part])).join(', ');
+  // A variable of interest made categorical since is asked for again, and No others with it.
+  const needed = needs.map((part) => (part !== 'others' ? PARTS[part] : focusName ? `No others, once every term built from ${isolated(focusName, names)} is listed` : PARTS.focus)).join(', ');
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;

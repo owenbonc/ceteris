@@ -4572,7 +4572,7 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(estimateButton()).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
     expect(await ticked()).toEqual(['false', 'true', 'false']);
-    expect(estimateButton()).toBeTruthy();
+    expect(estimateOff()).toBeNull();
     expect(seChip().getAttribute('aria-disabled')).toBe('true');
   });
 
@@ -4684,7 +4684,8 @@ describe('Model on a declared panel (P2.2)', () => {
       if (!retry) {
         expect(note()).toContain(`No answer came. ${cell.retry}`);
         // A way on is there: an estimator to choose, or the equation to estimate.
-        expect(cell.since === null ? estimateButton() : chip()).toBeTruthy();
+        if (cell.since === null) expect(estimateOff()).toBeNull();
+        else expect(chip()).toBeTruthy();
         return;
       }
       expect(note()).not.toContain('no Retry');
@@ -4766,7 +4767,7 @@ describe('Model on a declared panel (P2.2)', () => {
       show(threadId);
       await tables();
       expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
-      expect(estimateButton()).toBeTruthy();
+      expect(estimateOff()).toBeNull();
       expect(written?.threads[0]?.lockedRunId).toBe(first);
       await estimateNow();
       expect(await onRecord(threadId, cell.since)).toBe(chosen(cell));
@@ -5052,7 +5053,7 @@ describe('Model on a declared panel (P2.2)', () => {
       await waitFor(() => { expect(document.activeElement).toBe(line_()); });
       expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
       expect(chip().textContent).toBe('Pooled OLS');
-      expect(estimateButton()).toBeTruthy();
+      expect(estimateOff()).toBeNull();
       expect(runs()).toHaveLength(1);
     });
 

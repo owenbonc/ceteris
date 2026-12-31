@@ -122,6 +122,18 @@ describe('the Estimand page', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+' } });
   });
 
+  test('a variable of interest made categorical since is what Next: Model says is needed, not a No others the page doesn’t show', () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } }, now: at(0) }));
+    });
+    const retyped = project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === 'educ' ? { name: c.name, kind: 'categorical' as const } : c)) } }));
+    store.seed({ ...project, datasets: retyped }, log);
+    render(<EstimandPage threadId="t1" />);
+    expect(noOthers()).toBeNull();
+    expect(waiting()).toBe('Still needed: variable of interest');
+  });
+
   test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
