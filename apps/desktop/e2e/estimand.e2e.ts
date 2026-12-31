@@ -481,12 +481,14 @@ test('a column made categorical on Data asks for it again before the first estim
   await expect(se).toHaveAttribute('aria-description', off);
   await expect(page.getByRole('button', { name: 'Next: Check' })).not.toHaveAttribute('aria-disabled', 'true');
 
-  // Removing a control shows Estimate dimmed with the reason; pressing it does not add a run.
+  // Removing a control shows Estimate dimmed with the reason; hovering shows its tooltip and pressing it does not add a run.
   await page.getByRole('button', { name: /^hours\./ }).press('Delete');
   const estimate = page.getByRole('button', { name: 'Estimate', exact: true });
   await expect(estimate).toHaveAttribute('aria-disabled', 'true');
   await expect(estimate).toHaveAttribute('aria-description', off);
-  await estimate.click();
+  await estimate.hover();
+  await expect(page.getByText(off)).toBeVisible();
+  await estimate.click({ force: true });
   await expect(page.getByRole('region', { name: 'Results' })).toContainText('Run 1');
 
   // Changing score back to numeric reopens Estimate and lets Run 2 land, and reopens the unestimated estimand too.
