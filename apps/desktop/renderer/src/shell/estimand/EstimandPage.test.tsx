@@ -61,7 +61,9 @@ function story(build: (apply: (change: Change) => Project, project: () => Projec
   return { project, log };
 }
 const unchanged = (project: Project): Change => ({ project, entries: [] });
-const next = () => screen.queryByRole('button', { name: 'Next: Model' });
+const next = () => screen.getByRole('button', { name: 'Next: Model' });
+/** What Next: Model still waits for, or null once it can be pressed. */
+const waiting = () => next().getAttribute('aria-description');
 const noOthers = () => screen.queryByRole('button', { name: 'No others' });
 /**
  * The engine for these tests: the dataset's frame, the columns the data show are built from each hidden name, those of
@@ -91,7 +93,7 @@ afterEach(() => {
 });
 
 describe('the Estimand page', () => {
-  test('offers Next to Model only once the outcome, variable of interest, reading and expected sign are set, and No others is pressed', async () => {
+  test('Next: Model is always there, off with what is still needed until the page is complete', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, focus: null }, now: at(0) }));
@@ -99,23 +101,37 @@ describe('the Estimand page', () => {
     store.seed(project, log);
     const user = userEvent.setup();
     render(<EstimandPage threadId="t1" />);
-    expect(next()).toBeNull();
+    expect(waiting()).toBe('Still needed: variable of interest, reading, expected sign');
+    await user.click(next());
+    expect(store.actions.reach).not.toHaveBeenCalled();
     await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
     await user.click(screen.getByRole('radio', { name: 'Positive' }));
-    expect(next()).toBeNull();
+    expect(waiting()).toBe('Still needed: variable of interest');
 
     await user.click(screen.getByRole('button', { name: 'Variable of interest: choose a variable' }));
     await user.click(await screen.findByRole('menuitem', { name: /^educ/ }));
     expect(store.project().threads[0]?.estimand.focus).toEqual({ column: 'educ' });
     const answer = await screen.findByRole('button', { name: 'No others' });
-    expect(next()).toBeNull();
+    expect(waiting()).toBe('Still needed: No others, once every term built from educ is listed');
     await user.click(answer);
-    const button = await screen.findByRole('button', { name: 'Next: Model' });
-    await user.click(button);
+    await waitFor(() => { expect(waiting()).toBeNull(); });
+    await user.click(next());
     await waitFor(() => {
       expect(store.actions.reach).toHaveBeenCalledWith({ screen: 'estimand', threadId: 't1', step: 'model' });
     });
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+' } });
+  });
+
+  test('a variable of interest made categorical since is what Next: Model says is needed, not a No others the page doesn’t show', () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } }, now: at(0) }));
+    });
+    const retyped = project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === 'educ' ? { name: c.name, kind: 'categorical' as const } : c)) } }));
+    store.seed({ ...project, datasets: retyped }, log);
+    render(<EstimandPage threadId="t1" />);
+    expect(noOthers()).toBeNull();
+    expect(waiting()).toBe('Still needed: variable of interest');
   });
 
   test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {
@@ -169,7 +185,7 @@ describe('the Estimand page', () => {
     const reading = screen.getByRole('group', { name: /^Reading/ });
     expect(reading.textContent).toContain('Causal effect');
     expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
+    await user.click(screen.getByRole('button', { name: 'Change in a new estimand' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
 
@@ -246,6 +262,30 @@ describe('the Estimand page', () => {
     });
     expect(screen.getByRole('button', { name: 'Variable of interest: educ_female' })).toBeTruthy();
   });
+
+  test('Build a term makes the log of a column that becomes the outcome, and leaves the variable of interest alone', async () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, outcome: null }, now: at(0) }));
+    });
+    store.seed(project, log);
+    store.answer(() => ({ meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] }));
+    const user = userEvent.setup();
+    render(<EstimandPage threadId="t1" />);
+    await user.click(screen.getByRole('button', { name: 'Outcome: choose a variable' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Build a term/ }));
+    const panel = within(await screen.findByRole('dialog', { name: 'New variable' })).getByRole('tabpanel', { name: 'Log' });
+    await user.click(within(panel).getByRole('combobox', { name: 'Variable to log' }));
+    await user.click(await screen.findByRole('option', { name: 'exper' }));
+    const use = await within(panel).findByRole('button', { name: 'Use as outcome' });
+    await waitFor(() => { expect(use.getAttribute('aria-disabled')).not.toBe('true'); });
+    await user.click(use);
+    await waitFor(() => {
+      const [recipe] = store.project().datasets[0]?.terms ?? [];
+      expect(recipe).toMatchObject({ kind: 'log', inputs: ['exper'] });
+      expect(store.project().threads[0]?.estimand).toMatchObject({ outcome: { term: recipe?.id }, focus: filled.focus });
+    });
+  });
 });
 
 describe('other terms built from the variable of interest', () => {
@@ -282,10 +322,10 @@ describe('other terms built from the variable of interest', () => {
   test('No others completes the page; another variable of interest asks again', async () => {
     engine({ female: ['marrfem'] });
     const user = page(ready({ column: 'female' }));
-    expect(next()).toBeNull();
+    expect(waiting()).toContain('No others');
     await user.click(await screen.findByRole('button', { name: 'No others' }));
     expect(store.project().threads[0]?.cards).toEqual([{ card: 'built-from', status: 'reasoned', answers: { focus: { column: 'female' }, dataset: hash } }]);
-    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+    await waitFor(() => { expect(waiting()).toBeNull(); });
     expect(noOthers()).toBeNull();
     expect(document.activeElement).toBe(within(section()).getByRole('status'));
     expect(document.activeElement?.textContent).toBe('No others, confirmed');
@@ -293,7 +333,7 @@ describe('other terms built from the variable of interest', () => {
     await user.click(screen.getByRole('button', { name: 'Variable of interest: female' }));
     await user.click(await screen.findByRole('menuitem', { name: /^educ/ }));
     expect(await screen.findByText('None found in this dataset.')).toBeTruthy();
-    expect(next()).toBeNull();
+    expect(waiting()).toContain('No others');
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
   });
 
@@ -302,7 +342,7 @@ describe('other terms built from the variable of interest', () => {
     const user = page(ready({ column: 'educ' }));
     expect(await screen.findByText('None found in this dataset.')).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'No others' }));
-    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+    await waitFor(() => { expect(waiting()).toBeNull(); });
     const column = (name: string) => store.project().datasets[0]?.meta.columns.find((c) => c.name === name);
 
     await user.click(within(section()).getByRole('combobox', { name: 'Add a term built from educ' }));
@@ -375,7 +415,7 @@ describe('other terms built from the variable of interest', () => {
     const tick = () => within(section()).getByRole<HTMLInputElement>('checkbox', { name: 'Hide status with female until the lock' });
     expect(tick().checked).toBe(true);
     await user.click(await screen.findByRole('button', { name: 'No others' }));
-    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+    await waitFor(() => { expect(waiting()).toBeNull(); });
 
     await user.click(tick());
     expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', true);

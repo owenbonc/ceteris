@@ -90,11 +90,11 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   return (
     <>
       <StepBody className="cl-step">
+        <Teach>
+          The health check looks only at whether the data is valid, never at how a column relates to the outcome. Each block works on rows, in order from the
+          top, and the original data is never changed: turn a block off to see the data without it.
+        </Teach>
         <div className="cl-left">
-          <Teach title="Clean. ">
-            The health check looks only at whether the data is valid, never at how a column relates to the outcome. Each block works on rows, in order from the
-            top, and the original data is never changed: turn a block off to see the data without it.
-          </Teach>
           <Health
             dataset={dataset}
             findings={found}
@@ -148,7 +148,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
         />
         )}
       </StepBody>
-      <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); }}>Back</Button>}>
+      <DecisionBar>
         <Button variant="primary" trailingIcon="arrowr" onClick={() => { attempt(actions.reach({ screen: 'dataset', dataset: hash, step: 'summary' })); }}>
           Next: Summary
         </Button>

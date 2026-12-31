@@ -1,6 +1,5 @@
 // Report (5.10): this estimand's report, opening with the project's context, with its expand view at full precision and
 // its own exports: the report as one HTML file and the Python script.
-import { estimandStep } from '@ceteris/contracts';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../state';
 import { Button } from '../../ui/buttons';
@@ -36,7 +35,6 @@ export function Report({ threadId }: { threadId: string }) {
 
   if (!session || !thread) return null;
   const question = thread.estimand.text || 'Report';
-  const back = estimandStep.options.slice(0, estimandStep.options.indexOf('report')).findLast((s) => thread.reached.includes(s)) ?? 'estimand';
   const ready = data?.estimands[0]?.thread.id === threadId ? data : null;
 
   const save = (job: Promise<string | null>) => {
@@ -80,15 +78,6 @@ export function Report({ threadId }: { threadId: string }) {
         </Card>
       </StepBody>
       <DecisionBar
-        back={
-          <Button
-            onClick={() => {
-              actions.navigate({ screen: 'estimand', threadId, step: back });
-            }}
-          >
-            Back
-          </Button>
-        }
         note={
           <span className="muted small" role="status">
             {saved ? `Saved to ${saved}` : 'Exports include every model, looked at or not'}

@@ -164,11 +164,23 @@ export function confirmed(thread: Thread): boolean {
   return focus.success && sameRef(focus.data, thread.estimand.focus) && thread.dataset !== null && answers?.dataset === thread.dataset;
 }
 
-/** The page is complete: outcome, variable of interest, reading and expected sign set, and No others pressed (5.4). */
-export const pageComplete = (thread: Thread): boolean => {
-  const e = thread.estimand;
-  return e.outcome !== null && e.focus !== null && e.reading !== null && e.expected !== null && confirmed(thread);
-};
+export type PagePart = 'dataset' | 'outcome' | 'focus' | 'reading' | 'expected' | 'others';
+
+/** What the page still needs, in its reading order; No others is asked once there is a variable of interest (5.4). */
+export function pageNeeds(thread: Thread): PagePart[] {
+  const { outcome, focus, reading, expected } = thread.estimand;
+  const needs: [PagePart, boolean][] = [
+    ['dataset', thread.dataset === null],
+    ['outcome', outcome === null],
+    ['focus', focus === null],
+    ['reading', reading === null],
+    ['expected', expected === null],
+    ['others', focus !== null && !confirmed(thread)],
+  ];
+  return needs.filter(([, needed]) => needed).map(([part]) => part);
+}
+
+export const pageComplete = (thread: Thread): boolean => pageNeeds(thread).length === 0;
 
 /** The estimand's steps that open: those reached, though only its page until the page is complete (4.2, 5.4). */
 export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(thread) ? thread.reached : thread.reached.filter((s) => s === 'estimand'));

@@ -52,7 +52,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
   return (
     <>
       <StepBody className="ds-fit">
-        <Teach title="Data. ">
+        <Teach>
           Check that each column has the right type, since the type decides how a column can enter a model. A log column records what it is the log of, so the
           readings can say “a 1 percent rise”. Saying where the data came from puts that line beside its row count in every report.
         </Teach>

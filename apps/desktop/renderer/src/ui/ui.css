@@ -429,7 +429,6 @@
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink-2);
-  max-width: 34ch;
 }
 .teach b {
   display: block;
@@ -1006,6 +1005,10 @@ dl.rule dd {
   gap: var(--space-2);
   padding: var(--space-6) var(--space-5);
   text-align: center;
+}
+.step-body > .empty {
+  min-height: 100%;
+  justify-content: center;
 }
 .empty > .icon {
   width: 24px;

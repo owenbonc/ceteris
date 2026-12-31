@@ -71,6 +71,8 @@ export {
   newEstimand,
   openSteps,
   pageComplete,
+  pageNeeds,
+  type PagePart,
   pickDataset,
   reach,
   removable,

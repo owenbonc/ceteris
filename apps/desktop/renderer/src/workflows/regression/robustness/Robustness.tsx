@@ -442,13 +442,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
       </div>
       <LockedBar thread={thread}>
         <Button
-          onClick={() => {
-            actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
-          }}
-        >
-          Back
-        </Button>
-        <Button
           variant="primary"
           trailingIcon="arrowr"
           onClick={() => {

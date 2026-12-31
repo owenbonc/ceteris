@@ -3,7 +3,7 @@
 // from the variable of interest included; the outcome, the variable of interest, the reading and the expected sign are
 // fixed at the first estimate.
 import type { Dataset, Estimand, Project, Thread, VariableRef } from '@ceteris/contracts';
-import { confirmed, estimated, pageComplete, sameRef } from '@ceteris/project';
+import { confirmed, estimated, pageNeeds, sameRef, type PagePart } from '@ceteris/project';
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
@@ -16,7 +16,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon, type IconName } from '../../ui/icons';
 import { isEnter } from '../../ui/keys';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/menu';
-import { Cut, Name } from '../../ui/name';
+import { Cut, Name, isolated } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { TermBuilder, VariableDetails, useVariableDetails } from '../../workflows/regression/model/terms';
 import { isNumber, variableHint, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
@@ -35,6 +35,7 @@ const READINGS: { value: NonNullable<Estimand['reading']>; label: string }[] = [
   { value: 'causal', label: 'Causal effect' },
   { value: 'association', label: 'Descriptive association' },
 ];
+const PARTS: Record<Exclude<PagePart, 'others'>, string> = { dataset: 'dataset', outcome: 'outcome', focus: 'variable of interest', reading: 'reading', expected: 'expected sign' };
 const UNITS = ['person', 'household', 'firm', 'country', 'country-year'];
 
 export function EstimandPage({ threadId }: { threadId: string }) {
@@ -52,7 +53,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const variables = dataset ? variablesOf(dataset).filter(isNumber) : [];
   const names = dataset ? variablesOf(dataset).map((v) => v.name) : [];
   const { estimand } = thread;
-  const [building, setBuilding] = useState(false);
+  const [building, setBuilding] = useState<'outcome' | 'focus' | null>(null);
   const details = useVariableDetails();
 
   const save = (change: Parameters<typeof actions.editEstimand>[1]) => actions.editEstimand(thread.id, change);
@@ -97,12 +98,13 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const others = project.datasets.filter((d) => d.meta.hash !== thread.dataset);
   const focusName = variables.find((v) => estimand.focus && sameRef(v.ref, estimand.focus))?.name;
   const built = useBuiltTerms(dataset, focusName);
-  const done = pageComplete(thread);
+  const needs = pageNeeds(thread);
+  const done = needs.length === 0;
+  // A variable of interest made categorical since is asked for again, and No others with it.
+  const needed = needs.map((part) => (part !== 'others' ? PARTS[part] : focusName ? `No others, once every term built from ${isolated(focusName, names)} is listed` : PARTS.focus)).join(', ');
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;
-  const firstOnDataset = project.threads.find((t) => t.dataset === thread.dataset)?.id === thread.id;
-  const backToSummary = dataset && firstOnDataset && project.reached[dataset.meta.hash]?.includes('summary');
 
   const pickDataset = async (hash: string) => {
     const next = project.datasets.find((d) => d.meta.hash === hash);
@@ -135,6 +137,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   </span>
                 </p>
               )}
+              <p className="est-note est-fixed muted">
+                <Icon name="lock" small />
+                <span>
+                  {fixed && firstRun
+                    ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(firstRun.createdAt)}`
+                    : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}{' '}
+                  <InfoLink entry="question" />
+                </span>
+              </p>
               <div className="est-col">
                 <TextField
                   label="Question"
@@ -184,6 +195,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           variables={variables.filter((v) => !estimand.focus || !sameRef(v.ref, estimand.focus))}
                           value={estimand.outcome}
                           onChange={(outcome) => { attempt(save({ outcome })); }}
+                          onBuild={dataset ? () => { setBuilding('outcome'); } : undefined}
                         />
                       )}
                       {detailsButton(estimand.outcome, outcomeName)}
@@ -212,7 +224,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           variables={variables.filter((v) => !estimand.outcome || !sameRef(v.ref, estimand.outcome))}
                           value={estimand.focus}
                           onChange={(focus) => { attempt(save({ focus })); }}
-                          onBuild={dataset ? () => { setBuilding(true); } : undefined}
+                          onBuild={dataset ? () => { setBuilding('focus'); } : undefined}
                         />
                       )}
                       {detailsButton(estimand.focus, focusName)}
@@ -333,60 +345,44 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
       </div>
       <DecisionBar
         back={
-          backToSummary && (
-            <Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: dataset.meta.hash, step: 'summary' }); }}>
-              Back
+          fixed && (
+            <Button icon="plus" onClick={() => { attempt(actions.newEstimand(estimand.text, thread.dataset)); }}>
+              Change in a new estimand
             </Button>
           )
         }
-        note={
-          <>
-            <span className="est-fixed small muted">
-              <Icon name="lock" small />
-              {fixed && firstRun
-                ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(firstRun.createdAt)}`
-                : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}
-              <InfoLink entry="question" />
-            </span>
-            {fixed && (
-              <Button variant="quiet" icon="plus" onClick={() => { attempt(actions.newEstimand(estimand.text, thread.dataset)); }}>
-                New estimand to change them
-              </Button>
-            )}
-          </>
-        }
       >
-        {done && (
-          <Button
-            variant="primary"
-            trailingIcon="arrowr"
-            onClick={() => {
-              attempt(
-                (async () => {
-                  await saveTyped();
-                  // Text typed while that was being saved stays in its field.
-                  if (!typed.current) {
-                    clearQuestion();
-                    clearUnit();
-                    clearWhy();
-                  }
-                  await actions.reach({ screen: 'estimand', threadId: thread.id, step: 'model' });
-                })(),
-              );
-            }}
-          >
-            Next: Model
-          </Button>
-        )}
+        <Button
+          variant="primary"
+          trailingIcon="arrowr"
+          off={done ? null : `Still needed: ${needed}`}
+          onClick={() => {
+            attempt(
+              (async () => {
+                await saveTyped();
+                // Text typed while that was being saved stays in its field.
+                if (!typed.current) {
+                  clearQuestion();
+                  clearUnit();
+                  clearWhy();
+                }
+                await actions.reach({ screen: 'estimand', threadId: thread.id, step: 'model' });
+              })(),
+            );
+          }}
+        >
+          Next: Model
+        </Button>
       </DecisionBar>
       {building && dataset && (
         <TermBuilder
           dataset={dataset.meta.hash}
-          asFocus
-          onClose={() => { setBuilding(false); }}
-          onDone={(focus) => {
-            setBuilding(false);
-            attempt(save({ focus }));
+          use={{ as: building, other: building === 'outcome' ? estimand.focus : estimand.outcome }}
+          onClose={() => { setBuilding(null); }}
+          onDone={(ref) => {
+            // A save can end after this builder was closed and the other opened.
+            setBuilding((now) => (now === building ? null : now));
+            attempt(save({ [building]: ref }));
           }}
         />
       )}
@@ -429,7 +425,7 @@ const Chosen = ({ variable, names }: { variable: Variable; names: string[] }) =>
   </span>
 );
 
-/** A column or built term as a VariableRef, from a menu that lists columns, then built terms, and, for the variable of interest, Build a term. */
+/** A column or built term as a VariableRef, from a menu that lists columns, then built terms, then Build a term. */
 function VariablePicker({ label, names, variables, value, onChange, onBuild }: { label: string; names: string[]; variables: Variable[]; value: VariableRef | null; onChange: (ref: VariableRef) => void; onBuild?: () => void }) {
   const chosen = value && variables.find((v) => sameRef(v.ref, value));
   const columns = variables.filter((v) => v.kind !== 'built');

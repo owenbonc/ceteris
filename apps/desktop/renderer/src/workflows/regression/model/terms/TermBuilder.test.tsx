@@ -2,13 +2,13 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, TermRecipe } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { addDataset, createProject } from '@ceteris/project';
+import { addDataset, createProject, newEstimand } from '@ceteris/project';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { expectOff } from '../../../../ui/tips.testing';
 import * as store from './fake-state.test-util';
-import { BuildForm } from './BuildForm';
+import { BuildForm, type EstimandUse } from './BuildForm';
 import { TermBuilder } from './index';
 
 vi.mock('../../../../state', () => import('./fake-state.test-util'));
@@ -86,10 +86,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function open(asFocus = false) {
+async function open(use?: EstimandUse) {
   const onDone = vi.fn();
   const onClose = vi.fn();
-  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} asFocus={asFocus} />);
+  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} use={use} />);
   const dialog = await screen.findByRole('dialog', { name: 'New variable' });
   return { dialog, onDone, onClose };
 }
@@ -277,7 +277,7 @@ describe('the term builder', () => {
 
   test('built as the variable of interest, a dummy set asks which dummy that is, and the button fills it', async () => {
     const user = userEvent.setup();
-    const { onDone } = await open(true);
+    const { onDone } = await open({ as: 'focus', other: null });
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
     await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
@@ -382,18 +382,67 @@ describe('the term builder offers what exists (5.5)', () => {
 
   test('a loaded log column is the log asked for', async () => {
     const user = userEvent.setup();
-    const { onDone } = await open(true);
+    const { onDone } = await open({ as: 'focus', other: null });
     await pick(user, panel('Log'), 'Variable to log', 'wage');
     expect(within(panel('Log')).queryByRole('status')?.textContent).toBe('Already exists as lwage');
     await user.click(within(panel('Log')).getByRole('button', { name: 'Use as variable of interest' }));
     expect(onDone).toHaveBeenCalledWith({ column: 'lwage' });
+  });
+
+  test('a variable the estimand’s other picker already holds can’t be used for both', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open({ as: 'outcome', other: { column: 'lwage' } });
+    await pick(user, panel('Log'), 'Variable to log', 'wage');
+    await expectOff(within(panel('Log')).getByRole('button', { name: 'Use as outcome' }), 'lwage is already the variable of interest.');
+    await user.click(within(panel('Log')).getByRole('button', { name: 'Use as outcome' }));
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  test('built as the outcome, a dummy set asks which dummy that is', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open({ as: 'outcome', other: null });
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Add a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+    await within(dummies).findByRole('table');
+    await expectOff(within(dummies).getByRole('button', { name: 'Choose the outcome' }), 'Pick one in the table');
+    await user.click(within(dummies).getByRole('radio', { name: 'female1_married1 as the outcome' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Use as outcome' }));
+    await waitFor(() => { expect(onDone).toHaveBeenCalledOnce(); });
+    const [recipe] = terms();
+    expect(onDone).toHaveBeenCalledWith({ term: recipe?.id, dummy: recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === 'female1_married1')?.id : undefined });
+  });
+
+  test('only a term, never an outcome, is said to wait for the lock', async () => {
+    const { project } = addDataset(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' }), { dataset: wage1, now: '2026-12-13T10:00:00.000Z' });
+    const made = newEstimand(project, { threadId: 't', text: 'q', dataset: hash, now: '2026-12-13T10:00:00.000Z' }).project;
+    store.seed({ ...made, threads: made.threads.map((t) => ({ ...t, estimand: { ...t.estimand, focus: { column: 'educ' } } })) });
+    const user = userEvent.setup();
+    for (const [use, waits] of [[undefined, true], [{ as: 'outcome', other: null }, false]] as const) {
+      await open(use);
+      await pick(user, panel('Log'), 'Variable to log', 'educ');
+      await within(panel('Log')).findByRole('textbox', { name: 'Name' });
+      expect(within(panel('Log')).queryByText(/its result waits for the lock/) !== null).toBe(waits);
+      cleanup();
+    }
+  });
+
+  test('a log built as the outcome says that leaving rows out selects the sample on y', async () => {
+    const user = userEvent.setup();
+    await open({ as: 'outcome', other: null });
+    await pick(user, panel('Log'), 'Variable to log', 'tenure');
+    await user.click(await within(panel('Log')).findByRole('button', { name: /As the outcome: leaving rows out selects the sample on y/ }));
+    expect(within(panel('Log')).getByText('As the outcome, that selects the sample on y.')).toBeTruthy();
   });
 });
 
 describe('the period dummies of a panel (P2.2)', () => {
   const inFile = (name: string, value: number) => ({ name, kind: 'binary' as const, recipe: { kind: 'dummies' as const, inputs: ['year'], params: { values: [value] } } });
   /** WAGEPAN's years, 1980 to 1983, with the file's own dummies for those given. */
-  async function openPanel(file: ReturnType<typeof inFile>[] = [], { asFocus = false, made = [] as TermRecipe[], years = [1982, 1980, 1981, 1983] } = {}) {
+  async function openPanel(file: ReturnType<typeof inFile>[] = [], { use = undefined as EstimandUse | undefined, made = [] as TermRecipe[], years = [1982, 1980, 1981, 1983] } = {}) {
     const dataset: Dataset = { ...wage1, meta: { ...wage1.meta, columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] }, terms: made, panel: { unit: 'nr', time: 'year' } };
     store.seed({ ...store.project(), datasets: [dataset] });
     store.answer((type: string, payload: Record<string, unknown>) =>
@@ -412,10 +461,10 @@ describe('the period dummies of a panel (P2.2)', () => {
         : frame,
     );
     const user = userEvent.setup();
-    const { onDone } = await open(asFocus);
+    const { onDone } = await open(use);
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
-    if (asFocus) {
+    if (use) {
       await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
       await user.click(await screen.findByRole('menuitem', { name: /^year/ }));
     }
@@ -483,12 +532,18 @@ describe('the period dummies of a panel (P2.2)', () => {
       [all.slice(0, 2), [], 'd81', { column: 'd81' }],
       [[], [made], 'year_1982', { term: 'set', dummy: 'y1982' }],
     ] as const) {
-      const { user, onDone, dummies } = await openPanel([...file], { asFocus: true, made: [...recipes] });
+      const { user, onDone, dummies } = await openPanel([...file], { use: { as: 'focus', other: null }, made: [...recipes] });
       await user.click(within(dummies).getByRole('radio', { name: `${name} as the variable of interest` }));
       await user.click(within(dummies).getByRole('button', { name: 'Use as variable of interest' }));
       expect(onDone).toHaveBeenCalledExactlyOnceWith(ref);
       expect(terms()).toEqual(recipes);
       cleanup();
     }
+  });
+
+  test('a period dummy the estimand’s other picker holds can’t be used for both', async () => {
+    const { user, dummies } = await openPanel([inFile('d83', 1983)], { use: { as: 'outcome', other: { column: 'd83' } } });
+    await user.click(within(dummies).getByRole('radio', { name: 'd83 as the outcome' }));
+    await expectOff(within(dummies).getByRole('button', { name: 'Use as outcome' }), 'd83 is already the variable of interest.');
   });
 });
