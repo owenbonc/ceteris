@@ -60,7 +60,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await page.getByRole('textbox', { name: /Research question/ }).fill('Is the return to education higher for women?');
   await page.getByRole('button', { name: 'WAGE1' }).click();
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
-  await sidebar().locator('.qe').getByRole('button', { name: 'Is the return to education higher for women?' }).click();
+  await sidebar().getByRole('button', { name: 'Is the return to education higher for women?' }).and(sidebar().locator('.qe .ehit')).click();
   await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Estimand');
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?');
@@ -267,7 +267,7 @@ test('an estimand set after another’s look says it is exploratory while it is 
   await expect(page.getByRole('button', { name: 'Variable of interest: female' })).toBeVisible();
   await expect(page.getByRole('note')).toContainText(exploratory);
   // The rest of the story is about the estimand asked after the look.
-  await sidebar().locator('.qe').getByRole('button', { name: /^Is the return to education higher/ }).click();
+  await sidebar().getByRole('button', { name: /^Is the return to education higher/ }).and(sidebar().locator('.qe .ehit')).click();
 });
 
 test('after the first estimate the outcome, the variable of interest, the reading and the sign are fixed, and Ask on another dataset copies them', async () => {
@@ -400,7 +400,7 @@ test('Delete takes a blank estimand out at once and a written one after asking, 
   await plus();
   await page.getByRole('textbox', { name: 'Question' }).fill(gone);
   await page.getByRole('textbox', { name: 'Question' }).blur();
-  await sidebar().locator('.qe').getByRole('button', { name: gone }).click({ button: 'right' });
+  await sidebar().getByRole('button', { name: gone }).and(sidebar().locator('.qe .ehit')).click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^Delete/ }).click();
   const asked = page.getByRole('alertdialog', { name: 'Delete this estimand?' });
   await expect(asked).toContainText(gone);
