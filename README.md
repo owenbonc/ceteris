@@ -6,9 +6,9 @@ Ceteris is a free desktop app for applied econometrics. It takes you from a data
 
 It is for economics students, and for economists and analysts who reason well about identification but would rather not write code for every model. Ceteris explains, tests and suggests. It never picks the model for you.
 
-![Result step for the wage equation: the reading "+9.14% wage per one more educ", marked Pre-specified, above the full table and the hypothesis tests](docs/readme/result-after-lock.png)
 
-The return to a year of education on the bundled WAGE1 sample, after the model was locked: the reading in plain units, the expected and found sign, and the label saying the model was settled before the first look.
+https://github.com/user-attachments/assets/cdb87e4d-00b0-4c54-9a46-ed2451b4cb23
+
 
 ## Get Ceteris
 
