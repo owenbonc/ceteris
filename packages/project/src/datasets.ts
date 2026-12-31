@@ -1,6 +1,6 @@
 import { columnRecipe, termRecipe, type CleanBlock, type ColumnKind, type ColumnMeta, type ColumnRecipe, type Dataset, type DatasetMeta, type LogEntry, type Project, type TermRecipe } from '@ceteris/contracts';
 import { datasetOf, estimated, sameValue, unchanged, updateDataset, updateThread, type Change } from './project';
-import { columnName, termNames } from './variables';
+import { columnName, isNumberKind, termNames } from './variables';
 
 /**
  * dataset.overlap comes from the engine's compareRows against each earlier dataset. The same file twice is the same
@@ -90,11 +90,10 @@ export function changeClean(
 export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
   const own = datasetOf(project, dataset);
   const kindIn = (columns: ColumnMeta[], name: string) => columns.find((c) => c.name === name)?.kind;
-  const holdsNumbers = (kind: ColumnKind) => kind === 'numeric' || kind === 'log' || kind === 'binary';
   return own.meta.columns.reduce((next, { name }) => {
     const was = kindIn(before, columnName(name, clean));
     const is = kindIn(after, columnName(name, own.clean));
-    if (!was || !is || holdsNumbers(was) === holdsNumbers(is)) return next;
+    if (!was || !is || isNumberKind(was) === isNumberKind(is)) return next;
     return setColumnType(next, { dataset, column: name, type: { kind: is === 'log' ? 'numeric' : is } });
   }, project);
 }

@@ -432,3 +432,67 @@ test('Delete takes a blank estimand out at once and a written one after asking, 
   expect(log.match(/"estimandRemoved"/g)).toHaveLength(2);
   expect(errors).toEqual([]);
 });
+
+test('a column made categorical on Data asks for it again before the first estimate, and blocks new estimates on Model after it (5.4)', async () => {
+  const kept = 'Does spending per pupil raise scores?';
+  const unestimated = 'Does class size affect scores?';
+  const setType = async (column: string, kind: 'categorical' | 'numeric') => {
+    await sidebar().getByRole('button', { name: 'schools.csv', exact: true }).click();
+    await expect(page.locator('.top-title')).toHaveText('Data');
+    await page.getByRole('combobox', { name: `Type of ${column}` }).click();
+    await page.getByRole('option', { name: kind, exact: true }).click();
+  };
+  const openStep = async (question: string, step: 'Estimand' | 'Model') => {
+    const row = sidebar().getByRole('button', { name: `${question} On schools.csv.` });
+    const arrow = sidebar().getByRole('button', { name: `Steps of ${question}`, exact: true });
+    if ((await arrow.getAttribute('aria-expanded')) !== 'true') await arrow.click();
+    await row.locator('xpath=../..').getByRole('button', { name: step, exact: true }).click();
+  };
+
+  await sidebar().getByRole('button', { name: 'New estimand', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Question' }).fill(unestimated);
+  await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
+  await pickVariable(page, 'score');
+  await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
+  await pickVariable(page, 'spend');
+  await page.getByRole('radio', { name: 'Causal effect' }).click();
+  await page.getByRole('radio', { name: 'Positive' }).click();
+  await page.getByRole('button', { name: 'No others' }).click();
+  await expect(next()).toBeEnabled();
+  await next().click();
+  await expect(page.locator('.top-title')).toHaveText('Model');
+
+  await setType('score', 'categorical');
+  await sidebar().getByRole('button', { name: `${unestimated} On schools.csv.` }).click();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(unestimated);
+  await expect(next()).toHaveAttribute('aria-disabled', 'true');
+  await expect(next()).toHaveAttribute('aria-description', 'Still needed: outcome');
+
+  await openStep(kept, 'Estimand');
+  await expect(page.getByRole('group', { name: /^Outcome/ })).toContainText('score');
+  await openStep(kept, 'Model');
+  await expect(page.locator('.top-title')).toHaveText('Model');
+  const off = 'The outcome is no longer a number. Change its type back on Data.';
+  const se = page.getByRole('button', { name: /^Standard error type:/ });
+  await expect(se).toHaveAttribute('aria-disabled', 'true');
+  await expect(se).toHaveAttribute('aria-description', off);
+  await expect(page.getByRole('button', { name: 'Next: Check' })).not.toHaveAttribute('aria-disabled', 'true');
+
+  await page.getByRole('button', { name: /^hours\./ }).press('Delete');
+  const estimate = page.getByRole('button', { name: 'Estimate', exact: true });
+  await expect(estimate).toHaveAttribute('aria-disabled', 'true');
+  await expect(estimate).toHaveAttribute('aria-description', off);
+  await estimate.hover();
+  await expect(page.getByText(off)).toBeVisible();
+  await estimate.click({ force: true });
+  await expect(page.getByRole('region', { name: 'Results' })).toContainText('Run 1');
+
+  await setType('score', 'numeric');
+  await openStep(kept, 'Model');
+  await expect(estimate).not.toHaveAttribute('aria-disabled', 'true');
+  await estimate.click();
+  await expect(page.getByRole('region', { name: 'Results' })).toContainText('Run 2', { timeout: 60_000 });
+  await sidebar().getByRole('button', { name: `${unestimated} On schools.csv.` }).click();
+  await expect(next()).toBeEnabled();
+  expect(errors).toEqual([]);
+});

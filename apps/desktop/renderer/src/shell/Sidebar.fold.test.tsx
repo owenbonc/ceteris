@@ -212,7 +212,7 @@ describe("the open project's tree", () => {
   const page = { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal' as const, expected: { sign: '+' as const, at } };
   /** WAGE1 at Clean, and an estimand on it at Check. */
   const seeded = (): Project => {
-    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns: ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const })) }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const asked = newEstimand(reach(loaded.project, { dataset: hash, step: 'clean' }), { threadId: 't', text: page.text, dataset: hash, now: at });
     const filled = editEstimand(asked.project, { threadId: 't', estimand: page, now: at }).project;
     const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t) }), filled);

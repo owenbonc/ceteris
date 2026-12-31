@@ -477,8 +477,9 @@ describe('Result', () => {
   });
 
   test('in Detailed a right-to-left name is isolated in the notes on a helper and on a test', async () => {
-    Object.assign(state, { explanations: 'detailed', focus: 'عمر' });
+    state.explanations = 'detailed';
     const threadId = await ready(kit);
+    state.focus = 'عمر';
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
     const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['عمر'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));

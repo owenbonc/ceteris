@@ -32,6 +32,7 @@ export function EstimatorChip({
   unit,
   neverChanges,
   endogenous,
+  off = null,
   busy = false,
   ref,
   onChange,
@@ -41,21 +42,23 @@ export function EstimatorChip({
   unit: string;
   neverChanges: string | null;
   endogenous: string | null;
+  off?: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
   onChange: (next: PanelChoice) => void;
 }) {
   const [open, setOpen] = useState(false);
   const hints = assumes(unit);
+  const why = off ?? (busy ? 'Estimating…' : null);
   return (
     <Menu
       label="Estimator"
       open={open}
       onOpenChange={(next) => {
-        setOpen(next && !busy);
+        setOpen(next && why === null);
       }}
       trigger={
-        <OffButton ref={ref} off={busy ? 'Estimating…' : null} className="chip chip-button" aria-label={shown ? `Estimator: ${shown}. Change it` : 'Choose estimator'}>
+        <OffButton ref={ref} off={why} className="chip chip-button" aria-label={shown ? `Estimator: ${shown}${off === null ? '. Change it' : ''}` : 'Choose estimator'}>
           {shown ? capital(shown) : 'Choose estimator'}
           <Icon name="chevd" small />
         </OffButton>

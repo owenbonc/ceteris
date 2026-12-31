@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, setColumnType, threadOf, unlock, type Change } from '@ceteris/project';
 import { EngineError } from '@ceteris/engine-bridge';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -122,16 +122,21 @@ describe('the Estimand page', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+' } });
   });
 
-  test('a variable of interest made categorical since is what Next: Model says is needed, not a No others the page doesn’t show', () => {
+  test.each([
+    ['lwage', 'outcome', 'Outcome: choose a variable'],
+    ['educ', 'variable of interest', 'Variable of interest: choose a variable'],
+  ])('%s made categorical on Data before the first estimate is asked for again as the %s', (column, needed, picker) => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } }, now: at(0) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: ready({ column: 'educ' }), now: at(0) }));
+      apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
+      apply(unchanged(setColumnType(current(), { dataset: hash, column, type: { kind: 'categorical' } })));
     });
-    const retyped = project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === 'educ' ? { name: c.name, kind: 'categorical' as const } : c)) } }));
-    store.seed({ ...project, datasets: retyped }, log);
+    store.seed(project, log);
     render(<EstimandPage threadId="t1" />);
-    expect(noOthers()).toBeNull();
-    expect(waiting()).toBe('Still needed: variable of interest');
+    expect(waiting()).toBe(`Still needed: ${needed}`);
+    expect(screen.getByRole('button', { name: picker })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain('counts as planned if you set');
   });
 
   test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {
@@ -167,12 +172,14 @@ describe('the Estimand page', () => {
     expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(at(4), now)}`)).toBeTruthy();
   });
 
-  test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
+  test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked, whatever type the outcome’s column has since', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } }, now: at(0) }));
       const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
+      apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
+      apply(unchanged(setColumnType(current(), { dataset: hash, column: 'lwage', type: { kind: 'categorical' } })));
     });
     store.seed(project, log);
     const user = userEvent.setup();
@@ -182,6 +189,8 @@ describe('the Estimand page', () => {
     expect(screen.queryByRole('radio', { name: 'Positive' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Descriptive association' })).toBeNull();
     expect(within(screen.getByRole('group', { name: 'Variable of interest' })).getByText('educ')).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: /^Outcome/ })).getByText('lwage')).toBeTruthy();
+    expect(waiting()).toBeNull();
     const reading = screen.getByRole('group', { name: /^Reading/ });
     expect(reading.textContent).toContain('Causal effect');
     expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();

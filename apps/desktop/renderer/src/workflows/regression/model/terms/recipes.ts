@@ -1,5 +1,5 @@
 import type { Cell, ColumnKind, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { columnName, columnRecipes, freeName, refOf, sameValue } from '@ceteris/project';
+import { columnName, columnRecipes, freeName, isNumberKind, refOf, sameValue } from '@ceteris/project';
 import { plain, type Words } from '../../../../ui/name';
 
 /** A variable as the pickers, tray and details card show it. name: its name in the built frame. */
@@ -58,7 +58,7 @@ function sameRecipe(a: TermRecipe | ColumnRecipe, b: TermRecipe | ColumnRecipe):
 export function existingVariable(recipe: TermRecipe, dataset: Dataset): { name: string; ref: VariableRef } | null {
   const built = dataset.terms.find((r) => r.kind !== 'dummies' && sameRecipe(r, recipe));
   if (built) return { name: built.name, ref: { term: built.id } };
-  for (const [name, loaded] of Object.entries(columnRecipes(dataset.meta.columns, dataset.clean))) {
+  for (const [name, loaded] of Object.entries(columnRecipes(dataset.meta.columns.filter((c) => isNumberKind(c.kind)), dataset.clean))) {
     const ref = sameRecipe(loaded, recipe) && refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
     if (ref) return { name, ref };
   }
@@ -66,7 +66,7 @@ export function existingVariable(recipe: TermRecipe, dataset: Dataset): { name: 
 }
 
 /** Whether a variable can be a term of a model: a number, never a categorical, text or date column (5.5). */
-export const isNumber = (v: Variable) => v.kind === 'numeric' || v.kind === 'log' || v.kind === 'binary' || v.kind === 'built';
+export const isNumber = (v: Variable) => v.kind === 'built' || isNumberKind(v.kind);
 
 /** The variables each build kind takes: logs, powers and rescales of numbers; interactions of numbers and dummies; dummies from categorical or binary columns, and from a panel's time column (P2.2). */
 export function inputsFor(kind: Kind, variables: Variable[], time: string | null = null): Variable[] {

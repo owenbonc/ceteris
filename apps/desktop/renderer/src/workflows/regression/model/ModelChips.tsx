@@ -9,7 +9,7 @@ import type { Step } from './useModelDraft';
 type Props = { step: Step; estimating: ReturnType<typeof useEstimate>; neverChanges: boolean };
 
 /** shown: the estimator the chip names, null while one has yet to be chosen; onPanel: whether OLS is called pooled. Nothing without a panel. */
-export function EstimatorPick({ step: { estimator, panel, focus, busy }, estimating: { estimatorChip, changeEstimator }, neverChanges, shown, onPanel }: Props & { shown: Estimator['kind'] | null; onPanel: boolean }) {
+export function EstimatorPick({ step: { estimator, panel, focus, busy, notNumber }, estimating: { estimatorChip, changeEstimator }, neverChanges, shown, onPanel }: Props & { shown: Estimator['kind'] | null; onPanel: boolean }) {
   return (
     panel && (
       <EstimatorChip
@@ -19,6 +19,7 @@ export function EstimatorPick({ step: { estimator, panel, focus, busy }, estimat
         unit={panel.unit}
         neverChanges={neverChanges ? focus : null}
         endogenous={estimator?.kind === '2sls' ? estimator.endogenous : null}
+        off={notNumber}
         busy={busy}
         onChange={(kind) => void changeEstimator(kind)}
       />
@@ -30,7 +31,7 @@ const askedUnderNone = ({ estimator }: ModelSpec) => `Off: this run was asked fo
 
 /** runNow: the run's spec under the dataset's names now. */
 export function RunChips({ run, runNow, ...props }: Props & { run: Run; runNow: ModelSpec }) {
-  const { dataset, outcome, estimator, panel, busy, unchosen, stale } = props.step;
+  const { dataset, outcome, estimator, panel, busy, notNumber, unchosen, stale } = props.step;
   const { seChip, changeSe } = props.estimating;
   // Never the outcome, a regressor or a log, nor the unit, which has its own line: grouping columns first (5.6, P2.2).
   const clusterable = dataset.meta.columns
@@ -43,7 +44,7 @@ export function RunChips({ run, runNow, ...props }: Props & { run: Run; runNow: 
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
   const gone = unitGone(runNow, panel);
-  const seOff = unchosen ? askedUnderNone(runNow) : gone === null ? null : `Off: ${gone} is no longer the panel’s unit. Estimate the equation again first.`;
+  const seOff = notNumber ?? (unchosen ? askedUnderNone(runNow) : gone === null ? null : `Off: ${gone} is no longer the panel’s unit. Estimate the equation again first.`);
   return (
     <>
       <EstimatorPick {...props} shown={estimator === null && stale ? null : runNow.estimator.kind} onPanel={run.panel !== null} />

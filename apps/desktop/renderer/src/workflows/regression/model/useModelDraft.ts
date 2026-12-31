@@ -1,7 +1,7 @@
 // Model's draft as the screen holds it, kept while the project is open (section 10), and what stands on it: the model the
 // next Estimate asks for, how that differs from the run on screen, and the one way a change is made.
 import type { Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, panelNow, specNow, startingModel } from '@ceteris/project';
+import { builtFrom, datasetColumns, panelNow, retypedReason, retypedVariables, specNow, startingModel } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actions, useEstimating, useShownRun } from '../../../state';
 import { attempt } from '../../../ui/failure';
@@ -59,6 +59,8 @@ export function useModelDraft(props: StepProps) {
   const next = modelOf(draft, at);
   const { estimator } = next;
   const panel = panelNow(dataset);
+  const retyped = retypedVariables(dataset, thread.estimand);
+  const notNumber = retypedReason(retyped);
   // The estimand's outcome or variable of interest can have changed since the draft was left.
   const now = answering(draft, at, thread.estimand);
   if (now !== draft) {
@@ -112,7 +114,7 @@ export function useModelDraft(props: StepProps) {
   };
 
   return {
-    ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel,
+    ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel, retyped, notNumber,
     unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, edits, said, announce, here, edit,
   };
 }

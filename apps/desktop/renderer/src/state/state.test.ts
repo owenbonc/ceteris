@@ -4958,4 +4958,44 @@ describe('on main’s own project handlers', () => {
     await store.actions.saveProject(false);
     underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
+
+  it.each<[string, string[], string]>([
+    ['outcome', ['lwage'], 'The outcome is no longer a number. Change its type back on Data.'],
+    ['variable of interest', ['educ'], 'The variable of interest is no longer a number. Change its type back on Data.'],
+    ['outcome and variable of interest', ['lwage', 'educ'], 'The outcome and variable of interest are no longer numbers. Change their types back on Data.'],
+  ])('refuses a new estimate once the %s stops being a number on Data, and estimates again once changed back (5.4)', async (_, retyped, reason) => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+
+    for (const column of retyped) await store.actions.setColumnType(file, column, { kind: 'categorical' });
+    const calls = engine.requests.length;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toMatchObject({ name: 'DraftRefusedError', message: reason });
+    expect(engine.requests).toHaveLength(calls);
+    expect(session().project.runs).toHaveLength(1);
+
+    for (const column of retyped) await store.actions.setColumnType(file, column, { kind: 'numeric' });
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    expect(session().project.runs).toHaveLength(2);
+  });
+
+  it('drops an in-flight estimate if the outcome stops being a number on Data before it lands (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+
+    const paused = Promise.withResolvers<undefined>();
+    const atEngine = Promise.withResolvers<undefined>();
+    engine.intercept(
+      (type) => type === 'estimate',
+      async () => {
+        atEngine.resolve(undefined);
+        await paused.promise;
+      },
+    );
+    const running = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await atEngine.promise;
+    await store.actions.setColumnType(file, 'lwage', { kind: 'categorical' });
+    paused.resolve(undefined);
+    await expect(running).rejects.toThrow('The outcome is no longer a number. Change its type back on Data. The model wasn’t kept.');
+    expect(session().project.runs).toHaveLength(1);
+  });
 });

@@ -117,7 +117,7 @@ export function set(next: Partial<State>) {
 function opened(route: Route, session: Session | null): Route {
   if (route.screen !== 'estimand' || route.step === 'estimand') return route;
   const thread = session?.project.threads.find((t) => t.id === route.threadId);
-  return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
+  return !session || !thread || domain.pageComplete(session.project, thread) ? route : { ...route, step: 'estimand' };
 }
 export const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' && route.step === 'model' ? route.threadId : null);
 /** An estimate asked for on Model takes the screen there and nowhere else, so nothing the user reads or locks on Check changes under them (rule 5). */

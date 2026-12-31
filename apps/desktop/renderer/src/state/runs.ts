@@ -68,9 +68,12 @@ async function reveal(runId: string, change: (project: Project) => domain.Change
 
 /** The model a draft asks for, before the engine has looked at the panel's periods. */
 function wanted(threadId: string, draft: domain.ModelDraft): ModelSpec {
-  const { dataset } = domain.threadOf(current().project, threadId);
+  const { dataset, estimand } = domain.threadOf(current().project, threadId);
   if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
-  const made = domain.specToEstimate(domain.datasetOf(current().project, dataset), draft, 0);
+  const own = domain.datasetOf(current().project, dataset);
+  const [first, ...rest] = domain.retypedVariables(own, estimand);
+  if (first !== undefined) throw new domain.DraftRefusedError({ refused: 'not-number', variables: [first, ...rest] });
+  const made = domain.specToEstimate(own, draft, 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;
 }
@@ -114,8 +117,11 @@ export const runActions = {
         if (!now) throw new Error('The estimand was deleted while its model was being estimated, so the model wasn’t kept.');
         if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
           throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
-        if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
+        const ownNow = domain.datasetOf(current().project, dataset);
+        if (!domain.sameValue(ownNow.panel, own.panel))
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
+        const blocked = domain.retypedReason(domain.retypedVariables(ownNow, now.estimand));
+        if (blocked !== null) throw new Error(`${blocked} The model wasn’t kept.`);
       };
       const spec = await specOn(opened, own, key, draft);
       stillAsked();
