@@ -56,7 +56,7 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next to Model absent', async () => {
+test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next to Model dimmed and saying what it needs', async () => {
   await page.getByRole('textbox', { name: /Research question/ }).fill('Is the return to education higher for women?');
   await page.getByRole('button', { name: 'WAGE1' }).click();
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
@@ -65,13 +65,17 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Estimand');
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?');
   await expect(page.getByText('the only dataset in this project')).toBeVisible();
-  await expect(next()).toHaveCount(0);
+  await expect(next()).toBeDisabled();
+  await next().hover();
+  await expect(page.getByText('Still needed: outcome, variable of interest, reading, expected sign')).toBeVisible();
+  await page.mouse.move(0, 0);
   await expect(page.getByRole('note')).toContainText('This estimand counts as planned if you set its question, outcome and variable of interest before you see the result of another estimand on WAGE1.');
   await shot('empty');
 });
 
 test('the outcome and the variable of interest are picked from menus that end with Build a term', async () => {
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
+  await expect(page.getByRole('menuitem', { name: /Build a term/ })).toBeVisible();
   await pickVariable(page, 'lwage');
   await expect(page.getByRole('button', { name: 'Outcome: lwage' })).toBeVisible();
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
@@ -118,7 +122,7 @@ test('Build a term makes educ × female, which becomes the variable of interest'
   await expect(builder()).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Variable of interest: educ_female' })).toBeVisible();
   await expect(page.getByRole('note').first()).toContainText('This estimand counts as planned: its question, outcome and variable of interest were set before');
-  await expect(next()).toHaveCount(0);
+  await expect(next()).toBeDisabled();
 });
 
 test('the details card opens on a click, shows the recipe and summary, and Escape closes it', async () => {
@@ -132,21 +136,21 @@ test('the details card opens on a click, shows the recipe and summary, and Escap
   await expect(card).toHaveCount(0);
 });
 
-test('Next to Model appears once the reading and the expected sign are set and No others answers what is built from educ_female, and opens Model', async () => {
+test('Next to Model lights up once the reading and the expected sign are set and No others answers what is built from educ_female, and opens Model', async () => {
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
-  await expect(next()).toHaveCount(0);
+  await expect(next()).toBeDisabled();
   await page.getByRole('radio', { name: 'Positive' }).click();
   await page.getByRole('textbox', { name: /Why/ }).fill('Women gained more from schooling in the labour market of the 1970s.');
   const built = page.getByRole('region', { name: 'Are there other terms built from educ_female?' });
   await expect(built.getByText('Their results stay hidden with educ_female’s until you lock the model.')).toBeVisible();
   await expect(built.getByText('None found in this dataset.')).toBeVisible({ timeout: 30_000 });
   await expect(built.getByRole('combobox', { name: 'Add a term built from educ_female' })).toBeVisible();
-  await expect(next()).toHaveCount(0);
+  await expect(next()).toBeDisabled();
   await built.getByRole('button', { name: 'No others' }).click();
   await expect(built.getByRole('status')).toHaveText('No others, confirmed');
   await expect(built.getByRole('status')).toBeFocused();
-  await expect(next()).toBeVisible();
+  await expect(next()).toBeEnabled();
   await shot('complete');
   // The label and the question show the name whole and wrap; a name in a sentence sits on its line (section 10).
   for (const [width, height] of [[1280, 820], [1024, 700], [1024, 640]] as const) {
@@ -282,8 +286,8 @@ test('after the first estimate the outcome, the variable of interest, the readin
   await expect(page.getByRole('radio', { name: 'Positive' })).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Descriptive association' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Reading' })).toContainText('Causal effect');
-  await expect(page.getByText(/were fixed at the first estimate/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New estimand to change them' })).toBeVisible();
+  await expect(page.locator('.est-card').getByText(/were fixed at the first estimate/)).toBeVisible();
+  await expect(page.locator('.decision-bar').getByRole('button')).toHaveText(['Change in a new estimand', 'Next: Model']);
   await expect(page.getByRole('note')).toHaveCount(0);
   await shot('fixed');
   await page.getByRole('button', { name: 'Ask on another dataset' }).click();
@@ -292,9 +296,9 @@ test('after the first estimate the outcome, the variable of interest, the readin
   );
   await expect(page.getByRole('button', { name: 'Variable of interest: educ' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Causal effect' })).toBeChecked();
-  await expect(next()).toHaveCount(0);
+  await expect(next()).toBeDisabled();
   await page.getByRole('button', { name: 'No others' }).click();
-  await expect(next()).toBeVisible();
+  await expect(next()).toBeEnabled();
   await shot('asked');
   expect(errors).toEqual([]);
 });

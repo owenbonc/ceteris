@@ -3689,6 +3689,9 @@ describe('Model on a declared panel (P2.2)', () => {
   }
   const chip = () => screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ });
   const estimateButton = () => screen.queryByRole('button', { name: 'Estimate' });
+  /** Why Estimate is off, or null while it can be pressed. */
+  const estimateOff = () => screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-description');
+  const NO_ESTIMATOR = 'Choose an estimator first';
   async function choose(name: string) {
     await userEvent.setup().click(chip());
     fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${name}`) }));
@@ -3922,7 +3925,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
   });
 
-  test('a refusal that comes once the question was changed hands focus from Estimate, which went, to the estimator chip (P2.2, section 10)', async () => {
+  test('a refusal that comes once the question was changed hands focus from Estimate to the estimator chip it now waits for (P2.2, section 10)', async () => {
     const threadId = await panel();
     show(threadId);
     await add('educ');
@@ -3933,11 +3936,10 @@ describe('Model on a declared panel (P2.2)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     heldRequest = null;
     await act(() => store.actions.editEstimand(threadId, { focus: { column: 'exper' } }));
-    expect(estimateButton()).toBeNull();
-    expect(document.activeElement).toBe(document.body);
     gate.resolve(undefined);
     await settle();
     expect(document.querySelector('.eq-refusal')).toBeNull();
+    expect(estimateOff()).toBe(NO_ESTIMATOR);
     expect(document.activeElement).toBe(chip());
   });
 
@@ -4111,14 +4113,17 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(few()).toEqual([WARNING, WARNING]);
   });
 
-  test('a cross-section has no estimator chip; a panel’s reads Choose estimator, and Estimate comes once one is chosen', async () => {
+  test('a cross-section has no estimator chip; a panel’s reads Choose estimator, and Estimate is off, saying so, until one is chosen', async () => {
     const wage1 = show(await ready());
     expect(screen.queryByRole('button', { name: /estimator/i })).toBeNull();
-    expect(estimateButton()).toBeTruthy();
+    expect(estimateOff()).toBeNull();
     wage1.unmount();
     show(await panel());
     expect(chip().textContent).toBe('Choose estimator');
-    expect(estimateButton()).toBeNull();
+    expect(estimateOff()).toBe(NO_ESTIMATOR);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await settle();
+    expect(runs() ?? []).toEqual([]);
     await userEvent.setup().click(chip());
     const options = await screen.findAllByRole('menuitemradio');
     expect(options.map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
@@ -4567,7 +4572,7 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(estimateButton()).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
     expect(await ticked()).toEqual(['false', 'true', 'false']);
-    expect(estimateButton()).toBeTruthy();
+    expect(estimateOff()).toBeNull();
     expect(seChip().getAttribute('aria-disabled')).toBe('true');
   });
 
@@ -4638,7 +4643,7 @@ describe('Model on a declared panel (P2.2)', () => {
     /** What the next estimate is of once a term is added, or what the chip asks for first. */
     async function nextOf(threadId: string, since: Panel) {
       await add('wage');
-      if (!estimateButton()) return chip().textContent;
+      if (estimateOff() === NO_ESTIMATOR) return chip().textContent;
       await estimateNow();
       expect(written?.runs.at(-1)?.spec.regressors).toContain('wage');
       return onRecord(threadId, since);
@@ -4679,7 +4684,8 @@ describe('Model on a declared panel (P2.2)', () => {
       if (!retry) {
         expect(note()).toContain(`No answer came. ${cell.retry}`);
         // A way on is there: an estimator to choose, or the equation to estimate.
-        expect(cell.since === null ? estimateButton() : chip()).toBeTruthy();
+        if (cell.since === null) expect(estimateOff()).toBeNull();
+        else expect(chip()).toBeTruthy();
         return;
       }
       expect(note()).not.toContain('no Retry');
@@ -4761,7 +4767,7 @@ describe('Model on a declared panel (P2.2)', () => {
       show(threadId);
       await tables();
       expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
-      expect(estimateButton()).toBeTruthy();
+      expect(estimateOff()).toBeNull();
       expect(written?.threads[0]?.lockedRunId).toBe(first);
       await estimateNow();
       expect(await onRecord(threadId, cell.since)).toBe(chosen(cell));
@@ -4781,10 +4787,10 @@ describe('Model on a declared panel (P2.2)', () => {
     heldRequest = null;
     await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
     expect(chip().textContent).toBe('Choose estimator');
-    expect(estimateButton()).toBeNull();
+    expect(estimateOff()).toBe(NO_ESTIMATOR);
     expect(note()).toMatch(/asked for under no panel\. Choose an estimator first\.$/);
     await choose('Pooled OLS');
-    expect(estimateButton()).toBeTruthy();
+    expect(estimateOff()).toBeNull();
   });
 
   test('an estimate asked for under no panel asks for no estimator where the run on screen has one chosen (P2.2)', async () => {
@@ -4876,7 +4882,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await onScreen('Run 1:');
     await startsFrom(2);
     expect(chip().textContent).toBe('Choose estimator');
-    expect(estimateButton()).toBeNull();
+    expect(estimateOff()).toBe(NO_ESTIMATOR);
     await choose('Pooled OLS');
     await estimate();
     await onScreen('Run 2:');
@@ -5047,7 +5053,7 @@ describe('Model on a declared panel (P2.2)', () => {
       await waitFor(() => { expect(document.activeElement).toBe(line_()); });
       expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
       expect(chip().textContent).toBe('Pooled OLS');
-      expect(estimateButton()).toBeTruthy();
+      expect(estimateOff()).toBeNull();
       expect(runs()).toHaveLength(1);
     });
 

@@ -257,6 +257,7 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .pri{background:var(--deep);border-color:transparent;color:var(--ink);font-weight:600}
 .pri:hover{background:var(--deep);filter:saturate(1.25) brightness(.97);border-color:transparent}
 .btn.sm{padding:4px 10px}
+.btn[aria-disabled=true]{opacity:.55;cursor:default}
 .btn:active,.ib:active,.circ:active,button.chip:active,.term:active{scale:.97}
 /* the step's decision: one bar pinned to the bottom, primary action at the bottom right, going back on its left */
 .abar{flex:none;border-top:1px solid var(--line);background:#fff;display:flex;align-items:center;gap:10px;padding:12px 24px;min-height:68px}
@@ -411,11 +412,11 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .qgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px 40px;align-items:start;padding:28px 30px}
 /* a calm note, never a warning: how this estimand came about (exploratory, or copied onto another dataset) */
 .qnote{grid-column:1/-1;display:flex;gap:8px;align-items:flex-start;font-size:13px;max-width:96ch;text-wrap:balance}
-.qnote>.i{color:var(--rz);margin-top:2px}
+.qnote>.i{color:var(--rz);margin-top:2px}.qnote.muted>.i{color:inherit}
 .inp.ro{border-color:var(--line);background:var(--wash)}
 button.inp{width:100%;text-align:left}
 .pop.voim{left:0;right:auto;width:100%;min-width:300px}
-.voim .vlist{max-height:176px;overflow:auto;display:flex;flex-direction:column}
+.voim .vlist{max-height:168px;overflow:auto;display:flex;flex-direction:column}
 .voim .bterm{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:4px;padding-top:11px;font-weight:500}
 #ovl>.i{color:var(--ink-2)}
 @container (max-width:760px){.qgrid{grid-template-columns:minmax(0,1fr)}}
@@ -857,8 +858,8 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 
 <!-- ============ RESULT (5.7) ============ -->
 <section class="screen fit" id="sc-result">
-  <div class="card pad stack" data-if="unl" style="max-width:520px;gap:6px"><div class="row nw"><i data-i="unlock"></i><b>No locked model</b></div>
-    <p class="muted">Result, Robustness and Report show the model you lock on Check. Run 3, which you saw at 14:31, is in History.</p></div>
+  <div class="stack" data-if="unl" style="margin:auto;align-items:center;text-align:center;gap:8px"><i data-i="unlock"></i><b>No locked model</b>
+    <p class="muted">Result, Robustness and Report show the model you lock on Check.</p></div>
   <div class="card pad stack" data-not="unl" style="gap:10px;flex:none" data-x="Result">
       <div class="row small nw"><span class="nm" style="flex:0 1 auto" title="lwage on educ, exper, expersq, tenure, tenursq, marrmale, marrfem, singfem">lwage on educ, exper, expersq, tenure, tenursq, marrmale, marrfem, singfem</span><span class="chip">HC1</span><span class="chip"><i data-i="check" class="sm"></i>Pre-specified</span><button class="info" data-help="label" title="How the label is worked out" aria-label="How the label is worked out"><i data-i="info" class="sm"></i></button><span class="sp"></span><i data-xb></i></div>
       <div id="rread"></div>
@@ -1034,7 +1035,7 @@ const S=[
  ['Datasets','clean-rename','Clean: a column renamed*','5.2','clean','Clean','ren','Renaming a dataset column in its details card on Model adds this Rename block. It is the only block that touches a column, not rows: it changes a name, never a value, and the report lists each old and new name. The rest of these wireframes keep the name tenure.'],
  ['Datasets','describe','Summary: before an estimand','5.3','describe','Summary','','Dataset-first track: no estimand yet, so no pair leads, and Estimands is not in the sidebar.'],
  ['Datasets','describe-pair','Summary: after the estimand','5.3','describe','Summary','pair p3','Back on Summary after the Estimand page: the outcome against the variable of interest leads, and the estimand stays in the sidebar: a skeleton, under the folded Estimands, until Next: Model is pressed on its page.'],
- ['Estimand','question','Estimand: being written*','5.4','question','Estimand','','Each estimand has its own page, where its question is written in one line and its dataset picked. Its row under Estimands is the page, with no Estimand step under it. While the page is written the row is a skeleton, a one-line bar and a chip shimmering softly, highlighted as where you are; Next: Model replaces it with the question. The top bar shows only the breadcrumb. With one dataset in the project it is picked automatically. Next: Model is offered once the page is complete. In Detailed (the coin at the top right), the notes open with a one-line definition of an estimand.'],
+ ['Estimand','question','Estimand: being written*','5.4','question','Estimand','','Each estimand has its own page, where its question is written in one line and its dataset picked. Its row under Estimands is the page, with no Estimand step under it. While the page is written the row is a skeleton, a one-line bar and a chip shimmering softly, highlighted as where you are; Next: Model replaces it with the question. The top bar shows only the breadcrumb. With one dataset in the project it is picked automatically. Next: Model is dimmed, saying what is still needed, until the page is complete. In Detailed (the coin at the top right), the notes open with a one-line definition of an estimand.'],
  ['Estimand','question-exploratory','Exploratory: started after a look*','5.4','question','Estimand','qx','The plus on the Estimands heading, New estimand, pressed after the first estimand\'s result was seen. The page says the estimand is exploratory, as a calm note, so the label in the report is no surprise. Nothing is blocked. Until Next: Model its row is a skeleton, flat among the other estimands and highlighted. Created, the row shows the question with the compass beside its chip, with the same words in its tooltip, as the state Created shows. Planned estimands show no marker. The variable of interest is a built term, the interaction educ × female, made here with Build a term (press the field), so the expected sign belongs to the right coefficient from the start.'],
  ['Estimand','question-voi-menu','Variable of interest: menu*','5.4','question','Estimand','qx qvoi','The same estimand a moment earlier. The menu lists the dataset\'s columns and its built terms, and ends with Build a term. Press it.'],
  ['Estimand','question-build','Build a term from the Estimand page*','5.4 · 5.5','question','Estimand','qx qvoi addterm inter qbuild','The same builder as Model\'s small plus, opened over the Estimand page. The recipe joins the dataset\'s terms, so Model has educ_female ready. Here its button reads Use as variable of interest.'],
@@ -1271,16 +1272,16 @@ function bar(F,step){
   const precision=`<div class="ctx" data-x="Minimum detectable effect"><span class="tn">Minimum detectable effect <b>${N(2.8*E0[2])}</b> · ${N(pct(2.8*E0[2]))}% of wage per year · SE of educ <b>${N(E0[2])}</b> (HC1) ${infoB('What the minimum detectable effect is, and why it shows before the lock','mde')}</span>${xbtn('s')}</div>`;
   switch(step){
     case 'data': return ctx('')+next('clean','Next: Clean');
-    case 'clean': return ctx('')+back('data','Back')+next('describe','Next: Summary');
-    case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Estimand');
-    case 'question': {const fx=t=>ctx(`<span class="small muted">${ic('lock','sm')} Outcome, variable of interest and sign ${t} ${infoB('Why they are fixed','question')}</span>`),soon=fx('are fixed at the first estimate');
-      // Next is offered once the page is complete; an estimand started from the sidebar has no step to go back to
-      return has('qask')?fx('were fixed at the first estimate, 14:05')+next('model-shown','Next: Model'):has('qvoi')?soon:has('qx')?soon+next('estimand-created','Next: Model'):has('q3')?soon+next('model-first','Next: Model'):soon+back('describe','Back')+next('model-first','Next: Model')}
+    case 'clean': return ctx('')+next('describe','Next: Summary');
+    case 'describe': return ctx('')+next('question','Next: Estimand');
+    // Next is always there, dimmed with what is still needed until the page is complete
+    case 'question': {const go=has('qask')?'model-shown':has('qvoi')?'':has('qx')?'estimand-created':'model-first';
+      return (has('qask')?`<button class="btn">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+(go?next(go,'Next: Model'):`<button class="btn pri" aria-disabled="true" title="Still needed: variable of interest, reading, expected sign">Next: Model${ic('arrowr')}</button>`)}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
-    case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+back('model-shown','Back to Model')+next('robustness','Next: Robustness');
-    case 'robustness': return locked+back('result','Back')+next('report-prespecified','Next: Report');
-    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+back('robustness','Back')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri" data-go="report-export" aria-haspopup="dialog" title="Export this estimand's report. The file has a Full precision switch">${ic('down')}Export HTML</button>`;
+    case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+next('robustness','Next: Robustness');
+    case 'robustness': return locked+next('report-prespecified','Next: Report');
+    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri" data-go="report-export" aria-haspopup="dialog" title="Export this estimand's report. The file has a Full precision switch">${ic('down')}Export HTML</button>`;
   }
   return '';
 }
@@ -1333,7 +1334,8 @@ function questionRender(F){
   const f=(l,h,st)=>`<div class="field"${st?` style="${st}"`:''}><label>${l}</label>${h}</div>`,tapf=(l,extra,opts,ro)=>`<div class="field"><span class="lab">${l}${extra}</span>${ask&&ro?`<div class="inp ro">${ro}</div>`:tapH(l,opts)}</div>`;
   const note=qx?`<p class="qnote">${ic('compass','sm')}<span><b>Exploratory.</b> This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “${QT.q1}”. The report will say so, and nothing is blocked. ${why}</span></p>`
     :q3?`<p class="qnote">${ic('copy','sm')}<span>Copied from “${QT.q1}” on WAGE1; <b>lwage</b> and <b>educ</b> matched by name. WAGE2 shares 0% of its rows with WAGE1, so this estimand counts as planned. ${why}</span></p>`:'';
-  $('#qcard').innerHTML=note+`<div class="stack" style="gap:20px">
+  const fixed=`<p class="qnote muted">${ic('lock','sm')}<span>Outcome, variable of interest, reading and sign ${ask?'were fixed at the first estimate, 14:05':'are fixed at the first estimate'} ${infoB('Why they are fixed','question')}</span></p>`;
+  $('#qcard').innerHTML=note+fixed+`<div class="stack" style="gap:20px">
     ${f('Question',`<div class="inp" style="font-size:18px;min-height:52px">${qx?QT.q2:QT.q1}</div>`)}
     <div class="row nw" style="align-items:flex-end;gap:14px">${f('Dataset',inp(q3?'WAGE2':'WAGE1',q3?'935 rows':ask?'526 rows':'526 rows · the only dataset in this project',{plain:!q3,fix:1}),'flex:1')}
       ${ask?`<button class="btn" data-go="question-other-dataset" title="Copies this estimand onto WAGE2 as a new estimand. Variables are matched by name">${ic('copy')}Ask on another dataset</button>`:''}</div>
@@ -2052,14 +2054,14 @@ window.selfCheck=()=>{
       // the specification tests sit beside the results from the first estimate, with a way to start one
       if(s.id=='model-first-estimate'&&!(vis($('#testcol'))&&$$('#testcol [data-tb]').some(vis))) bad.push(tag+'the specification tests card is not beside the first estimate');
       // an estimand's page: its dataset is always named; it says it is exploratory exactly when the estimand was started after a look; Ask on another
-      // dataset shows only once the project has another dataset; Next: Model only once the page is complete
+      // dataset shows only once the project has another dataset; Next: Model is dimmed exactly while the page is not complete
       if(s.step=='question'){const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),tx=$('#qcard').textContent,done=!$$('#qcard .inp .muted').some(e=>vis(e)&&/^Choose/.test(e.textContent))&&$$('#qcard .tap').every(t=>t.querySelector('[aria-checked=true]'));
         if(!oq) bad.push(tag+'an Estimand page with no estimand open');
         else{if(!$$('#qcard .field').some(f=>f.querySelector('label')?.textContent=='Dataset'&&f.textContent.includes(oq.ds))) bad.push(tag+'the Estimand page does not name its dataset');
           if(!!oq.expl!=/Exploratory\. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of/.test(tx)) bad.push(tag+'the page and the story disagree on whether the estimand is exploratory');
           if(oq.expl&&$('#qcard .warn,#qcard .sy.bad')) bad.push(tag+'the exploratory note is drawn as a warning');
           if($$('#qcard button').some(b=>vis(b)&&/Ask on another dataset/.test(b.textContent))!=(SY.D.length>1&&oq.steps.includes('model'))) bad.push(tag+'Ask on another dataset shows without another dataset, or is missing');
-          if($$('#abar .pri').some(vis)!=done) bad.push(tag+'Next: Model and the page being complete disagree')}}
+          if(!$$('#abar .pri').some(vis)||$$('#abar .pri:not([aria-disabled])').some(vis)!=done) bad.push(tag+'Next: Model and the page being complete disagree')}}
       // a dataset added to a project shows its optional source line and its row overlap with the others
       if(s.step=='data'){const SY=storyOf(s);if(!$('#srci')||!/Where is this data from\?/.test($('#dsrc').textContent)) bad.push(tag+'no source line on Data');
         if(vis($('#ovl'))!=(SY.D.length>1)||(SY.D.length>1&&!/Shares \d+% of its rows with WAGE1/.test($('#ovl').textContent))) bad.push(tag+'the row overlap line does not match the project\'s datasets')}

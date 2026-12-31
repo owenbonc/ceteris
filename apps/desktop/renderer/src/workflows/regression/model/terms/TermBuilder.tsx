@@ -6,20 +6,20 @@ import { useState } from 'react';
 import { actions, useSession } from '../../../../state';
 import { IconButton } from '../../../../ui/buttons';
 import { Teach } from '../../../../ui/explain';
-import { BuildForm } from './BuildForm';
+import { BuildForm, USES, type EstimandUse } from './BuildForm';
 import { KINDS, type Kind } from './recipes';
 
 export type TermBuilderProps = {
   /** The dataset's hash: the recipe joins this dataset's terms. */
   dataset: string;
-  /** Called once the recipe is saved, with the built variable: for a dummy set built asFocus, the dummy chosen. */
+  /** Called once the recipe is saved, with the built variable: for a dummy set built for the estimand, the dummy chosen. */
   onDone: (variable: VariableRef) => void;
   onClose: () => void;
-  /** Built on the Estimand page as the variable of interest (5.4); otherwise it lands in Model's tray. */
-  asFocus?: boolean;
+  /** Built on the Estimand page as its outcome or variable of interest (5.4); otherwise it lands in Model's tray. */
+  use?: EstimandUse;
 };
 
-export function TermBuilder({ dataset: hash, onDone, onClose, asFocus = false }: TermBuilderProps): React.ReactNode {
+export function TermBuilder({ dataset: hash, onDone, onClose, use }: TermBuilderProps): React.ReactNode {
   const session = useSession();
   const [kind, setKind] = useState<Kind>('log');
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
@@ -57,8 +57,8 @@ export function TermBuilder({ dataset: hash, onDone, onClose, asFocus = false }:
                   project={session.project}
                   dataset={dataset}
                   kind={k.kind}
-                  submitLabel={asFocus ? 'Use as variable of interest' : 'Add to tray'}
-                  asFocus={asFocus}
+                  submitLabel={use ? `Use as ${USES[use.as]}` : 'Add to tray'}
+                  use={use}
                   onLevels={onClose}
                   onExisting={onDone}
                   onSubmit={async (recipe, dummy) => {

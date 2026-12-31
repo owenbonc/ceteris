@@ -255,6 +255,10 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await expect(page.getByText('No locked model')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('0.079');
   await shoot('unlocked');
+  const [body, words] = await Promise.all(['.step-body', '.step-body > .empty > .empty-title'].map((part) => page.locator(part).boundingBox()));
+  if (!body || !words) throw new Error('The step is not on screen.');
+  expect(Math.abs(words.x + words.width / 2 - (body.x + body.width / 2))).toBeLessThan(2);
+  expect(Math.abs(words.y + words.height / 2 - (body.y + body.height / 2))).toBeLessThan(30);
 });
 
 const fileMenu = (label: string) =>
