@@ -5,7 +5,7 @@ Queue unit tests separately from end-to-end tests. Parallel runs of the same sui
 -h or --help prints this. So does any other option, or no command, with exit code 2.
 
 The lock is a kernel flock on one file. The command inherits the locked descriptor, so the lock lasts exactly as long as
-this queue or anything it started is alive, and the kernel drops it on any death, SIGKILL included.
+the queue or a process holding that descriptor is alive. The kernel releases it even after SIGKILL.
 """
 
 import fcntl

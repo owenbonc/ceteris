@@ -48,7 +48,7 @@ First run: `pnpm dev` and `pnpm build` both start with `packages/engine-bridge/s
 
 `scripts/verify.sh` runs, in order: typecheck, lint, the engine's pytest and ruff checks, the build, the TypeScript tests, the end-to-end suite on the packaged app, and a scan of the git history for secrets. Given part names (`scripts/verify.sh typecheck lint`), it runs only those, which is how CI splits the parts across parallel jobs.
 
-The `test` step queues behind other full Vitest runs on the machine. End-to-end tests have their own queue. The OS releases each lock when its last holder exits, even after a hard kill.
+The `test` step queues behind other `verify.sh test` runs on the machine. End-to-end tests have their own queue. The OS releases each lock when its last holder exits, even after a hard kill.
 
 ## Repository layout
 

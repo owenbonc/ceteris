@@ -109,7 +109,7 @@ for part in ${*:-$all}; do
   case "$part" in
     typecheck | lint | build) step "$part" pnpm "$part" ;;
     test)
-      scripts/test-queue.py --unit sh -c 'exec pnpm test >&2' 2>"$log"
+      pnpm exec scripts/test-queue.py --unit sh -c 'exec vitest run >&2' 2>"$log"
       report "$?" test
       ;;
     # Every engine part asked for runs beside the first.
