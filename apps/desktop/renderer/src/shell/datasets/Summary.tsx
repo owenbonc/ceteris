@@ -90,7 +90,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
           />
         </div>
       </StepBody>
-      <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); }}>Back</Button>}>
+      <DecisionBar>
         <Button
           variant="primary"
           trailingIcon="arrowr"

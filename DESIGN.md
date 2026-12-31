@@ -186,7 +186,7 @@ One family carries the whole interface on a tight scale (about 1.15 per step), s
 
 ## Layout
 
-- **Window:** the sidebar (220 to 420px, 272px to start) or the collapsed rail (64px) on the left, and the main area on the right. The main area is a top bar (56px; navigation and the Explanations coin only), the step's body (24px padding) and, on steps with a decision, the decision bar pinned to the bottom (at least 68px; primary action at the right, going back on its left).
+- **Window:** the sidebar (220 to 420px, 272px to start) or the collapsed rail (64px) on the left, and the main area on the right. The main area is a top bar (56px; navigation and the Explanations coin only), the step's body (24px padding) and, on steps with a decision, the decision bar pinned to the bottom (at least 68px; primary action at the right, going back on a decision on its left; a bar with nothing in it isn't shown).
 - **Fit:** at 1512 by 945 every step fits with no page scroll; long content (the data grid, long tables, the report) scrolls inside its own card. Down to 1280 by 800 the body may scroll while the top bar and decision bar stay pinned.
 - **Spacing rhythm:** 4, 8, 12, 16, 24 and 32px, as `--space-1` to `--space-6`. Control paddings between the steps (7, 9, 10, 14 and 18px) are optical, set so text sits centred in a 32 to 36px control, and stay in their component's rule. Cards sit 16px apart; a card's content has 16px by 18px padding; card headers are at least 48px tall. More space above a heading than below it.
 - **Detailed:** a step's introduction runs across its full width, above its cards, with no heading of its own. The rest is one margin of notes (248px) at the right of the body. The workbench keeps its layout beside it. Where the main area is under 1000px wide the notes go under the body, in columns, at most 30 percent of its height, and scroll inside themselves.
@@ -213,7 +213,7 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Secondary:** white with a hairline border, plum text (500). Hover darkens the border to soft plum ink.
 - **Icon button:** 32px, transparent; hover fills with plum at 8 percent. Always a tooltip and an accessible name. A text label appears only when it carries information an icon can't ("Lock and see result", a count).
 - **Focus:** a 2px action-blue outline 2px outside every focusable element.
-- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). One that stays in place while it is off (Robustness's Add row before the result shows, Clean's Add block before its settings are filled) is at 55 percent opacity, keeps its focus and says why in its tooltip: `Button`'s `off`. One busy for a moment, such as Start while the file is read, looks the same, and it or a line beside it says what is happening.
+- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). The step's own way on is the exception: Estimate and Next: Model are always drawn, off while something is missing. One that stays in place while it is off (those two, Robustness's Add row before the result shows, Clean's Add block before its settings are filled) is at 55 percent opacity, keeps its focus and says why in its tooltip: `Button`'s `off`. One busy for a moment, such as Start while the file is read, looks the same, and it or a line beside it says what is happening.
 
 ### Chips
 White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips have 11px text and 6px corners.
@@ -309,7 +309,7 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Do** use one aurora slice per lit element, stretched so it shows a section, never the full sweep.
 - **Do** give every icon-only button a tooltip and an accessible name.
 - **Do** isolate a column name inside a sentence (`Name`, a `<bdi>`), so a right-to-left name keeps the words around it in order; cut a long name in a table or chip with `Cut`, in a sentence with `Name among`, and on a one-line row with `Line`, its whole text in a tooltip: one that begins like another beside it keeps the words that tell it apart, or wraps where those are long or where the name mixes writing directions. A picker's list wraps names too.
-- **Do** put the primary action at the bottom right of its card or bar, with going back on its left.
+- **Do** put the primary action at the bottom right of its card or bar, with going back on a decision (Unlock, Fix in Model) on its left. **Don't** add a Back button: the sidebar moves between steps.
 - **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics (a whole-number column's minimum, quartiles and maximum on Summary show none and still end at the right edge, and years no comma); 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
 
 ### Don't:

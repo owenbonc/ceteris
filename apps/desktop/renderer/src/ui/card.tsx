@@ -101,11 +101,11 @@ export function Skeleton({ width, height = 12, className }: { width?: number | s
   return <span className={cx('skeleton', className)} style={{ width, height }} aria-hidden="true" />;
 }
 
-/** Pinned to the bottom of the step: going back on the left, the step's decision at the right (section 10). */
+/** Pinned to the bottom of the step: going back on a decision, such as Unlock, on the left, the step's own at the right (section 10). */
 export function DecisionBar({ back, children, note }: { back?: ReactNode; note?: ReactNode; children: ReactNode }) {
   return (
     <footer className="decision-bar">
-      <div className="decision-back">{back}</div>
+      {back && <div className="decision-back">{back}</div>}
       {note && <div className="decision-note">{note}</div>}
       <div className="decision-main">{children}</div>
     </footer>

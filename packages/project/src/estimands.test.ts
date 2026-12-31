@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, record, run, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setReleased, threadOf, written } from './index';
+import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pageNeeds, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setReleased, threadOf, written } from './index';
 
 describe('estimands', () => {
   const page: Estimand = {
@@ -38,6 +38,9 @@ describe('estimands', () => {
     };
     expect(pageComplete(thread({ ...page, unit: null, expected: { sign: '+', at: at(2) } }))).toBe(true);
     for (const missing of ['reading', 'expected', 'focus', 'outcome'] as const) expect(pageComplete(thread({ ...page, [missing]: null }))).toBe(false);
+    expect(pageNeeds(thread({ ...page, reading: null }))).toEqual(['reading']);
+    expect(pageNeeds({ ...thread({ ...page, outcome: null, focus: null }), dataset: null })).toEqual(['dataset', 'outcome', 'focus']);
+    expect(pageNeeds({ ...thread(page), cards: [] })).toEqual(['others']);
   });
 
   it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {

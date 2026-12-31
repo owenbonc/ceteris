@@ -45,7 +45,7 @@ export function NoLockedModel({ threadId }: { threadId: string }) {
   );
 }
 
-/** Unlock on the left with when the model was locked, the step's way back and its Next at the right. */
+/** Unlock on the left with when the model was locked, the step's Next at the right. */
 export function LockedBar({ thread, children }: { thread: Thread; children: ReactNode }) {
   const at = lastLock(thread, thread.lockedRunId)?.at;
   return (

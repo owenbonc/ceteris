@@ -41,6 +41,9 @@
   margin-top: 3px;
   flex: none;
 }
+.est-fixed > .icon {
+  color: inherit;
+}
 .est-col {
   display: flex;
   flex-direction: column;
@@ -126,11 +129,6 @@
   min-height: 84px;
   resize: vertical;
   line-height: 1.45;
-}
-.est-fixed {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 /* the variable menus: a long name wraps, so no two read alike, and the list scrolls and Build a term stays in reach under it */
 .est-menu-list {

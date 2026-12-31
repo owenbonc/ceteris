@@ -20,7 +20,7 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 
 /**
  * Where focus goes at the next drawing, as the control it was on may go (section 10). A chip: the one that asked, which the
- * new run's card draws anew. refusal: the line while a reason stands, then Estimate, or, with no Estimate to press, a
+ * new run's card draws anew. refusal: the line while a reason stands, then Estimate, or, while it waits for an estimator, a
  * panel's chip (P2.2), else Next: Check (P2.3).
  */
 type FocusNext = 'results' | 'seChip' | 'estimatorChip' | 'refusal' | 'equation' | null;
@@ -210,7 +210,7 @@ export function useEstimate(step: Step, take: (run: Run, view: RunView) => void)
     const next = focusNext.current;
     focusNext.current = null;
     if (next === 'refusal') {
-      (refusal.current ?? estimateButton.current ?? estimatorChip.current ?? checkButton.current)?.focus();
+      (refusal.current ?? (estimator === null ? null : estimateButton.current) ?? estimatorChip.current ?? checkButton.current)?.focus();
       return;
     }
     if (next === null || !stillHere()) return;
