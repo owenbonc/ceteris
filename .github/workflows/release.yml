@@ -1,7 +1,7 @@
 name: Release
 
-# On a version tag, builds the installers and publishes them to that tag's GitHub Release (SPEC §6, criterion 18).
-# Run by hand with publish off, the default, it only builds them, as workflow artifacts to check.
+# On a version tag, builds the installers, opens each one and publishes them to that tag's GitHub Release (SPEC §6, criterion 18).
+# Run by hand with publish off, the default, it only builds and opens them, as workflow artifacts to check.
 on:
   push:
     tags: ['v*']
@@ -81,6 +81,20 @@ jobs:
             codesign --verify --deep --strict "$app"
             codesign -dv "$app" 2>&1 | grep -q 'Signature=adhoc'
           done
+      # electron-builder leaves the chip out of the Intel Mac app's name, which reads as the one for every Mac.
+      - name: Name each installer for the computer it is for
+        shell: bash
+        working-directory: apps/desktop/release
+        run: |
+          version="$(node -p "require('../package.json').version")"
+          if [ "$RUNNER_OS" = Windows ]; then
+            mv "Ceteris Setup $version.exe" "Ceteris-$version-Windows.exe"
+          else
+            mv "Ceteris-$version-arm64.dmg" "Ceteris-$version-Mac-Apple-Silicon.dmg"
+            mv "Ceteris-$version-arm64-mac.zip" "Ceteris-$version-Mac-Apple-Silicon.zip"
+            mv "Ceteris-$version.dmg" "Ceteris-$version-Mac-Intel.dmg"
+            mv "Ceteris-$version-mac.zip" "Ceteris-$version-Mac-Intel.zip"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-${{ matrix.name }}
@@ -90,8 +104,66 @@ jobs:
             apps/desktop/release/*.exe
           if-no-files-found: error
 
-  publish:
+  # Installs each one on the kind of computer it is for and runs the smoke test on the installed app.
+  open:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            installer: Mac-Apple-Silicon.dmg
+            app: mac-arm64
+          - os: macos-15-intel
+            installer: Mac-Intel.dmg
+            app: mac
+          - os: windows-2025
+            installer: Windows.exe
+            app: win-unpacked
+    name: open ${{ matrix.installer }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # pnpm runs package scripts with cmd.exe on Windows, and the repo's are POSIX shell.
+      - if: runner.os == 'Windows'
+        run: pnpm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-${{ runner.os == 'Windows' && 'windows' || 'macos' }}
+          path: installers
+      # Each installs to where the end-to-end tests look for the packaged app (e2e/support.ts).
+      - if: runner.os == 'macOS'
+        name: Install from the .dmg
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" installers/*-"$INSTALLER"
+          mkdir -p "apps/desktop/release/$APP"
+          cp -R "$RUNNER_TEMP/dmg/Ceteris.app" "apps/desktop/release/$APP/"
+        env:
+          INSTALLER: ${{ matrix.installer }}
+          APP: ${{ matrix.app }}
+      - if: runner.os == 'Windows'
+        name: Install with the .exe
+        run: |
+          $installer = Get-Item "installers\*-$env:INSTALLER"
+          # NSIS takes /D last, and as an absolute path.
+          $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$env:GITHUB_WORKSPACE\apps\desktop\release\$env:APP" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer ended with exit code $($setup.ExitCode)." }
+        env:
+          INSTALLER: ${{ matrix.installer }}
+          APP: ${{ matrix.app }}
+      - run: pnpm --filter @ceteris/desktop exec playwright test --config e2e/playwright.config.ts smoke
+
+  publish:
+    needs: open
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
