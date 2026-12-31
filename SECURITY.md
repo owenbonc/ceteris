@@ -19,4 +19,4 @@ Please don't publish details until a fix is released.
 
 ## Which versions get fixes
 
-The latest release. There is no release yet, so until there is one, fixes land on `main`.
+The latest release.

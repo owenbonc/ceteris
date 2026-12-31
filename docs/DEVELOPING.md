@@ -22,7 +22,7 @@ The app is then in `apps/desktop/release/`:
 
 These steps have been tried on an Apple silicon Mac only. On Windows, pnpm must run the repository's scripts with Git's bash, so set it first: `pnpm config set script-shell "C:\Program Files\Git\bin\bash.exe"`.
 
-To update, run `git pull` and the last two commands again. Until the first release, a new build may refuse a project an older one saved, so keep your data files.
+To update, run `git pull` and the last two commands again. A new build refuses project files saved by older builds, so keep your original data files.
 
 ## Run from source
 
