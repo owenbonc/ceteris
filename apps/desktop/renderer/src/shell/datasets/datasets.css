@@ -125,7 +125,6 @@
   flex: none;
   width: 72px;
 }
-/* What reading the file decided scrolls with the variables under it. */
 .ds-notes {
   display: grid;
   gap: 6px;

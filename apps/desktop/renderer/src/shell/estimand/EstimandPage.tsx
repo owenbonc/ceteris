@@ -386,7 +386,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
           use={{ as: building, other: building === 'outcome' ? estimand.focus : estimand.outcome }}
           onClose={() => { setBuilding(null); }}
           onDone={(ref) => {
-            setBuilding(null);
+            // A save can end after this builder was closed and the other opened.
+            setBuilding((now) => (now === building ? null : now));
             attempt(save({ [building]: ref }));
           }}
         />

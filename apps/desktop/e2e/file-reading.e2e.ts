@@ -98,6 +98,17 @@ test('Read as number refuses what doesn’t fit the way it is told, and reads th
   await page.getByRole('button', { name: 'Add block' }).click();
   await expect(page.locator('.cl-flow')).toContainText('pay, decimal comma, points for thousands · 40 values read');
   await shoot('clean');
+  // Detailed's introduction takes a row of its own, side by side and stacked: no card runs over another.
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  for (const [width, height] of [[1512, 945], [1280, 800], [800, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    const [intro, left, right] = await Promise.all(['> .teach', '> .cl-left', '> :last-child'].map((part) => page.locator(`.cl-step ${part}`).boundingBox()));
+    if (!intro || !left || !right) throw new Error('Clean is not on screen.');
+    expect(left.y).toBeGreaterThanOrEqual(intro.y + intro.height);
+    if (width === 800) expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
+    else expect(right.y).toBe(left.y);
+  }
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
   await next('Back');
   await expect(page.getByRole('combobox', { name: 'Type of pay', exact: true })).toHaveText(/numeric/);
   await expect(page.getByText('· can’t change now, since Clean has a step')).toBeVisible();

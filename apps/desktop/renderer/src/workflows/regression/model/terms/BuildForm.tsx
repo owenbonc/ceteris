@@ -48,7 +48,6 @@ type Groups = { state: 'idle' } | { state: 'loading' } | { state: 'many'; count:
 /** What the variable is built as on the Estimand page; other: the variable its other picker holds, which can't be both. */
 export type EstimandUse = { as: 'outcome' | 'focus'; other: VariableRef | null };
 export const USES = { outcome: 'outcome', focus: 'variable of interest' } as const;
-/** Why an existing variable can't be used as asked, or null. */
 const heldByOther = (use: EstimandUse | undefined, name: string, ref: VariableRef) =>
   use?.other && sameRef(use.other, ref) ? `${name} is already the ${USES[use.as === 'outcome' ? 'focus' : 'outcome']}.` : null;
 
@@ -294,7 +293,7 @@ function SingleForm({
       {fields}
       {draft.kind === 'log' && refused === 'checking' && <Skeleton width="60%" />}
       {!existing && draft.kind === 'log' && logRefused && !draft.dropNonPositive && draft.input && (
-        <LogRefused input={draft.input} rows={refused} outcome={asOutcome ? 'As the outcome' : isOutcome ? `${draft.input} is an outcome` : null} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
+        <LogRefused input={draft.input} rows={refused} outcomeNote={asOutcome ? 'As the outcome' : isOutcome ? `${draft.input} is an outcome` : null} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
       )}
       {draft.kind === 'log' && logRefused && draft.dropNonPositive && draft.input && (
         <p className="small">
@@ -303,7 +302,7 @@ function SingleForm({
         </p>
       )}
       {draft.kind === 'rescale' && draft.input && recipe && <Teach title="How the coefficient changes">{rescaleNote(draft.input, Number(draft.factor))}</Teach>}
-      {builtFromFocus && (
+      {builtFromFocus && !asOutcome && (
         <p className="build-note small">
           <Icon name="lock" small />
           Built from {builtFromFocus}: its result waits for the lock
@@ -359,8 +358,8 @@ function useRefusedRows(dataset: Dataset, input: string | null): number | null |
   return found?.input === input ? found.rows : 'checking';
 }
 
-/** A log of zero or negative values is refused with the two ways on (5.5); there is no log of x plus a constant. outcome: how the log bears on an outcome, when it does. */
-function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: string; rows: number; outcome: string | null; onLeaveOut: () => void; onLevels: () => void }) {
+/** A log of zero or negative values is refused with the two ways on (5.5); there is no log of x plus a constant. */
+function LogRefused({ input, rows, outcomeNote, onLeaveOut, onLevels }: { input: string; rows: number; outcomeNote: string | null; onLeaveOut: () => void; onLevels: () => void }) {
   return (
     <div className="log-refused">
       <p className="build-warn" role="alert">
@@ -378,7 +377,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
           <Icon name="x" />
           <span>
             <b>Leave {rows === 1 ? 'that' : `those ${formatCount(rows)}`} row{rows === 1 ? '' : 's'} out</b>
-            <span className="small muted">{outcome ? `${outcome}: leaving rows out selects the sample on y` : `Only rows where ${input} is above zero`}</span>
+            <span className="small muted">{outcomeNote ? `${outcomeNote}: leaving rows out selects the sample on y` : `Only rows where ${input} is above zero`}</span>
           </span>
           <Icon name="chev" small />
         </button>
@@ -386,7 +385,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
           <Icon name="check" />
           <span>
             <b>Keep {input} in levels</b>
-            <span className="small muted">As it is, perhaps with its square</span>
+            <span className="small muted">{outcomeNote ? 'As it is' : 'As it is, perhaps with its square'}</span>
           </span>
           <Icon name="chev" small />
         </button>
