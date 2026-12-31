@@ -45,7 +45,9 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   // Until the user chooses, an empty choice included, six the chooser offers: the estimand's pair, then its order (5.3).
   const offered = (c: string | undefined): c is string => c !== undefined && numbers.includes(c);
   const correlate = chosen ? chosen.filter(offered) : [...new Set([lead?.y, lead?.x, ...numbers])].filter(offered).slice(0, 6);
-  const shownPair = pair ?? lead;
+  const plottable = (p: { y: string; x: string } | null) => (p && (kinds === null || (offered(p.y) && offered(p.x))) ? p : null);
+  const ledPair = plottable(lead);
+  const shownPair = plottable(pair) ?? ledPair;
   const unit = dataset && panelNow(dataset)?.unit;
   const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [], ...(unit !== undefined && { unit }) });
   const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);
@@ -75,7 +77,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
               result={scatter.data}
               ranges={[summaryOf(shownPair.x), summaryOf(shownPair.y)]}
               onChange={setPair}
-              onClose={lead ? undefined : () => { setPair(null); }}
+              onClose={ledPair ? undefined : () => { setPair(null); }}
             />
           )}
           <StatsCard columns={stats.data?.columns ?? null} unit={unit} />

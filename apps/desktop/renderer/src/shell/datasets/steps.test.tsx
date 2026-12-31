@@ -1349,6 +1349,15 @@ describe('Summary', () => {
     expect(screen.getByRole('button', { name: 'Columns to correlate' }).textContent).toContain('6 columns');
   });
 
+  test('does not show a stuck scatter card when an estimand’s outcome is no longer a number', async () => {
+    said.text = ['lwage'];
+    open([], [thread('lwage', 'educ')]);
+    show(<Summary dataset={hash} />);
+    await screen.findByRole('group', { name: 'Summary statistics' });
+    expect(screen.queryByRole('region', { name: 'The outcome against the variable of interest' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Scatter plot of any pair' })).toBeTruthy();
+  });
+
   test('every scrolling table, the correlation table’s corner and every expand button has a name that says what it is', async () => {
     open([], [thread('lwage', 'educ')]);
     show(<Summary dataset={hash} />);
