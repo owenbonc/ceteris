@@ -48,6 +48,8 @@ First run: `pnpm dev` and `pnpm build` both start with `packages/engine-bridge/s
 
 `scripts/verify.sh` runs, in order: typecheck, lint, the engine's pytest and ruff checks, the build, the TypeScript tests, the end-to-end suite on the packaged app, and a scan of the git history for secrets. Given part names (`scripts/verify.sh typecheck lint`), it runs only those, which is how CI splits the parts across parallel jobs.
 
+The `test` step queues behind other full Vitest runs on the machine. End-to-end tests have their own queue. The OS releases each lock when its last holder exits, even after a hard kill.
+
 ## Repository layout
 
 | Path | What it holds |
@@ -60,7 +62,7 @@ First run: `pnpm dev` and `pnpm build` both start with `packages/engine-bridge/s
 | `packages/engine-bridge/` | Web Worker, bundled Pyodide boot, typed request and response client |
 | `engine/` | Python package `ceteris_engine`: reading, cleaning, summaries, terms, estimation, diagnostics, export |
 | `engine/tests/` | pytest, against published values and native statsmodels |
-| `scripts/verify.sh` | The definition of done |
+| `scripts/verify.sh` | The full verification suite |
 
 ## How it is built
 

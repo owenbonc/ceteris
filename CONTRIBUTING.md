@@ -34,7 +34,7 @@ Some rules don't bend (`SPEC.md` section 3). The ones a contributor meets most:
 - One theme per pull request, and the smallest change that fully does it.
 - Update `SPEC.md` in the same pull request when behaviour changes.
 - Add a test for any new logic. A new statistic needs its published or statsmodels value.
-- Run `scripts/verify.sh` and get `READY` before you ask for review. CI runs the same checks.
+- Run typecheck, lint and the tests affected by your change before review. Exercise what you changed. CI runs the full suite on every PR.
 - Say in the description what you changed, how you checked it, and what you did not check.
 
 A maintainer reviews the change, fills in the `## Review` section of the description, and merges it once CI is green.

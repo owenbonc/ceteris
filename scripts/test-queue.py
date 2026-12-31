@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""usage: scripts/e2e-queue.py command [argument ...]
+"""usage: scripts/test-queue.py [--unit] command [argument ...]
 
-Runs the command once no other end-to-end suite on this machine holds the lock: parallel suites time each other out.
+Queue unit tests separately from end-to-end tests. Parallel runs of the same suite time each other out.
 -h or --help prints this. So does any other option, or no command, with exit code 2.
 
 The lock is a kernel flock on one file. The command inherits the locked descriptor, so the lock lasts exactly as long as
@@ -15,17 +15,21 @@ import subprocess
 import sys
 import tempfile
 
+unit = sys.argv[1:2] == ["--unit"]
+if unit:
+    del sys.argv[1]
 if not sys.argv[1:] or sys.argv[1].startswith("-"):
     asked = sys.argv[1:2] in (["-h"], ["--help"])
     print(__doc__, file=sys.stdout if asked else sys.stderr)
     sys.exit(0 if asked else 2)
 
-lock = os.environ.get("CETERIS_E2E_LOCK") or os.path.join(tempfile.gettempdir(), "ceteris-e2e.lock")
+suite = "test" if unit else "e2e"
+lock = os.environ.get("VERIFY_LOCK" if unit else "CETERIS_E2E_LOCK") or os.path.join(tempfile.gettempdir(), f"ceteris-{suite}.lock")
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
 try:
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
-    print("e2e: waiting for the suite already running on this machine to finish", flush=True)
+    print(f"{suite}: waiting for {lock}", flush=True)
     fcntl.flock(fd, fcntl.LOCK_EX)
 
 child = None

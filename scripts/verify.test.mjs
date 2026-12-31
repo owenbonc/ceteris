@@ -138,3 +138,57 @@ exec /usr/bin/grep "$@"
     rmSync(dir, { recursive: true });
   }
 }, 15_000);
+
+it('a second test run reports its wait and proceeds after a hard kill', async () => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const lock = path.join(bin, 'unit.lock');
+  const started = path.join(bin, 'started');
+  writeFileSync(path.join(bin, 'pnpm'), `#!/bin/sh
+[ "$1" = test ] || exit 1
+if mkdir "${started}" 2>/dev/null; then exec sleep 60; fi
+echo resumed > "${bin}/result"
+`, { mode: 0o755 });
+  const run = () => spawn('scripts/verify.sh', ['test'], {
+    cwd: root,
+    detached: true,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: bin, VERIFY_LOCK: lock },
+  });
+  const first = run();
+  const runs = [first];
+  try {
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), 5000);
+    const second = run();
+    runs.push(second);
+    let output = '';
+    second.stdout.on('data', (chunk) => (output += chunk));
+    await vi.waitFor(() => expect(output).toContain(`waiting for ${lock}`), 5000);
+    expect(second.exitCode).toBeNull();
+    process.kill(-Number(first.pid), 'SIGKILL');
+    await ended(second);
+    expect(second.exitCode).toBe(0);
+    expect(readFileSync(path.join(bin, 'result'), 'utf8')).toBe('resumed\n');
+    expect(output).toContain('ok, but only: test');
+  } finally {
+    for (const run of runs) {
+      if (run.exitCode === null && !run.signalCode) process.kill(-Number(run.pid), 'SIGKILL');
+    }
+    rmSync(bin, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it('a queue error fails verification without replaying the last successful step', () => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  try {
+    writeFileSync(path.join(bin, 'pnpm'), '#!/bin/sh\necho previous-output\n', { mode: 0o755 });
+    const run = spawnSync('scripts/verify.sh', ['lint', 'test'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, VERIFY_LOCK: bin },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('NOT READY');
+    expect(run.stdout).not.toContain('previous-output');
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});

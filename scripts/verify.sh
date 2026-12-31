@@ -17,7 +17,13 @@ trap 'exit 143' TERM
 step() {
   name="$1"
   shift
-  if "$@" >"$log" 2>&1; then
+  "$@" >"$log" 2>&1
+  report "$?" "$name"
+}
+
+report() {
+  name="$2"
+  if [ "$1" -eq 0 ]; then
     printf '%-10s ok\n' "$name"
   else
     printf '%-10s FAIL\n' "$name"
@@ -101,7 +107,11 @@ all='typecheck lint engine engine:regression engine:wald engine:fit build test e
 engine=$(printf '%s\n' ${*:-$all} | grep -xE 'engine(:regression|:wald|:fit)?')
 for part in ${*:-$all}; do
   case "$part" in
-    typecheck | lint | build | test) step "$part" pnpm "$part" ;;
+    typecheck | lint | build) step "$part" pnpm "$part" ;;
+    test)
+      scripts/test-queue.py --unit sh -c 'exec pnpm test >&2' 2>"$log"
+      report "$?" test
+      ;;
     # Every engine part asked for runs beside the first.
     engine | engine:regression | engine:wald | engine:fit)
       [ -n "$engine" ] && step "$part" engine_checks $engine
