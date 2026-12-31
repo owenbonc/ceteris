@@ -13,7 +13,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs on every push and PR; skips the verify matrix only on PRs whose changed paths are all Markdown outside .github/ and not SPEC.md.
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -66,8 +65,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # verify.sh scans every commit
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:

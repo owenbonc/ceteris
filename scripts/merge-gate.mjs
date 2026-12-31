@@ -13,35 +13,33 @@ const REVIEW_STEPS = ['deslop', 'no-comments', 'ponytail-review'];
 const PLACEHOLDERS = ['', 'todo', 'tbd', 'tbc', 'tba', 'wip', 'fixme', 'na'];
 const REMOVED_JOBS = '## Removed CI jobs';
 const DOCS_ONLY_JOB = 'secrets';
+const EXCLUDED_DOCS = new Set(['spec.md', 'agents.md', 'claude.md', 'gemini.md', 'skill.md']);
 
 /**
  * Paths touched by a PR, including previous paths on renames.
  * Returns null if GitHub truncated the file list past its REST pagination cap, so the gate fails closed.
- * @param {{ filename: string, previous_filename?: string }[]} apiFiles
+ * @param {{ filename: string, previous_filename?: string | null }[]} apiFiles
  * @param {number | undefined} changedFiles
  */
 export function extractPrFiles(apiFiles, changedFiles) {
-  if (!Array.isArray(apiFiles) || typeof changedFiles !== 'number' || apiFiles.length !== changedFiles) return null;
+  if (!Array.isArray(apiFiles) || apiFiles.length !== changedFiles) return null;
   return apiFiles.flatMap((file) => (file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]));
 }
 
 /**
- * True when every changed path is a named Markdown file outside .github/ and not SPEC.md.
+ * True when every changed path is a named root or docs/ Markdown file, excluding spec and agent-instruction files.
  * Empty or missing lists return false so a failed lookup never weakens the gate.
  * @param {string[] | null | undefined} files
  */
 export function isDocsOnly(files) {
   if (!Array.isArray(files) || files.length === 0) return false;
   return files.every((file) => {
-    if (typeof file !== 'string' || file.length === 0) return false;
-    if (file.includes('\0') || file.startsWith('/') || file.startsWith('\\')) return false;
+    if (typeof file !== 'string' || file.length === 0 || file.includes('\0')) return false;
     const normalized = path.posix.normalize(file.replaceAll('\\', '/'));
-    if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) return false;
+    if (normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) return false;
+    if (normalized.includes('/') && !normalized.startsWith('docs/')) return false;
     const base = path.posix.basename(normalized);
-    if (base.length <= 3) return false;
-    const lower = normalized.toLowerCase();
-    if (lower.startsWith('.github/')) return false;
-    if (lower === 'spec.md' || lower.endsWith('/spec.md')) return false;
+    if (base.length <= 3 || EXCLUDED_DOCS.has(base.toLowerCase())) return false;
     return normalized.endsWith('.md');
   });
 }
@@ -111,7 +109,9 @@ export function problems(pr, jobs) {
     check.status === 'COMPLETED' &&
     // gh gives a run with no start time the year 1.
     started(check) > 0 &&
-    checks.some((c) => c.name === check.name && c.workflowName === check.workflowName && started(c) > started(check));
+    checks.some(
+      (c) => c.name === check.name && c.workflowName === check.workflowName && c.conclusion !== 'SKIPPED' && started(c) > started(check),
+    );
   for (const check of checks) {
     // GitHub can start CI twice on one head and cancel the first run, which stays in the list.
     if (superseded(check)) continue;
@@ -122,7 +122,7 @@ export function problems(pr, jobs) {
       typeof check.name === 'string' &&
       check.name !== DOCS_ONLY_JOB &&
       jobs.merged.includes(check.name) &&
-      (!check.workflowName || check.workflowName === 'CI');
+      check.workflowName === 'CI';
     if (result !== 'SUCCESS' && !allowedSkip) found.push(`CI "${check.name ?? check.context}" is ${String(result).toLowerCase()}`);
   }
   return found;
@@ -135,15 +135,22 @@ if (import.meta.main) {
     process.exit(64);
   }
   /** @param {string[]} args */
-  const gh = (args) => execFileSync('gh', args, { encoding: 'utf8' });
+  const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   /** @param {string} ref */
   const jobsAt = (ref) =>
     jobNames(gh(['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/.github/workflows/ci.yml?ref=${ref}`]));
   /** @type {PullRequest} */
   const pr = JSON.parse(gh(['pr', 'view', number, '--json', 'state,isDraft,body,headRefOid,statusCheckRollup,changedFiles', '--repo', repo]));
   if (pr.state === 'OPEN') {
-    /** @type {{ filename: string, previous_filename?: string }[]} */
-    const apiFiles = JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${number}/files`])).flat();
+    const rawFiles = gh([
+      'api',
+      '--paginate',
+      `repos/${repo}/pulls/${number}/files?per_page=100`,
+      '--jq',
+      '.[] | {filename, previous_filename} | tojson',
+    ]).trim();
+    /** @type {{ filename: string, previous_filename?: string | null }[]} */
+    const apiFiles = rawFiles ? rawFiles.split('\n').map((line) => JSON.parse(line)) : [];
     pr.files = extractPrFiles(apiFiles, pr.changedFiles);
   }
   // CI runs the workflow of the PR merged into its base, a ref GitHub keeps only while the PR is open.

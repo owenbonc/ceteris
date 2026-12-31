@@ -206,7 +206,7 @@ describe('merge gate', () => {
       ).toEqual(['CI "secrets" is skipped']);
     });
 
-    it('refuses a docs-only PR when a verify job ran and failed, or an unrelated check was skipped', () => {
+    it('refuses a docs-only PR when a verify job ran and failed, or an unrelated or non-CI check was skipped', () => {
       expect(
         problems(
           pr({
@@ -220,11 +220,42 @@ describe('merge gate', () => {
         problems(
           pr({
             files: ['README.md'],
-            statusCheckRollup: [...secretsGreen, { name: 'other', workflowName: 'Release', conclusion: 'SKIPPED' }],
+            statusCheckRollup: [
+              ...secretsGreen,
+              { name: 'engine', workflowName: 'CI', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-12-31T10:00:00Z' },
+              { name: 'engine', workflowName: 'CI', status: 'COMPLETED', conclusion: 'SKIPPED', startedAt: '2026-12-31T10:01:00Z' },
+            ],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "engine" is failure']);
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [...secretsGreen, { name: 'other', workflowName: 'CI', conclusion: 'SKIPPED' }],
           }),
           fullJobs,
         ),
       ).toEqual(['CI "other" is skipped']);
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [...secretsGreen, { name: 'engine', workflowName: 'Release', conclusion: 'SKIPPED' }],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "engine" is skipped']);
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [...secretsGreen, { name: 'engine', conclusion: 'SKIPPED' }],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "engine" is skipped']);
     });
 
     it('requires every CI job when the PR touches code, SPEC.md, .github/, or has an unknown file list', () => {
@@ -250,8 +281,12 @@ describe('merge gate', () => {
     });
 
     it('falls back to full CI if main or merged workflow lacks a standalone secrets job', () => {
-      const legacy = { main: ['typecheck lint build test secrets', 'engine'], merged: ['secrets', 'typecheck lint build test', 'engine'] };
-      expect(problems(pr({ files: ['README.md'], statusCheckRollup: secretsGreen }), legacy)).toContain(
+      const legacyMain = { main: ['typecheck lint build test secrets', 'engine'], merged: ['secrets', 'typecheck lint build test', 'engine'] };
+      expect(problems(pr({ files: ['README.md'], statusCheckRollup: secretsGreen }), legacyMain)).toContain(
+        'CI "engine" did not run on the head commit',
+      );
+      const legacyMerged = { main: ['secrets', 'typecheck lint build test', 'engine'], merged: ['typecheck lint build test', 'engine'] };
+      expect(problems(pr({ files: ['README.md'], statusCheckRollup: secretsGreen }), legacyMerged)).toContain(
         'CI "engine" did not run on the head commit',
       );
     });
@@ -263,7 +298,8 @@ describe('isDocsOnly', () => {
     [['SECURITY.md']],
     [['README.md', 'docs/DEVELOPING.md', 'CONTRIBUTING.md']],
     [['./docs/notes.md']],
-  ])('accepts pure Markdown lists outside .github/ and SPEC.md: %j', (files) => {
+    [['docs/sub/guide.md']],
+  ])('accepts pure root or docs/ Markdown lists: %j', (files) => {
     expect(isDocsOnly(files)).toBe(true);
   });
 
@@ -274,15 +310,24 @@ describe('isDocsOnly', () => {
     [['']],
     [['.md']],
     [['docs/.md']],
+    [['README\0.md']],
     [['SPEC.md']],
     [['spec.md']],
     [['docs/SPEC.md']],
     [['docs/../SPEC.md']],
+    [['AGENTS.md']],
+    [['CLAUDE.md']],
+    [['GEMINI.md']],
+    [['SKILL.md']],
+    [['docs/AGENTS.md']],
+    [['engine/ceteris_engine/samples/LICENSE.md']],
+    [['apps/desktop/README.md']],
     [['.github/pull_request_template.md']],
     [['.GITHUB/README.md']],
     [['docs/../.github/README.md']],
     [['../README.md']],
     [['/README.md']],
+    [['\\README.md']],
     [['README.md', 'docs/readme/hero.png']],
     [['README.md', 'scripts/merge-gate.mjs']],
     [['README.mdx']],
