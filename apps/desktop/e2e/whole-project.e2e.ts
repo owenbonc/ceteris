@@ -41,7 +41,7 @@ test.beforeAll(async () => {
     request.on('end', () => {
       arrived.push({ url: request.url ?? '', headers: JSON.stringify(request.headers), body });
       // The same version: no notice, so the run's screens are what the user sees without one.
-      const latest = { tag_name: 'v0.1.0', html_url: 'https://github.com/owenbonc/ceteris/releases/tag/v0.1.0', draft: false, prerelease: false };
+      const latest = { tag_name: 'v0.2.0', html_url: 'https://github.com/owenbonc/ceteris/releases/tag/v0.2.0', draft: false, prerelease: false };
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(latest));
     });
   });
