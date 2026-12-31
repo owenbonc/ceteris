@@ -24,11 +24,11 @@ export function headingsOf(project: Project, runs: Run[]): Map<string, string> {
   );
 }
 
-/** A test as the report's list of models names it; other: how a nested test's other run is called, by its id. */
-export function testName(test: TestRequest, other: (runId: string) => string): string {
+/** A test as the report's list of models names it. */
+export function testName(test: TestRequest): string {
   if (test.kind in DIAGNOSTIC_NAMES) return DIAGNOSTIC_NAMES[test.kind as keyof typeof DIAGNOSTIC_NAMES];
   if (test.kind === 'joint') return `joint: ${test.terms.join(', ')}`;
-  if (test.kind === 'nested') return `difference from ${other(test.against.runId)}`;
+  if (test.kind === 'nested') return `difference from ${equationLine(test.against.spec)}`;
   return questionOf(test);
 }
 
@@ -66,18 +66,18 @@ export function blockLine(block: CleanBlock): string {
 
 /**
  * A run's part in the estimand: the reported model, whose table prints once under the result, a model locked and then
- * changed, a robustness row of the reported model or of another locked one (5.8). number: a run's number by its id.
+ * changed, a robustness row of the reported model or of another locked one (5.8).
  */
 export function roleOf(
   runId: string,
   thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>,
-  number: (runId: string) => number,
+  model: (runId: string) => string,
 ): string {
   const lockedAt = lastLock(thread, runId)?.at;
   const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
     thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${dateAndTime(lockedAt)}, then changed`,
-    ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of Run ${String(number(lockedId))}`)),
+    ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of ${model(lockedId)}`)),
   ]
     .filter(Boolean)
     .join('. ');

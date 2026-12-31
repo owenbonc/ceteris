@@ -464,7 +464,10 @@ function Alone({ data: { project }, estimand: { thread }, row, heading, precisio
 
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
-  const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
+  const model = (id: string) => {
+    const row = runs.find(({ run }) => run.id === id);
+    return row ? `${modelLine(row.run)} · ${runSe(row)}` : 'an earlier model';
+  };
   const named = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
   const firstOf = (item: EstimandData['blocks'][number]) => ('runs' in item ? item.runs[0] : item).run;
@@ -499,7 +502,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                 {named && <Td>{estimatorOf(row.run)}</Td>}
                 <Td className="rep-names">{runSe(row)}</Td>
                 <Td className="rep-names">
-                  <Sentence text={row.run.tests.map((t) => testName(t, (runId) => `Run ${String(number(runId))}`)).join(', ') || 'None'} names={names} />
+                  <Sentence text={row.run.tests.map(testName).join(', ') || 'None'} names={names} />
                 </Td>
                 <Td className="tn">
                   {row.run.lookedAt ? (
@@ -510,7 +513,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                     'Not looked at'
                   )}
                 </Td>
-                <Td>{roleOf(row.run.id, thread, number)}</Td>
+                <Td>{roleOf(row.run.id, thread, model)}</Td>
               </tr>
             ))}
           </tbody>

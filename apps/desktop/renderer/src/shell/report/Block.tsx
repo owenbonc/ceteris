@@ -8,7 +8,7 @@ import { formatCount } from '../../ui/format';
 import { Cut, Name, Sentence } from '../../ui/name';
 import { placeKey, useDraft } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
-import { FTable, FocusName, NoSeMark, Num, SeWarningsCell, SeWarningsNote, TestResult, Waits, alike, constLast, equationLine, fitPairs, formats, listed, namesOf, noSeReasons, overallF, ownNumbers, rowsLostLine, seChoiceLabel, termLabel, type Precision, type Read, type TestSide } from '../../workflows/regression/shared';
+import { FTable, FocusName, NoSeMark, Num, SeWarningsCell, SeWarningsNote, TestResult, Waits, alike, constLast, fitPairs, formats, listed, namesOf, noSeReasons, overallF, ownNumbers, rowsLostLine, seChoiceLabel, termLabel, type Precision, type Read, type TestSide } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { anchorOf, cellOf, linesOf, type LineCell, type RunBlock, type SeLine } from './blocks';
 import { CopyTableButton } from './copy';
@@ -21,9 +21,6 @@ const SHOWS: { value: Shows; label: string }[] = [
   { value: 'se', label: 'Standard errors' },
   { value: 'p', label: 'p values' },
 ];
-/** What every block's first table holds in parentheses: kept while the project is open, so an exported report carries it too (5.10). */
-const useShows = () => useDraft<Shows>(placeKey(true, 'report'), 'shows', 'se');
-
 const seOf = (cell: LineCell) => cell && ('unavailable' in cell ? cell : cell.se);
 
 /** t, p and the interval, each empty where the view withholds it or the data can't give it. */
@@ -59,9 +56,9 @@ const INTERVAL = (
 
 export function Block({ data, estimand, block, heading: title, precision }: { data: ReportData; estimand: EstimandData; block: RunBlock; heading: string; precision: Precision }) {
   const id = useId();
-  const [shows, setShows] = useShows();
   const { project } = data;
-  const { thread, runs: every, judged } = estimand;
+  const { thread, judged } = estimand;
+  const [shows, setShows] = useDraft<Shows>(placeKey(true, 'report'), thread.id, 'se');
   const { runs, failed } = block;
   const f = formats(precision);
   const names = namesOf(project);
@@ -171,7 +168,7 @@ export function Block({ data, estimand, block, heading: title, precision }: { da
     const above = sides.some(({ run }) => run === reported?.run) && alike(sides, ownNumbers).length === 1;
     return [{ request, sides, above }];
   });
-  const printedAbove = tests.filter(({ above }) => above).map(({ request }) => testName(request, (runId) => every.flatMap(({ run }) => (run.id === runId ? [equationLine(run.spec)] : [])).join()));
+  const printedAbove = tests.filter(({ above }) => above).map(({ request }) => testName(request));
 
   return (
     <div className="rep-run rep-block">

@@ -4,12 +4,11 @@ import { dateAndTime } from '../../ui/format';
 import { blockLine, labelLine, markingLine, modelLine, roleOf, testName } from './lines';
 
 test('tests named as the list of models shows them', () => {
-  const run = (id: string) => (id === 'r1' ? 'Run 1' : id);
-  expect(testName({ kind: 'breuschPagan' }, run)).toBe('Breusch-Pagan');
-  expect(testName({ kind: 'joint', terms: ['exper', 'expersq'] }, run)).toBe('joint: exper, expersq');
-  expect(testName({ kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0.1 }, run)).toBe('Is educ different from 0.1?');
+  expect(testName({ kind: 'breuschPagan' })).toBe('Breusch-Pagan');
+  expect(testName({ kind: 'joint', terms: ['exper', 'expersq'] })).toBe('joint: exper, expersq');
+  expect(testName({ kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0.1 })).toBe('Is educ different from 0.1?');
   const against = { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
-  expect(testName({ kind: 'nested', against }, run)).toBe('difference from Run 1');
+  expect(testName({ kind: 'nested', against })).toBe('difference from lwage on educ');
 });
 
 test('a model’s heading says what it is to a reader who has never seen the app (5.10)', () => {
@@ -57,11 +56,11 @@ describe('report lines', () => {
         { at: '2026-12-13T14:31:00.000Z', runId: 'r3', openCards: [] },
       ],
     } as unknown as Thread;
-    const number = (runId: string) => Number(runId.slice(1));
-    expect(roleOf('r3', thread, number)).toBe('Reported model, shown above. Robustness row of Run 1');
-    expect(roleOf('r1', thread, number)).toBe(`Locked ${dateAndTime('2026-12-13T14:20:00.000Z')}, then changed`);
-    expect(roleOf('r2', thread, number)).toBe('Robustness row');
-    expect(roleOf('r4', thread, number)).toBe('Robustness row of Run 1');
-    expect(roleOf('r5', thread, number)).toBe('');
+    const model = (id: string) => (id === 'r1' ? 'lwage on educ' : id);
+    expect(roleOf('r3', thread, model)).toBe('Reported model, shown above. Robustness row of lwage on educ');
+    expect(roleOf('r1', thread, model)).toBe(`Locked ${dateAndTime('2026-12-13T14:20:00.000Z')}, then changed`);
+    expect(roleOf('r2', thread, model)).toBe('Robustness row');
+    expect(roleOf('r4', thread, model)).toBe('Robustness row of lwage on educ');
+    expect(roleOf('r5', thread, model)).toBe('');
   });
 });

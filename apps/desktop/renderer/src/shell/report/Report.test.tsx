@@ -1480,7 +1480,7 @@ describe('Report', () => {
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     const role = (n: number) => within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')[n]?.querySelector('td:last-child')?.textContent;
     expect(role(1)).toBe('Robustness row');
-    expect(role(3)).toBe('Reported model, shown above. Robustness row of Run 2');
+    expect(role(3)).toBe('Reported model, shown above. Robustness row of lwage on educ, exper · OLS · HC1');
   });
 
   test('cards left open at lock are named as Check names them', async () => {
@@ -1696,6 +1696,30 @@ describe('Report', () => {
       expect(first()).toEqual(ps);
       await show('Standard errors');
       expect(first()).toEqual(errors);
+    });
+
+    test('a combined export keeps each report’s choice separate', async () => {
+      const first = await ready();
+      const asked = project().threads[0]?.estimand;
+      if (!asked) throw new Error('No estimand.');
+      await store.actions.newEstimand('What about tenure?', hash);
+      const second = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(second, { ...asked, text: 'What about tenure?' });
+      for (const id of [first, second]) {
+        const main = await run(id, terms);
+        await run(id, terms, main, 'HC0');
+        await store.actions.lock(id, main, []);
+      }
+      await report(first);
+      await show('p values');
+      await exportAs('projectReport', session(), first);
+      const file = new DOMParser().parseFromString(saved[0]?.content ?? '', 'text/html');
+      for (const mode of ['display', 'full']) {
+        const blocks = [...file.querySelectorAll(`main.${mode} .rep-block`)];
+        expect(blocks).toHaveLength(2);
+        expect(blocks[0]?.textContent).toContain('p values in parentheses');
+        expect(blocks[1]?.textContent).toContain('Standard errors in parentheses');
+      }
     });
 
     test('rule 5: on p values a run not looked at shows no p of the variable of interest, in the block, its copy or the exported file', async () => {

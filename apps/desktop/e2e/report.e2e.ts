@@ -360,7 +360,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const models = page.locator('.rep-models');
   await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
   await expect(page.getByText('Pre-specified', { exact: true })).toBeVisible();
-  await expect(models).toContainText('difference from Run 1');
+  await expect(models).toContainText('difference from lwage on educ, exper, expersq');
   // The long name wraps in its own column; no word in the other columns breaks across lines.
   // A page script, as the e2e config has no DOM types: each word outside those two columns sits on one line.
   const broken = await page.evaluate<string[]>(`[...document.querySelectorAll('.rep-models-table tbody td:not(:nth-child(2)):not(:nth-child(4))')].flatMap((cell) => {
@@ -385,6 +385,10 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(robustness).toContainText(/Holds in \d of 5 alternatives: same sign, significant at 5%/);
   for (const row of ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3']) await expect(robustness.getByRole('row', { name: new RegExp(`^${row}`) })).toBeVisible();
   await shoot('report');
+  const group = models.locator('.rep-block').first();
+  await expect(group.getByRole('radio', { name: 'Standard errors' })).toBeChecked();
+  await group.getByRole('radio', { name: 'p values' }).click();
+  await expect(group.getByText('p values in parentheses')).toBeVisible();
 
   // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).
   const html = path.join(dir, 'report.html');
@@ -394,6 +398,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const exported = await readFile(html, 'utf8');
   expect(exported).toMatch(/^<!DOCTYPE html>/);
   expect(exported).toContain('Full precision');
+  expect(exported).toContain('p values in parentheses');
   for (const drawing of ['display', 'full'] as const) expect.soft(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
   expect.soft(await touching(html)).toEqual([]);
 
