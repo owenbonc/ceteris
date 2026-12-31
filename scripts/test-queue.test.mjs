@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 
-const queue = path.join(import.meta.dirname, 'e2e-queue.py');
+const queue = path.join(import.meta.dirname, 'test-queue.py');
 
 /**
  * Starts the queue around a shell command on its own lock.
@@ -41,7 +41,7 @@ it('a second suite waits, saying so once, until the first has finished', async (
   const second = start(lock, `echo second-start >> ${log}`);
   const [, waited] = await Promise.all([first.exited, second.exited]);
   expect(lines(log)).toEqual(['first-start', 'first-end', 'second-start']);
-  expect(waited.out.trim().split('\n')).toEqual([expect.stringMatching(/^e2e: waiting for the suite already running/)]);
+  expect(waited.out.trim().split('\n')).toEqual([expect.stringMatching(/^e2e: waiting for /)]);
 }, 20_000);
 
 it('a queue killed with SIGKILL frees the lock only once its command is gone too', async () => {
@@ -152,7 +152,7 @@ it.each([
   holder.child.kill('SIGTERM');
   await holder.exited;
   expect(asked.status).toBe(code);
-  expect(code ? asked.stderr : asked.stdout).toMatch(/^usage: scripts\/e2e-queue\.py command/);
+  expect(code ? asked.stderr : asked.stdout).toMatch(/^usage: scripts\/test-queue\.py \[--unit\] command/);
 }, 20_000);
 
 it('two suites at once never overlap', async () => {

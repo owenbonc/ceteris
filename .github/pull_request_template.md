@@ -3,7 +3,7 @@
 
 ## How it was checked
 
-- [ ] `scripts/verify.sh` prints READY
+- [ ] Local checks pass and CI runs the full suite on the PR head
 - [ ] `SPEC.md` is updated, or behaviour doesn't change
 - [ ] New logic has a test; a new statistic has its published or statsmodels value
 

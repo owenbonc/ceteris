@@ -138,3 +138,69 @@ exec /usr/bin/grep "$@"
     rmSync(dir, { recursive: true });
   }
 }, 15_000);
+
+it('a second test run reports its wait and proceeds after a hard kill', async () => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const queue = path.join(root, 'scripts/test-queue.py');
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: bin, VERIFY_LOCK: '', CETERIS_E2E_LOCK: '' };
+  const started = path.join(bin, 'started');
+  writeFileSync(path.join(bin, 'pnpm'), '#!/bin/sh\n[ "$1" = exec ] && shift && exec "$@"\n', { mode: 0o755 });
+  writeFileSync(path.join(bin, 'vitest'), `#!/bin/sh
+[ "$1" = run ] || exit 1
+if mkdir "${started}" 2>/dev/null; then exec sleep 60; fi
+echo resumed > "${bin}/result"
+`, { mode: 0o755 });
+  expect(spawnSync(queue, ['true'], { cwd: bin, env }).status).toBe(0);
+  expect(existsSync(path.join(bin, 'ceteris-e2e.lock'))).toBe(true);
+  const first = spawn(queue, ['--unit', 'vitest', 'run'], { cwd: bin, detached: true, env });
+  const runs = [first];
+  try {
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), 5000);
+    expect(existsSync(path.join(bin, 'ceteris-test.lock'))).toBe(true);
+    const second = spawn('scripts/verify.sh', ['test'], { cwd: root, detached: true, env });
+    runs.push(second);
+    let output = '';
+    second.stdout.on('data', (chunk) => (output += chunk));
+    await vi.waitFor(() => expect(output).toContain('test: waiting for'), 5000);
+    expect(second.exitCode).toBeNull();
+    process.kill(-Number(first.pid), 'SIGKILL');
+    await ended(second);
+    expect(second.exitCode).toBe(0);
+    expect(readFileSync(path.join(bin, 'result'), 'utf8')).toBe('resumed\n');
+    expect(output).toContain('ok, but only: test');
+  } finally {
+    for (const run of runs) {
+      if (run.exitCode === null && !run.signalCode) process.kill(-Number(run.pid), 'SIGKILL');
+    }
+    rmSync(bin, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it.each(['queue', 'command'])('a %s error reports only the failing step’s output', (failure) => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  try {
+    writeFileSync(path.join(bin, 'pnpm'), `#!/bin/sh
+if [ "$1" = lint ]; then echo previous-output; exit 0; fi
+[ "$1" = exec ] && shift && exec "$@"
+`, { mode: 0o755 });
+    writeFileSync(path.join(bin, 'vitest'), `#!/bin/sh
+echo test-stdout
+echo test-stderr >&2
+exit 1
+`, { mode: 0o755 });
+    const run = spawnSync('scripts/verify.sh', ['lint', 'test'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, VERIFY_LOCK: failure === 'queue' ? bin : path.join(bin, 'lock') },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('NOT READY');
+    expect(run.stdout).not.toContain('previous-output');
+    if (failure === 'command') {
+      expect(run.stdout).toContain('test-stdout');
+      expect(run.stdout).toContain('test-stderr');
+    }
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
