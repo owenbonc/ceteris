@@ -257,6 +257,7 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .pri{background:var(--deep);border-color:transparent;color:var(--ink);font-weight:600}
 .pri:hover{background:var(--deep);filter:saturate(1.25) brightness(.97);border-color:transparent}
 .btn.sm{padding:4px 10px}
+.btn[aria-disabled=true]{opacity:.55;cursor:default}
 .btn:active,.ib:active,.circ:active,button.chip:active,.term:active{scale:.97}
 /* the step's decision: one bar pinned to the bottom, primary action at the bottom right, going back on its left */
 .abar{flex:none;border-top:1px solid var(--line);background:#fff;display:flex;align-items:center;gap:10px;padding:12px 24px;min-height:68px}
@@ -415,7 +416,7 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .inp.ro{border-color:var(--line);background:var(--wash)}
 button.inp{width:100%;text-align:left}
 .pop.voim{left:0;right:auto;width:100%;min-width:300px}
-.voim .vlist{max-height:176px;overflow:auto;display:flex;flex-direction:column}
+.voim .vlist{max-height:168px;overflow:auto;display:flex;flex-direction:column}
 .voim .bterm{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:4px;padding-top:11px;font-weight:500}
 #ovl>.i{color:var(--ink-2)}
 @container (max-width:760px){.qgrid{grid-template-columns:minmax(0,1fr)}}
@@ -1273,9 +1274,9 @@ function bar(F,step){
     case 'data': return ctx('')+next('clean','Next: Clean');
     case 'clean': return ctx('')+next('describe','Next: Summary');
     case 'describe': return ctx('')+next('question','Next: Estimand');
-    // Next is offered once the page is complete, and a bar with nothing in it isn't shown
+    // Next is always there, dimmed with what is still needed until the page is complete
     case 'question': {const go=has('qask')?'model-shown':has('qvoi')?'':has('qx')?'estimand-created':'model-first';
-      return go&&(has('qask')?`<button class="btn">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+next(go,'Next: Model')}
+      return (has('qask')?`<button class="btn">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+(go?next(go,'Next: Model'):`<button class="btn pri" aria-disabled="true" title="Still needed: variable of interest, reading, expected sign">Next: Model${ic('arrowr')}</button>`)}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
     case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+next('robustness','Next: Robustness');
@@ -2053,14 +2054,14 @@ window.selfCheck=()=>{
       // the specification tests sit beside the results from the first estimate, with a way to start one
       if(s.id=='model-first-estimate'&&!(vis($('#testcol'))&&$$('#testcol [data-tb]').some(vis))) bad.push(tag+'the specification tests card is not beside the first estimate');
       // an estimand's page: its dataset is always named; it says it is exploratory exactly when the estimand was started after a look; Ask on another
-      // dataset shows only once the project has another dataset; Next: Model only once the page is complete
+      // dataset shows only once the project has another dataset; Next: Model is dimmed exactly while the page is not complete
       if(s.step=='question'){const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),tx=$('#qcard').textContent,done=!$$('#qcard .inp .muted').some(e=>vis(e)&&/^Choose/.test(e.textContent))&&$$('#qcard .tap').every(t=>t.querySelector('[aria-checked=true]'));
         if(!oq) bad.push(tag+'an Estimand page with no estimand open');
         else{if(!$$('#qcard .field').some(f=>f.querySelector('label')?.textContent=='Dataset'&&f.textContent.includes(oq.ds))) bad.push(tag+'the Estimand page does not name its dataset');
           if(!!oq.expl!=/Exploratory\. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of/.test(tx)) bad.push(tag+'the page and the story disagree on whether the estimand is exploratory');
           if(oq.expl&&$('#qcard .warn,#qcard .sy.bad')) bad.push(tag+'the exploratory note is drawn as a warning');
           if($$('#qcard button').some(b=>vis(b)&&/Ask on another dataset/.test(b.textContent))!=(SY.D.length>1&&oq.steps.includes('model'))) bad.push(tag+'Ask on another dataset shows without another dataset, or is missing');
-          if($$('#abar .pri').some(vis)!=done) bad.push(tag+'Next: Model and the page being complete disagree')}}
+          if(!$$('#abar .pri').some(vis)||$$('#abar .pri:not([aria-disabled])').some(vis)!=done) bad.push(tag+'Next: Model and the page being complete disagree')}}
       // a dataset added to a project shows its optional source line and its row overlap with the others
       if(s.step=='data'){const SY=storyOf(s);if(!$('#srci')||!/Where is this data from\?/.test($('#dsrc').textContent)) bad.push(tag+'no source line on Data');
         if(vis($('#ovl'))!=(SY.D.length>1)||(SY.D.length>1&&!/Shares \d+% of its rows with WAGE1/.test($('#ovl').textContent))) bad.push(tag+'the row overlap line does not match the project\'s datasets')}

@@ -83,7 +83,7 @@ test('Clean finds no repeats, and Summary says what never changes within nr', as
   await shoot('2-summary');
 });
 
-test('the estimator starts unchosen, and Estimate comes with the choice', async () => {
+test('the estimator starts unchosen, and Estimate waits for the choice', async () => {
   await press('Next: Estimand');
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the effect of union membership on wages?');
   await press('Outcome: choose a variable');
@@ -96,7 +96,10 @@ test('the estimator starts unchosen, and Estimate comes with the choice', async 
   await press('No others');
   await press('Next: Model');
   for (const name of ['married', 'expersq', 'educ', 'exper', 'year, 7 dummies']) await add(name);
-  await expect(page.getByRole('button', { name: 'Estimate', exact: true })).toHaveCount(0);
+  const estimate = page.getByRole('button', { name: 'Estimate', exact: true });
+  await expect(estimate).toBeDisabled();
+  await estimate.hover();
+  await expect(page.getByText('Choose an estimator first')).toBeVisible();
   await shoot('3-unchosen');
   await page.getByRole('button', { name: 'Choose estimator' }).focus();
   await page.keyboard.press('Enter');
@@ -104,7 +107,7 @@ test('the estimator starts unchosen, and Estimate comes with the choice', async 
   await shoot('3-menu');
   await page.keyboard.press('Escape');
   await chooseEstimator('Fixed effects');
-  await expect(page.getByRole('button', { name: 'Estimate', exact: true })).toBeVisible();
+  await expect(estimate).toBeEnabled();
 });
 
 test('fixed effects refuses educ and exper by name, focus lands on the line, and each button does what it says', async () => {

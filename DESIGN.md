@@ -213,7 +213,7 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Secondary:** white with a hairline border, plum text (500). Hover darkens the border to soft plum ink.
 - **Icon button:** 32px, transparent; hover fills with plum at 8 percent. Always a tooltip and an accessible name. A text label appears only when it carries information an icon can't ("Lock and see result", a count).
 - **Focus:** a 2px action-blue outline 2px outside every focusable element.
-- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). One that stays in place while it is off (Robustness's Add row before the result shows, Clean's Add block before its settings are filled) is at 55 percent opacity, keeps its focus and says why in its tooltip: `Button`'s `off`. One busy for a moment, such as Start while the file is read, looks the same, and it or a line beside it says what is happening.
+- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). The step's own way on is the exception: Estimate and Next: Model are always drawn, off while something is missing. One that stays in place while it is off (those two, Robustness's Add row before the result shows, Clean's Add block before its settings are filled) is at 55 percent opacity, keeps its focus and says why in its tooltip: `Button`'s `off`. One busy for a moment, such as Start while the file is read, looks the same, and it or a line beside it says what is happening.
 
 ### Chips
 White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips have 11px text and 6px corners.

@@ -133,7 +133,7 @@ function ModelStep(props: StepProps) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} off={checking} onClick={() => void estimate(next, draft.grows.changes)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} off={estimator === null ? 'Choose an estimator first' : checking} onClick={() => void estimate(next, draft.grows.changes)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -331,7 +331,7 @@ function ModelStep(props: StepProps) {
             {!run && (
               <div className="eq-act">
                 <EstimatorPick step={step} estimating={estimating} neverChanges={focusNeverChanges} shown={estimator?.kind ?? null} onPanel />
-                {estimator !== null && estimateAction}
+                {estimateAction}
               </div>
             )}
           </EquationCard>
@@ -391,7 +391,7 @@ function ModelStep(props: StepProps) {
           }
         >
           {stale ? (
-            estimator !== null && estimateAction
+            estimateAction
           ) : (
             <Button
               ref={checkButton}

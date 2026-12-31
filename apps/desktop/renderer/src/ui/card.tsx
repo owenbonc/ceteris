@@ -105,7 +105,7 @@ export function Skeleton({ width, height = 12, className }: { width?: number | s
 export function DecisionBar({ back, children, note }: { back?: ReactNode; note?: ReactNode; children: ReactNode }) {
   return (
     <footer className="decision-bar">
-      <div className="decision-back">{back}</div>
+      {back && <div className="decision-back">{back}</div>}
       {note && <div className="decision-note">{note}</div>}
       <div className="decision-main">{children}</div>
     </footer>
