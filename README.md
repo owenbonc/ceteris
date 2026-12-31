@@ -10,7 +10,7 @@ It is for economics students, and for economists and analysts who reason well ab
 https://github.com/user-attachments/assets/cdb87e4d-00b0-4c54-9a46-ed2451b4cb23
 
 
-## Get Ceteris
+## Download Ceteris
 
 Check the [Releases page](https://github.com/owenbonc/ceteris/releases) for macOS and Windows installers. If no installer is available for your computer, you can build Ceteris from source.
 
