@@ -69,11 +69,10 @@ test('a question with a sample lands on Data with the estimand started, and the 
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'Data', level: 1 })).toBeVisible();
   const side = sidebar();
-  // Named after its question; the estimand's own row stays a skeleton until its page is complete.
   await expect(side.getByRole('button', { name: 'What is the effect of education on wages?', exact: true })).toHaveCount(1);
+  await expect(side.locator('.qe').getByRole('button', { name: 'What is the effect of education on wages? On WAGE1.', exact: true })).toBeVisible();
   // Both sections are open, whichever one the user is in.
   await expect(side.getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(side.getByRole('button', { name: 'New estimand, being written' })).toBeVisible();
   await expect(side.getByRole('button', { name: 'Data', exact: true })).toHaveAttribute('aria-current', 'page');
   await shot('data-step-1512');
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-new-off-start-1512.png') });
@@ -93,7 +92,7 @@ test('a group is created from the Groups heading’s plus, and dragging the proj
   await expect(group).toBeVisible();
   await shot('sidebar-group-1512');
 
-  const project = sidebar().getByRole('button', { name: 'What is the effect of education on wages?', exact: true });
+  const project = sidebar().locator('button.sess').filter({ hasText: 'What is the effect of education on wages?' });
   const from = await project.boundingBox();
   const to = await group.boundingBox();
   if (!from || !to) throw new Error('The rows are not on screen.');

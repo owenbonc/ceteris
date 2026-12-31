@@ -136,10 +136,10 @@ describe("the open project's tree", () => {
     expect(tree.inEstimands).toBe(false);
   });
 
-  test("a new estimand is a skeleton until the user moves on to Model; its steps start at its page, Estimand", () => {
+  test("a new estimand shows its question before Model; its steps start at its page, Estimand", () => {
     const created = newEstimand(added.project, { threadId: 't', text: 'Does schooling raise wages?', dataset: hash, now: at });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
-    expect(projectTree(created.project, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: true, steps: ['estimand'], here: true, dataset: 'WAGE1' });
+    expect(projectTree(created.project, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: false, steps: ['estimand'], here: true, dataset: 'WAGE1' });
     const filled = editEstimand(created.project, {
       threadId: 't',
       estimand: { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal', expected: { sign: '+', at } },
@@ -155,14 +155,16 @@ describe("the open project's tree", () => {
     const filled = editEstimand(created.project, { threadId: 't', estimand: page, now: at }).project;
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
+    const blank = editEstimand(moved, { threadId: 't', estimand: { ...page, text: '' }, now: at }).project;
+    expect(projectTree(blank, created.entries, route).estimands[0]).toMatchObject({ writing: false, question: 'No question yet', steps: ['estimand', 'model'] });
     const refocused = editEstimand(moved, { threadId: 't', estimand: { ...page, focus: { column: 'exper' } }, now: at }).project;
     expect(projectTree(refocused, created.entries, route).estimands[0]?.steps).toEqual(['estimand']);
   });
 
-  test("on the question-first track, the first estimand's row shows its question once its data is loaded", () => {
+  test("on the question-first track, the first estimand's row shows its question before and after loading data", () => {
     const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
     const route = { screen: 'start', groupId: null } as const;
-    expect(projectTree(asked.project, asked.entries, route).estimands[0]?.writing).toBe(true);
+    expect(projectTree(asked.project, asked.entries, route).estimands[0]?.writing).toBe(false);
     const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const picked = pickDataset(loaded.project, { threadId: 't', dataset: hash, now: at });
     expect(projectTree(picked.project, [...asked.entries, ...loaded.entries, ...picked.entries], route).estimands[0]?.writing).toBe(false);
