@@ -10,10 +10,6 @@
   gap: var(--space-4);
   container-type: inline-size;
 }
-.conclude-none {
-  align-self: flex-start;
-  width: min(520px, 100%);
-}
 
 /* The reading: the size and significance as one line, the numbers it rests on, then rule 10's effect and the signs. */
 .result-reading {

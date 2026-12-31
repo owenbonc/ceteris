@@ -1006,6 +1006,10 @@ dl.rule dd {
   padding: var(--space-6) var(--space-5);
   text-align: center;
 }
+.step-body > .empty {
+  min-height: 100%;
+  justify-content: center;
+}
 .empty > .icon {
   width: 24px;
   height: 24px;

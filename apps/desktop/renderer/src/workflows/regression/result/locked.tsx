@@ -5,7 +5,7 @@ import { frameOf, lastLock, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button } from '../../../ui/buttons';
-import { Card, DecisionBar, EmptyState, StepBody } from '../../../ui/card';
+import { DecisionBar, EmptyState, StepBody } from '../../../ui/card';
 import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
@@ -25,12 +25,10 @@ export function focusIn(project: Project, thread: Thread, dataset: Dataset, run:
 export function NoLockedModel({ threadId }: { threadId: string }) {
   return (
     <>
-      <StepBody className="conclude">
-        <Card className="conclude-none">
-          <EmptyState icon="unlock" title="No locked model">
-            Result, Robustness and Report show the model you lock on Check.
-          </EmptyState>
-        </Card>
+      <StepBody>
+        <EmptyState icon="unlock" title="No locked model">
+          Result, Robustness and Report show the model you lock on Check.
+        </EmptyState>
       </StepBody>
       <DecisionBar>
         <Button
