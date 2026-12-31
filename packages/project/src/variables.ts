@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnKind, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -13,6 +13,9 @@ export function variableName(ref: VariableRef, clean: CleanBlock[], recipes: Ter
   }
   return columnName(ref.column, clean);
 }
+
+export const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
+export const isNumberKind = (kind: ColumnKind) => NUMBER_KINDS.includes(kind);
 
 /** The variable a frame's name stands for, under this Clean pipeline and recipe snapshot: variableName's inverse, or null. */
 export function refOf(name: string, columns: readonly ColumnMeta[], clean: CleanBlock[], recipes: TermRecipe[]): VariableRef | null {

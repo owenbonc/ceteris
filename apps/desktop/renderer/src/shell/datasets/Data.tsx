@@ -1,7 +1,7 @@
 // Data (5.1): the loaded dataset, its source line, each column's type and description, its row overlap with the
 // project's other datasets, whether its rows are a panel (P2.2), and the rows as loaded. Types come from the project, never from the engine's re-inference.
 import type { ColumnKind, ColumnMeta, Dataset } from '@ceteris/contracts';
-import { columnName, sameValue } from '@ceteris/project';
+import { columnName, isNumberKind, sameValue } from '@ceteris/project';
 import { useId, useState } from 'react';
 import { actions, useLoadingDataset, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -15,7 +15,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { isEnter, isEscape } from '../../ui/keys';
 import { Table, Td, Th } from '../../ui/table';
-import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
+import { overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { FirstDataRow, ReadingNotes } from './FileReading';

@@ -9,7 +9,7 @@ const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/$
 const shown = { sort: 'recent', archived: [] } as const;
 const at = '2026-12-13T10:00:00.000Z';
 const hash = 'a'.repeat(64);
-const meta = { name: 'wage1', format: 'sample' as const, rows: 526, hash, reading: READING, columns: [] };
+const meta = { name: 'wage1', format: 'sample' as const, rows: 526, hash, reading: READING, columns: ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const })) };
 
 describe('the projects list', () => {
   test('groups hold their projects, the rest sit under Projects most recent first, and a group keeps no project the list lacks', () => {

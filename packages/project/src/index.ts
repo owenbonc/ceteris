@@ -2,7 +2,7 @@
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history), and
 // opening applies its looks, runs, locks, rows and removals to the project again (./replay).
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { NUMBER_KINDS, builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, isNumberKind, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { answersOf, entriesOf, settledAnswers, unmatchedAnswer, unmatchedAnswers } from './answers';
 export { createProject, datasetOf, estimated, plainName, renameProject, sameValue, threadOf, type Change } from './project';
 export {

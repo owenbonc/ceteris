@@ -50,7 +50,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const place = usePlaceKey();
   const fixed = estimated(project, thread.id);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const variables = dataset ? variablesOf(dataset).filter(isNumber) : [];
+  // Once fixed, both variables stay named, whatever their columns' types are now.
+  const variables = dataset ? variablesOf(dataset).filter((v) => fixed || isNumber(v)) : [];
   const names = dataset ? variablesOf(dataset).map((v) => v.name) : [];
   const { estimand } = thread;
   const [building, setBuilding] = useState<'outcome' | 'focus' | null>(null);
@@ -98,10 +99,9 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const others = project.datasets.filter((d) => d.meta.hash !== thread.dataset);
   const focusName = variables.find((v) => estimand.focus && sameRef(v.ref, estimand.focus))?.name;
   const built = useBuiltTerms(dataset, focusName);
-  const needs = pageNeeds(thread);
+  const needs = pageNeeds(project, thread);
   const done = needs.length === 0;
-  // A variable of interest made categorical since is asked for again, and No others with it.
-  const needed = needs.map((part) => (part !== 'others' ? PARTS[part] : focusName ? `No others, once every term built from ${isolated(focusName, names)} is listed` : PARTS.focus)).join(', ');
+  const needed = needs.map((part) => (part === 'others' ? `No others, once every term built from ${isolated(focusName ?? '', names)} is listed` : PARTS[part])).join(', ');
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;

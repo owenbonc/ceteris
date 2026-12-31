@@ -3,7 +3,7 @@ import { freeName } from './datasets';
 import { estimandsIn } from './history';
 import { datasetOf, estimated, sameValue, threadOf, unchanged, updateDataset, updateThread, withStep, type Change } from './project';
 import { logged } from './replay';
-import { columnName, heldFor, sameRef, termNames } from './variables';
+import { columnName, heldFor, isNumberKind, sameRef, termNames, variableName } from './variables';
 
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
@@ -166,24 +166,35 @@ export function confirmed(thread: Thread): boolean {
 
 export type PagePart = 'dataset' | 'outcome' | 'focus' | 'reading' | 'expected' | 'others';
 
-/** What the page still needs, in its reading order; No others is asked once there is a variable of interest (5.4). */
-export function pageNeeds(thread: Thread): PagePart[] {
-  const { outcome, focus, reading, expected } = thread.estimand;
+/**
+ * What the page still needs, in its reading order; No others is asked once there is a variable of interest (5.4). Until
+ * the first estimate fixes them, an outcome or variable of interest whose column is no longer a number is needed again.
+ */
+export function pageNeeds(project: Project, thread: Thread): PagePart[] {
+  const { reading, expected } = thread.estimand;
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const fixed = estimated(project, thread.id);
+  const usable = (ref: VariableRef | null) => {
+    if (ref === null || !dataset || fixed) return ref !== null;
+    if ('term' in ref) return variableName(ref, dataset.clean, dataset.terms) !== null;
+    return dataset.meta.columns.some((c) => c.name === ref.column && isNumberKind(c.kind));
+  };
+  const focus = usable(thread.estimand.focus);
   const needs: [PagePart, boolean][] = [
     ['dataset', thread.dataset === null],
-    ['outcome', outcome === null],
-    ['focus', focus === null],
+    ['outcome', !usable(thread.estimand.outcome)],
+    ['focus', !focus],
     ['reading', reading === null],
     ['expected', expected === null],
-    ['others', focus !== null && !confirmed(thread)],
+    ['others', focus && !confirmed(thread)],
   ];
   return needs.filter(([, needed]) => needed).map(([part]) => part);
 }
 
-export const pageComplete = (thread: Thread): boolean => pageNeeds(thread).length === 0;
+export const pageComplete = (project: Project, thread: Thread): boolean => pageNeeds(project, thread).length === 0;
 
 /** The estimand's steps that open: those reached, though only its page until the page is complete (4.2, 5.4). */
-export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(thread) ? thread.reached : thread.reached.filter((s) => s === 'estimand'));
+export const openSteps = (project: Project, thread: Thread): EstimandStep[] => (pageComplete(project, thread) ? thread.reached : thread.reached.filter((s) => s === 'estimand'));
 
 /** The Estimand page's tick (5.4): a released column shows before the lock (5.1), one ticked back is hidden again. */
 export function setReleased(project: Project, { threadId, column, released, now }: { threadId: string; column: string; released: boolean; now: string }): Change {

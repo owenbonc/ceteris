@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, record, run, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pageNeeds, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setReleased, threadOf, written } from './index';
+import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pageNeeds, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setColumnType, setReleased, threadOf, written } from './index';
 
 describe('estimands', () => {
   const page: Estimand = {
@@ -36,11 +36,33 @@ describe('estimands', () => {
       if (!confirmed) throw new Error('The story has no estimand.');
       return confirmed;
     };
-    expect(pageComplete(thread({ ...page, unit: null, expected: { sign: '+', at: at(2) } }))).toBe(true);
-    for (const missing of ['reading', 'expected', 'focus', 'outcome'] as const) expect(pageComplete(thread({ ...page, [missing]: null }))).toBe(false);
-    expect(pageNeeds(thread({ ...page, reading: null }))).toEqual(['reading']);
-    expect(pageNeeds({ ...thread({ ...page, outcome: null, focus: null }), dataset: null })).toEqual(['dataset', 'outcome', 'focus']);
-    expect(pageNeeds({ ...thread(page), cards: [] })).toEqual(['others']);
+    expect(pageComplete(story.project, thread({ ...page, unit: null, expected: { sign: '+', at: at(2) } }))).toBe(true);
+    for (const missing of ['reading', 'expected', 'focus', 'outcome'] as const) expect(pageComplete(story.project, thread({ ...page, [missing]: null }))).toBe(false);
+    expect(pageNeeds(story.project, thread({ ...page, reading: null }))).toEqual(['reading']);
+    expect(pageNeeds(story.project, { ...thread({ ...page, outcome: null, focus: null }), dataset: null })).toEqual(['dataset', 'outcome', 'focus']);
+    expect(pageNeeds(story.project, { ...thread(page), cards: [] })).toEqual(['others']);
+  });
+
+  it('asks again for an outcome or variable of interest whose column is no longer a number, until the first estimate fixes them (5.4)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
+    story.project = reach(story.project, { threadId: 't1', step: 'model' });
+    const retype = (project: Project, column: string, kind: 'categorical' | 'numeric') => setColumnType(project, { dataset: hash('a'), column, type: { kind } });
+    const needs = (project: Project) => pageNeeds(project, threadOf(project, 't1'));
+    const steps = (project: Project) => openSteps(project, threadOf(project, 't1'));
+
+    const outcome = retype(story.project, 'lwage', 'categorical');
+    expect(needs(outcome)).toEqual(['outcome']);
+    expect(steps(outcome)).toEqual(['estimand']);
+    // No others is asked of a variable of interest, so not while there is none.
+    expect(needs(retype(story.project, 'educ', 'categorical'))).toEqual(['focus']);
+    expect(needs(retype(outcome, 'lwage', 'numeric'))).toEqual([]);
+    expect(steps(retype(outcome, 'lwage', 'numeric'))).toEqual(['estimand', 'model']);
+
+    story.apply(record(story, run('A', ['educ'])));
+    expect(needs(retype(story.project, 'lwage', 'categorical'))).toEqual([]);
+    expect(steps(retype(story.project, 'lwage', 'categorical'))).toEqual(threadOf(story.project, 't1').reached);
   });
 
   it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {
@@ -53,25 +75,25 @@ describe('estimands', () => {
     };
     const confirm = () => setCard(story.project, { threadId: 't1', card: confirmCard(thread()) });
     story.project = reach(story.project, { threadId: 't1', step: 'model' });
-    expect(openSteps(thread())).toEqual(['estimand']);
+    expect(openSteps(story.project, thread())).toEqual(['estimand']);
     story.project = confirm();
-    expect(openSteps(thread())).toEqual(['estimand', 'model']);
+    expect(openSteps(story.project, thread())).toEqual(['estimand', 'model']);
 
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
-    expect(openSteps(thread())).toEqual(['estimand']);
+    expect(openSteps(story.project, thread())).toEqual(['estimand']);
     story.project = confirm();
     story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));
-    expect(openSteps(thread())).toEqual(['estimand']);
+    expect(openSteps(story.project, thread())).toEqual(['estimand']);
     story.project = confirm();
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: null }, now: at(0) }).project;
-    expect(openSteps(thread())).toEqual(['estimand']);
+    expect(openSteps(story.project, thread())).toEqual(['estimand']);
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
 
     const square: TermRecipe = { id: 'r1', name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
     story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('d') ? { ...d, terms: [square] } : d)) };
     story.apply(record(story, run('A', ['exper'])));
     story.lock('t1', 'A', 5).unlock('t1', 6);
-    expect(openSteps(thread())).toBe(thread().reached);
+    expect(openSteps(story.project, thread())).toBe(thread().reached);
     expect(thread().reached).toContain('model');
   });
 
@@ -91,7 +113,7 @@ describe('estimands', () => {
       { type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: true },
       { type: 'release', at: at(5), threadId: 't1', dataset: hash('a'), column: 'size', released: false },
     ]);
-    expect(pageComplete(threadOf(story.project, 't1'))).toBe(true);
+    expect(pageComplete(story.project, threadOf(story.project, 't1'))).toBe(true);
   });
 
   it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {
