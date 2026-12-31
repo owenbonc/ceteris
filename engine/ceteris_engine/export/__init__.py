@@ -1,7 +1,7 @@
 """The runnable Python script every project exports (5.10), as two files: analysis.py, the analysis for a student to
-read, and ceteris_replication.py beside it, the code its numbers come from.
+read, and ctrs_func.py beside it, the code its numbers come from.
 
-ceteris_replication.py is the same for every project: it carries the engine's own least squares and the rules on them
+ctrs_func.py is the same for every project: it carries the engine's own least squares and the rules on them
 as source (_RULE) and repeats the rest of its semantics in plain pandas, scipy and statsmodels (script.py), without
 importing ceteris_engine, so it runs without the app. analysis.py holds the project's recipes and specs, never a fitted
 number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
@@ -12,6 +12,7 @@ users.
 """
 
 import ast
+import hashlib
 import inspect
 import json
 import platform
@@ -205,7 +206,7 @@ _RUNNING = [
     if getattr(each, "__module__", None) == script.__name__ and each not in _LOADING + _REBUILDING
 ]
 
-# What analysis.py can call from ceteris_replication.py, and what it says of each name it does.
+# What analysis.py can call from ctrs_func.py, and what it says of each name it does.
 _VOCABULARY = {
     "load": "reads a dataset from data/ exactly as Ceteris loaded it",
     "comparable": "a column and a filter's value in a form that can be compared, dates as dates",
@@ -232,30 +233,33 @@ _VOCABULARY = {
     "show": "prints a run's results",
 }
 
+OTHER_VERSION = (
+    "Nothing was run: the ctrs_func.py beside this script isn't the version it was exported with, so its numbers "
+    "might not match Ceteris's. Export the script from Ceteris again into this folder, which writes both files."
+)
+
 _OPENING = Template("""\
 # -*- coding: utf-8 -*-
 $title
 #
 # Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
 # each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
-# and prints the results run by run. It needs only the libraries below and ceteris_replication.py, the app's own code,
-# in the same folder: without that file Python stops with "No module named 'ceteris_replication'".
+# and prints the results run by run. It needs only the libraries below and, in the same folder, two things:
+#     ctrs_func.py, the app's own code: without it Python stops with "No module named 'ctrs_func'"
+#     data/, the folder of that name in the project's .ctrs file or replication package, once unzipped
 #
 # Ceteris ran Python $python with these libraries; other versions can change the last digits of a result:
 #     pip install $pins
-#     python analysis.py
-# Run it in the unzipped project folder, beside data/.
 $imports
-# Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
-# the run lists its tests, and that effects are the variable of interest's effect as Ceteris reads it, where that isn't
-# its coefficient as it stands.
+# Every run's results by run id: its estimates, each test's result in the order the run lists its tests, and effects,
+# the variable of interest's effect as Ceteris reads it, where that isn't its coefficient as it stands.
 results = {}""")
 
 _REPLICATION = Template("""\
 # -*- coding: utf-8 -*-
 # This is Ceteris's own code: how the app reads data, estimates models and runs tests. It is here so that the numbers
 # match the app's exactly, and it is the same for every project.
-# The analysis itself is in analysis.py, which imports what it uses from this file.
+# The analysis itself is in the script beside it, which imports what it uses from this file.
 
 import csv
 import json
@@ -282,6 +286,9 @@ from scipy import stats
 from scipy.linalg import solve_triangular
 from scipy.sparse.csgraph import connected_components
 from statsmodels.stats.stattools import jarque_bera
+
+# Names this file's contents: a script runs only on the version it was exported with.
+VERSION = "$version"
 
 PINNED = $versions
 RUNNING = {
@@ -328,8 +335,17 @@ def _versions() -> dict[str, str]:
 
 
 def replication() -> str:
-    """ceteris_replication.py: every definition analysis.py runs on, pinned to the library versions the app uses."""
+    """ctrs_func.py: every definition analysis.py runs on, pinned to the library versions the app uses."""
+    return _replication(_replication_version())
+
+
+def _replication_version() -> str:
+    return hashlib.sha256(_replication("").encode()).hexdigest()[:12]
+
+
+def _replication(version: str) -> str:
     return _REPLICATION.substitute(
+        version=version,
         versions=json.dumps(_versions(), indent=4),
         loading=_source(_LOADING),
         reading="\n\n".join(
@@ -353,7 +369,7 @@ def replication() -> str:
 
 def export_python(project: Project) -> str:
     """analysis.py: rebuilds each run's pipeline and terms from their snapshots and re-estimates every run, by what
-    ceteris_replication.py defines."""
+    ctrs_func.py defines."""
     parts: list[str] = []
     loaded: dict[str, str] = {}
     built: dict[tuple[str, str, str], str] = {}
@@ -389,14 +405,31 @@ def export_python(project: Project) -> str:
 
 
 def _imports(code: str) -> str:
-    """What this code uses of numpy and ceteris_replication.py, and what each name does."""
+    """What this code uses of numpy and ctrs_func.py, and what each name does."""
     used = {node.id for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Name)}
     names = [name for name in _VOCABULARY if name in used]
     if not names:
         return ""
     listed = textwrap.fill(", ".join(names), 100, initial_indent="    ", subsequent_indent="    ")
-    lines = ["", *(["import numpy as np", ""] if "np" in used else [])]
-    lines += [f"from ceteris_replication import (\n{listed},\n)", ""]
+    lines = [
+        "",
+        "import sys",
+        "",
+        "# Python looks in this folder last, so a file here named like a library, such as numbers.py, doesn't hide it.",
+        "sys.path.append(sys.path.pop(0))",
+        "",
+        *(["import numpy as np", ""] if "np" in used else []),
+    ]
+    # Checked before the names are imported, since another version may not have them all.
+    lines += [
+        "import ctrs_func",
+        "",
+        f'if getattr(ctrs_func, "VERSION", None) != "{_replication_version()}":',
+        f"    raise SystemExit({_literal(OTHER_VERSION)})",
+        "",
+        f"from ctrs_func import (\n{listed},\n)",
+        "",
+    ]
     return "\n".join([*lines, *(f"# {name}: {_VOCABULARY[name]}" for name in names), ""])
 
 

@@ -378,7 +378,7 @@ test('releasing a nested control shows its result before the lock, through the e
   expect(errors).toEqual([]);
 });
 
-test('Remove takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
+test('Delete takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
   const kept = 'Does spending per pupil raise scores?';
   const gone = 'Do longer hours raise scores?';
   const plus = () => sidebar().getByRole('button', { name: 'New estimand', exact: true }).click();
@@ -390,8 +390,8 @@ test('Remove takes a blank estimand out at once and a written one after asking, 
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).hover();
   await menus.click();
   await expect(sidebar().locator('.qsk')).toHaveCSS('background-image', /gradient/);
-  await shot('remove');
-  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await shot('delete');
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(menus).toHaveCount(0);
   // It lands on the furthest step of the estimand left.
   await expect(page.locator('.crumb')).toHaveText(kept);
@@ -400,15 +400,15 @@ test('Remove takes a blank estimand out at once and a written one after asking, 
   await plus();
   await page.getByRole('textbox', { name: 'Question' }).fill(gone);
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: /^Remove/ }).click();
-  const asked = page.getByRole('alertdialog', { name: 'Remove this estimand?' });
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  const asked = page.getByRole('alertdialog', { name: 'Delete this estimand?' });
   await expect(asked).toContainText(gone);
-  await shot('remove-asks');
+  await shot('delete-asks');
   await asked.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(gone);
   await sidebar().getByRole('button', { name: `Menu of ${gone}` }).click();
-  await page.getByRole('menuitem', { name: /^Remove/ }).click();
-  await asked.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Delete/ }).click();
+  await asked.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(menus).toHaveCount(0);
   await expect(page.locator('.crumb')).toHaveText(kept);
 

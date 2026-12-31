@@ -227,7 +227,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const { project, results } = await saved();
   const hash = project.datasets[0]?.meta.hash ?? '';
   const entries = unzipSync(await readFile(zip));
-  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ctrs_func.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(project.runs.length).toBeGreaterThanOrEqual(2);
   // The do-file loads the data where the package holds it, and each run is in it with its command.
   const doFile = new TextDecoder().decode(entries['analysis.do']);

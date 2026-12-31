@@ -63,6 +63,9 @@ export function createProject({ id, name, track, now }: { id: string; name: stri
   };
 }
 
+/** A project's name as the start of a file's name, without the characters macOS and Windows keep out of one. */
+export const plainName = (name: string) => name.replace(/[/\\:*?"<>|]/g, '-');
+
 export function renameProject(project: Project, name: string): Project {
   const trimmed = name.trim();
   if (!trimmed) throw new Error('A project needs a name.');

@@ -63,7 +63,7 @@ ${stack.replaceAll('.stacked', '.narrow')}}
 </style>
 </head>
 <body>
-<header class="bar"><h1>${escape(title)}</h1><span class="muted">Report · Ceteris ${escape(version)}</span><label class="switch"><input type="checkbox" id="full" role="switch"> Full precision</label></header>
+<header class="bar"><h1>${escape(title)}</h1><span class="muted">Report · Ceteris ${escape(version)}</span><label class="switch"><input type="checkbox" id="full" role="switch"> Full precision</label><p class="bar-note muted small">Full precision shows every digit. To keep a PDF, print this page.</p></header>
 <main class="display">${drawn(draw, 'display')}</main>
 <main class="full">${drawn(draw, 'exact')}</main>
 </body>

@@ -116,7 +116,7 @@ function Fold({ name, open, onToggle }: { name: string; open: boolean; onToggle:
 /**
  * An estimand's row opens the step last open in it (4.1); clicked while the user is in it, it folds or unfolds its steps,
  * as the open project's row does, and its arrow folds it from anywhere. Its steps start at Estimand, its page. named: the
- * project has two or more datasets, so the row names its own. Its dots are there only while it can be removed (5.4).
+ * project has two or more datasets, so the row names its own. Its dots are there only while it can be deleted (5.4).
  */
 function EstimandRow({ entry, named, route, open, last, onToggle, onRemove }: { entry: EstimandEntry; named: boolean; route: Route; open: boolean; last: string | undefined; onToggle: () => void; onRemove: () => void }) {
   const [menu, setMenu] = useState(false);
@@ -128,7 +128,7 @@ function EstimandRow({ entry, named, route, open, last, onToggle, onRemove }: { 
         {row}
         <Menu label="Estimand menu" open={menu} onOpenChange={setMenu} trigger={<IconButton icon="dots" size="sm" label={`Menu of ${entry.question || 'a new estimand'}`} className="hv ov" />}>
           <MenuItem icon="trash" hint={entry.remove === 'asks' ? 'Asks first; it can’t be undone' : undefined} onClick={onRemove}>
-            Remove
+            Delete
           </MenuItem>
         </Menu>
       </div>
@@ -270,9 +270,9 @@ function ProjectTree({ view, onToggle, onRemoved }: { view: ProjectView; onToggl
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
-        title="Remove this estimand?"
+        title="Delete this estimand?"
         description={`${removing?.question ? `“${removing.question}”` : 'It'} and everything written for it leave the project. This can’t be undone.`}
-        confirm="Remove"
+        confirm="Delete"
         destructive
         onConfirm={() => {
           if (removing) remove(removing.id);
@@ -391,16 +391,15 @@ function ProjectItem({
           <MenuItem icon="archive" hint={row.open ? 'Closes it; find it in Search, under Archived' : 'Find it in Search, under Archived'} onClick={() => { attempt(actions.archiveProject(row.id, true)); }}>
             Archive
           </MenuItem>
-          {!row.open &&
-            (row.path ? (
-              <MenuItem icon="x" hint="Keeps the project file" onClick={() => { attempt(actions.forgetProject(row.id)); }}>
-                Remove from the list
-              </MenuItem>
-            ) : (
-              <MenuItem icon="trash" hint="Asks first; it can’t be undone" onClick={() => { attempt(actions.deleteProject(row.id)); }}>
-                Delete project…
-              </MenuItem>
-            ))}
+          {row.path ? (
+            <MenuItem icon="x" hint={row.open ? 'Closes it; keeps the project file' : 'Keeps the project file'} onClick={() => { attempt(actions.forgetProject(row.id)); }}>
+              Remove from the list
+            </MenuItem>
+          ) : (
+            <MenuItem icon="trash" hint="Asks first; it can’t be undone" onClick={() => { attempt(actions.deleteProject(row.id)); }}>
+              Delete project…
+            </MenuItem>
+          )}
         </Menu>
       </div>
       {row.open && !folded && !dragging && tree}
@@ -743,7 +742,7 @@ function Expanded({
       onFold={() => { setFolded(!folded); }}
       onNewGroup={() => { newGroup(r.id); }}
       focusRow={focusRow}
-      tree={<ProjectTree view={treeView} onToggle={(key) => { saveView(toggled(treeView, key)); }} onRemoved={(row) => { say('Estimand removed.'); focusRow(row); }} />}
+      tree={<ProjectTree view={treeView} onToggle={(key) => { saveView(toggled(treeView, key)); }} onRemoved={(row) => { say('Estimand deleted.'); focusRow(row); }} />}
     />
   );
   const heading = (section: Section) => (

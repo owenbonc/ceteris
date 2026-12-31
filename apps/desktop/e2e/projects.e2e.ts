@@ -279,9 +279,17 @@ test.describe('autosave (5.11)', () => {
     await expect.poll(() => readFile(working('recipe.json')).then(() => true, () => false)).toBe(true);
     await expect(row()).toBeVisible();
 
-    await answer(0);
-    await sidebar().getByRole('button', { name: `${question}: project menu` }).click();
-    await page.getByRole('menuitem', { name: /^Delete project…/ }).click();
+    // Offered on the open project too: Cancel leaves it open, and Delete closes it first (4.1).
+    const start = page.getByRole('heading', { name: 'What do you want to find out?' });
+    await row().click();
+    await expect(start).toHaveCount(0);
+    for (const response of [1, 0]) {
+      await expect(start).toHaveCount(0);
+      await answer(response);
+      await sidebar().getByRole('button', { name: `${question}: project menu` }).click();
+      await page.getByRole('menuitem', { name: /^Delete project…/ }).click();
+    }
+    await expect(start).toBeVisible();
     await expect(row()).toHaveCount(0);
     await ceteris.close();
     await relaunch();

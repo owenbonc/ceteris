@@ -380,22 +380,31 @@ describe("the open project's tree", () => {
     expect(own(row('Estimands'))).toHaveLength(1);
   });
 
-  test('Remove goes at once on a blank estimand and asks first on a written one, all from the keyboard, and focus stays in the tree (5.4)', async () => {
+  test('the open project’s menu offers Remove from the list, which says it closes it (4.1)', async () => {
+    const user = userEvent.setup();
+    const forget = vi.spyOn(actions, 'forgetProject').mockResolvedValue();
+    mount(seeded());
+    await user.click(row('Returns to education: project menu'));
+    await user.click(await screen.findByRole('menuitem', { name: /^Remove from the list\s*Closes it; keeps the project file/ }));
+    expect(forget.mock.calls).toEqual([['w']]);
+  });
+
+  test('Delete goes at once on a blank estimand and asks first on a written one, all from the keyboard, and focus stays in the tree (5.4)', async () => {
     const user = userEvent.setup();
     const remove = vi.spyOn(actions, 'removeEstimand').mockResolvedValue();
     mount(newEstimand(seeded(), { threadId: 'blank', text: '', dataset: hash, now: at }).project);
     act(() => { row('New estimand, being written').focus(); });
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(within(await focusedMenu('Estimand menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Remove']);
+    expect(within(await focusedMenu('Estimand menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Delete']);
     await user.keyboard('{ArrowDown}{Enter}');
     expect(remove.mock.calls).toEqual([['blank']]);
     await waitFor(() => { expect(document.activeElement).toBe(row('Estimands')); });
-    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Estimand removed.');
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Estimand deleted.');
 
-    for (const [answer, calls] of [['Cancel', 1], ['Remove', 2]] as const) {
+    for (const [answer, calls] of [['Cancel', 1], ['Delete', 2]] as const) {
       await user.click(row(`Menu of ${page.text}`));
-      await user.click(await screen.findByRole('menuitem', { name: /^Remove/ }));
-      const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove this estimand?' }));
+      await user.click(await screen.findByRole('menuitem', { name: /^Delete/ }));
+      const dialog = within(await screen.findByRole('alertdialog', { name: 'Delete this estimand?' }));
       expect(dialog.getByText(/^“Does schooling raise wages\?” and everything written for it leave the project/)).toBeTruthy();
       await user.click(dialog.getByRole('button', { name: answer }));
       await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });

@@ -56,26 +56,26 @@ describe('file:save', () => {
     expect(await saveFile(null, { name: 'analysis.py', kind: 'python', content: '', helper: '' })).toBe(path.join(dir, 'kept.py'));
     saveTo(path.join(dir, 'analysis'));
     expect(await saveFile(null, { name: 'analysis.do', kind: 'stata', content: '' })).toBe(path.join(dir, 'analysis.do'));
-    expect((await readdir(dir)).sort()).toEqual(['analysis.do', 'analysis.py', 'ceteris_replication.py', 'kept.py', 'report.html']);
+    expect((await readdir(dir)).sort()).toEqual(['analysis.do', 'analysis.py', 'ctrs_func.py', 'kept.py', 'report.html']);
   });
 
-  it('writes ceteris_replication.py beside the Python script, over any file of that name, which the dialog says', async () => {
-    await writeFile(path.join(dir, 'ceteris_replication.py'), 'an earlier one');
+  it('writes ctrs_func.py beside the Python script, over any file of that name, which the dialog says', async () => {
+    await writeFile(path.join(dir, 'ctrs_func.py'), 'an earlier one');
     saveTo(path.join(dir, 'mine.py'));
     await saveFile(null, { name: 'analysis.py', kind: 'python', content: 'the analysis', helper: 'the app’s code' });
     expect(await readFile(path.join(dir, 'mine.py'), 'utf8')).toBe('the analysis');
-    expect(await readFile(path.join(dir, 'ceteris_replication.py'), 'utf8')).toBe('the app’s code');
+    expect(await readFile(path.join(dir, 'ctrs_func.py'), 'utf8')).toBe('the app’s code');
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('replacing any file of that name') as unknown }));
   });
 
   it('writes no script when the file it imports can’t be written', async () => {
     saveTo(path.join(dir, 'analysis.py'));
     vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
-    await expect(saveFile(null, { name: 'analysis.py', kind: 'python', content: '', helper: '' })).rejects.toThrow('Ceteris couldn’t write ceteris_replication.py');
+    await expect(saveFile(null, { name: 'analysis.py', kind: 'python', content: '', helper: '' })).rejects.toThrow('Ceteris couldn’t write ctrs_func.py');
     expect(await readdir(dir)).toEqual([]);
   });
 
-  it.each(['ceteris_replication.py', 'Ceteris_Replication.py', 'ceteris_replication'])('refuses to save the script itself as %s, which its helper would replace', async (name) => {
+  it.each(['ctrs_func.py', 'CTRS_Func.py', 'ctrs_func'])('refuses to save the script itself as %s, which its helper would replace', async (name) => {
     saveTo(path.join(dir, name));
     await expect(saveFile(null, { name: 'analysis.py', kind: 'python', content: 'the analysis', helper: '' })).rejects.toThrow('the script needs another name');
     expect(await readdir(dir)).toEqual([]);

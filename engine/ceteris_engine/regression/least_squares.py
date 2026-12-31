@@ -1,6 +1,6 @@
 """Least squares on an orthonormal basis of the regressors, and what takes a fit's rounding out.
 
-export.replication writes these definitions' source into ceteris_replication.py, so the app and the script share one
+export.replication writes these definitions' source into ctrs_func.py, so the app and the script share one
 fit: each needs only what that file imports and the constants replication gives it."""
 
 from collections.abc import Callable

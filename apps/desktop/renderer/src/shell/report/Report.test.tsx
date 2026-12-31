@@ -610,18 +610,19 @@ describe('Report', () => {
     expect([item.getAttribute('aria-disabled'), item.textContent]).toEqual(['true', 'Combined project reportOff until the project has an estimand']);
   });
 
-  test('Export HTML is off until the report is read, says so, and opens nothing (section 10)', async () => {
+  test('Export HTML is off until the report is read, says so, and saves nothing; then it goes straight to the save dialog (section 10)', async () => {
     const threadId = await ready();
     await store.actions.lock(threadId, await run(threadId, ['educ']), []);
     render(wrap(threadId, <views.Report threadId={threadId} />));
     const button = screen.getByRole('button', { name: 'Export HTML' });
     expect([button.getAttribute('aria-disabled'), button.getAttribute('aria-description')]).toEqual(['true', 'Once the report shows']);
     fireEvent.click(button);
-    expect(screen.queryByRole('dialog')).toBeNull();
     await screen.findByRole('heading', { name: 'Every model estimated' });
     expect(button.getAttribute('aria-disabled')).toBe('false');
+    expect(saved).toEqual([]);
     fireEvent.click(button);
-    expect(await screen.findByRole('dialog', { name: 'Export HTML' })).toBeTruthy();
+    await waitFor(() => { expect(saved).toHaveLength(1); });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   test('criterion 9: lock A, unlock, lock B, unlock, relock A reads pre-specified, lists every model looked at or not, and covers this project only', async () => {
@@ -770,7 +771,6 @@ describe('Report', () => {
     expect(screen.getByText(/Holds in|No robustness rows/)).toBeTruthy();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Export HTML' }));
-    await user.click(await screen.findByRole('button', { name: 'Save the file' }));
     await waitFor(() => {
       expect(saved).toHaveLength(1);
     });
@@ -1838,7 +1838,6 @@ describe('Report', () => {
     expect(page()).not.toMatch(/undefined|NaN/);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Export HTML' }));
-    await user.click(await screen.findByRole('button', { name: 'Save the file' }));
     await waitFor(() => {
       expect(saved).toHaveLength(1);
     });
@@ -2221,8 +2220,8 @@ describe('the Export submenu', () => {
     expect(saved.map(({ name, kind }) => [name, kind])).toEqual([
       ['Does schooling raise wages.html', 'html'],
       ['Does schooling raise wages.html', 'html'],
-      ['analysis.py', 'python'],
-      ['analysis.do', 'stata'],
+      ['Does schooling raise wages-.py', 'python'],
+      ['Does schooling raise wages-.do', 'stata'],
     ]);
     const lockedAt = project().threads.find((t) => t.id === threadId)?.lockLog.at(-1)?.at ?? '';
     expect(saved[0]?.content).toContain(`Locked at ${dateAndTime(lockedAt)}.`);
