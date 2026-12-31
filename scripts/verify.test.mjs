@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -30,17 +30,69 @@ it('CI’s jobs together run every part of verify.sh, and every shard of the end
   expect([...new Set(run)].sort()).toEqual([...all.filter((part) => part !== 'e2e'), ...shards].sort());
 });
 
+it('the engine parts partition every engine test file once with no gaps or overlaps', () => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const calls = path.join(bin, 'calls');
+  try {
+    writeFileSync(
+      path.join(bin, 'uv'),
+      `#!/bin/sh
+case "$*" in
+  *pytest*) printf '%s\\n' "$*" >>"${calls}" ;;
+esac
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const engineParts = (/^all='(.+)'$/m.exec(read('scripts/verify.sh'))?.[1]?.split(' ') ?? []).filter(
+      (part) => part === 'engine' || part.startsWith('engine:'),
+    );
+    const run = spawnSync('scripts/verify.sh', engineParts, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(run.status).toBe(0);
+    const testFiles = readdirSync(path.join(root, 'engine/tests'), { recursive: true, encoding: 'utf8' })
+      .map((file) => `tests/${file.replaceAll('\\', '/')}`)
+      .filter((file) => path.posix.basename(file).startsWith('test_') && file.endsWith('.py'))
+      .sort();
+    expect(testFiles.length).toBeGreaterThan(0);
+    const shards = readFileSync(calls, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const args = line.split(' ').slice(line.split(' ').indexOf('-q') + 1);
+        const ignores = args.filter((arg) => arg.startsWith('--ignore=')).map((arg) => arg.slice('--ignore='.length));
+        const targets = args.filter((arg) => !arg.startsWith('-'));
+        return testFiles.filter((file) => {
+          const included = targets.length === 0 || targets.some((t) => file === t || file.startsWith(`${t}/`));
+          const ignored = ignores.some((ig) => file === ig || file.startsWith(`${ig}/`));
+          return included && !ignored;
+        });
+      });
+    expect(shards).toHaveLength(engineParts.length);
+    for (const shard of shards) expect(shard.length).toBeGreaterThan(0);
+    const covered = shards.flat().sort();
+    expect(covered).toEqual(testFiles);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
 it('a part verify.sh doesn’t have is an error, never a pass', () => {
   expect(spawnSync('scripts/verify.sh', ['lnit'], { cwd: root }).status).toBe(64);
 });
 
 it('Ctrl-C stops every part of the engine tests, which run side by side, and the parts after them', async () => {
   const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
-  const pidFiles = ['fit', 'wald', 'regression', 'rest'].map((part) => path.join(bin, part));
+  const pidFiles = ['fit', 'wald', 'regression', 'stata', 'export', 'rest'].map((part) => path.join(bin, part));
   // Stands in for uv: each part of the tests notes its pid and runs until it is stopped.
   const uv = `#!/bin/sh
 case "$*" in
-  *--ignore=tests/regression) part=rest ;;
+  *'--ignore=tests/regression '*) part=rest ;;
+  *test_export_stata.py*) part=stata ;;
+  *test_export.py*) part=export ;;
   *--ignore=*) part=regression ;;
   *test_wald.py*) part=wald ;;
   *pytest*) part=fit ;;
@@ -51,7 +103,7 @@ exec sleep 60
 `;
   writeFileSync(path.join(bin, 'uv'), uv, { mode: 0o755 });
   // Its own process group, which is what Ctrl-C signals.
-  const verify = spawn('scripts/verify.sh', ['engine', 'engine:regression', 'engine:wald', 'engine:fit', 'lnit'], {
+  const verify = spawn('scripts/verify.sh', ['engine', 'engine:stata', 'engine:export', 'engine:regression', 'engine:wald', 'engine:fit', 'lnit'], {
     cwd: root,
     detached: true,
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
