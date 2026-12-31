@@ -151,6 +151,24 @@ describe('the Estimand page', () => {
     expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(at(4), now)}`)).toBeTruthy();
   });
 
+  test.each([
+    ['its dataset’s Summary', ['data', 'clean', 'summary'] as const, 'summary'],
+    ['Data, when that is as far as the dataset got', ['data'] as const, 'data'],
+  ])('every estimand has Back, one asked later on the same dataset too, to %s', async (_, reached, step) => {
+    const { project, log } = story((apply, current) => {
+      for (const threadId of ['t1', 't2']) apply(newEstimand(current(), { threadId, text: question, dataset: hash, now: at(2) }));
+    });
+    store.seed({ ...project, reached: { [hash]: [...reached] } }, log);
+    const user = userEvent.setup();
+    for (const threadId of ['t1', 't2']) {
+      render(<EstimandPage threadId={threadId} />);
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      expect(store.actions.navigate).toHaveBeenLastCalledWith({ screen: 'dataset', dataset: hash, step });
+      cleanup();
+    }
+    expect(store.actions.navigate).toHaveBeenCalledTimes(2);
+  });
+
   test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
@@ -169,7 +187,7 @@ describe('the Estimand page', () => {
     const reading = screen.getByRole('group', { name: /^Reading/ });
     expect(reading.textContent).toContain('Causal effect');
     expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
+    await user.click(screen.getByRole('button', { name: 'Change in a new estimand' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
 

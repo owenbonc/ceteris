@@ -101,8 +101,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;
-  const firstOnDataset = project.threads.find((t) => t.dataset === thread.dataset)?.id === thread.id;
-  const backToSummary = dataset && firstOnDataset && project.reached[dataset.meta.hash]?.includes('summary');
+  // The dataset's furthest step, which a dataset still short of Summary has too.
+  const before = dataset && project.reached[dataset.meta.hash]?.at(-1);
 
   const pickDataset = async (hash: string) => {
     const next = project.datasets.find((d) => d.meta.hash === hash);
@@ -135,6 +135,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   </span>
                 </p>
               )}
+              <p className="est-note est-fixed muted">
+                <Icon name="lock" small />
+                <span>
+                  {fixed && firstRun
+                    ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(firstRun.createdAt)}`
+                    : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}{' '}
+                  <InfoLink entry="question" />
+                </span>
+              </p>
               <div className="est-col">
                 <TextField
                   label="Question"
@@ -334,24 +343,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
       </div>
       <DecisionBar
         back={
-          backToSummary && (
-            <Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: dataset.meta.hash, step: 'summary' }); }}>
-              Back
-            </Button>
-          )
-        }
-        note={
           <>
-            <span className="est-fixed small muted">
-              <Icon name="lock" small />
-              {fixed && firstRun
-                ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(firstRun.createdAt)}`
-                : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}
-              <InfoLink entry="question" />
-            </span>
+            {before && (
+              <Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: dataset.meta.hash, step: before }); }}>
+                Back
+              </Button>
+            )}
             {fixed && (
               <Button variant="quiet" icon="plus" onClick={() => { attempt(actions.newEstimand(estimand.text, thread.dataset)); }}>
-                New estimand to change them
+                Change in a new estimand
               </Button>
             )}
           </>

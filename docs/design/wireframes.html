@@ -411,7 +411,7 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .qgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px 40px;align-items:start;padding:28px 30px}
 /* a calm note, never a warning: how this estimand came about (exploratory, or copied onto another dataset) */
 .qnote{grid-column:1/-1;display:flex;gap:8px;align-items:flex-start;font-size:13px;max-width:96ch;text-wrap:balance}
-.qnote>.i{color:var(--rz);margin-top:2px}
+.qnote>.i{color:var(--rz);margin-top:2px}.qnote.muted>.i{color:inherit}
 .inp.ro{border-color:var(--line);background:var(--wash)}
 button.inp{width:100%;text-align:left}
 .pop.voim{left:0;right:auto;width:100%;min-width:300px}
@@ -1273,9 +1273,9 @@ function bar(F,step){
     case 'data': return ctx('')+next('clean','Next: Clean');
     case 'clean': return ctx('')+back('data','Back')+next('describe','Next: Summary');
     case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Estimand');
-    case 'question': {const fx=t=>ctx(`<span class="small muted">${ic('lock','sm')} Outcome, variable of interest and sign ${t} ${infoB('Why they are fixed','question')}</span>`),soon=fx('are fixed at the first estimate');
-      // Next is offered once the page is complete; an estimand started from the sidebar has no step to go back to
-      return has('qask')?fx('were fixed at the first estimate, 14:05')+next('model-shown','Next: Model'):has('qvoi')?soon:has('qx')?soon+next('estimand-created','Next: Model'):has('q3')?soon+next('model-first','Next: Model'):soon+back('describe','Back')+next('model-first','Next: Model')}
+    // Next is offered once the page is complete
+    case 'question': {const b=back('describe','Back'),go=has('qask')?'model-shown':has('qvoi')?'':has('qx')?'estimand-created':'model-first';
+      return b+(has('qask')?`<button class="btn" style="border-color:transparent">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+(go&&next(go,'Next: Model'))}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
     case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+back('model-shown','Back to Model')+next('robustness','Next: Robustness');
@@ -1333,7 +1333,8 @@ function questionRender(F){
   const f=(l,h,st)=>`<div class="field"${st?` style="${st}"`:''}><label>${l}</label>${h}</div>`,tapf=(l,extra,opts,ro)=>`<div class="field"><span class="lab">${l}${extra}</span>${ask&&ro?`<div class="inp ro">${ro}</div>`:tapH(l,opts)}</div>`;
   const note=qx?`<p class="qnote">${ic('compass','sm')}<span><b>Exploratory.</b> This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “${QT.q1}”. The report will say so, and nothing is blocked. ${why}</span></p>`
     :q3?`<p class="qnote">${ic('copy','sm')}<span>Copied from “${QT.q1}” on WAGE1; <b>lwage</b> and <b>educ</b> matched by name. WAGE2 shares 0% of its rows with WAGE1, so this estimand counts as planned. ${why}</span></p>`:'';
-  $('#qcard').innerHTML=note+`<div class="stack" style="gap:20px">
+  const fixed=`<p class="qnote muted">${ic('lock','sm')}<span>Outcome, variable of interest, reading and sign ${ask?'were fixed at the first estimate, 14:05':'are fixed at the first estimate'} ${infoB('Why they are fixed','question')}</span></p>`;
+  $('#qcard').innerHTML=note+fixed+`<div class="stack" style="gap:20px">
     ${f('Question',`<div class="inp" style="font-size:18px;min-height:52px">${qx?QT.q2:QT.q1}</div>`)}
     <div class="row nw" style="align-items:flex-end;gap:14px">${f('Dataset',inp(q3?'WAGE2':'WAGE1',q3?'935 rows':ask?'526 rows':'526 rows · the only dataset in this project',{plain:!q3,fix:1}),'flex:1')}
       ${ask?`<button class="btn" data-go="question-other-dataset" title="Copies this estimand onto WAGE2 as a new estimand. Variables are matched by name">${ic('copy')}Ask on another dataset</button>`:''}</div>

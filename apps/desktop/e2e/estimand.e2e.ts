@@ -283,8 +283,11 @@ test('after the first estimate the outcome, the variable of interest, the readin
   await expect(page.getByRole('radio', { name: 'Positive' })).toHaveCount(0);
   await expect(page.getByRole('radio', { name: 'Descriptive association' })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Reading' })).toContainText('Causal effect');
-  await expect(page.getByText(/were fixed at the first estimate/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'New estimand to change them' })).toBeVisible();
+  await expect(page.locator('.est-card').getByText(/were fixed at the first estimate/)).toBeVisible();
+  const bar = page.locator('.decision-back');
+  const [back, change] = await Promise.all(['Back', 'Change in a new estimand'].map((name) => bar.getByRole('button', { name }).boundingBox()));
+  if (!back || !change) throw new Error('The bar is missing a button.');
+  expect(Math.abs(back.y + back.height / 2 - (change.y + change.height / 2))).toBeLessThan(1);
   await expect(page.getByRole('note')).toHaveCount(0);
   await shot('fixed');
   await page.getByRole('button', { name: 'Ask on another dataset' }).click();
