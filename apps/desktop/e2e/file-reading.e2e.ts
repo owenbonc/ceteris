@@ -74,6 +74,13 @@ test('Data flags names that landed in the data, and reads the file again from th
   await expect(notes()).toContainText('pay and share look like numbers but hold text');
   await expect(page.getByRole('region', { name: /as loaded$/ })).toContainText('1234567890123456711');
   await shoot('data');
+  // The variables end inside their own card, never over the Preview under it.
+  for (const [width, height] of [[1512, 945], [1280, 800], [1024, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    const [card, table] = await Promise.all([page.locator('.ds-vars').boundingBox(), page.locator('.ds-vars > .ds-scroll').boundingBox()]);
+    if (!card || !table) throw new Error('The variables are not on screen.');
+    expect(table.y + table.height).toBeLessThanOrEqual(card.y + card.height);
+  }
 });
 
 test('Read as number refuses what doesn’t fit the way it is told, and reads the column once it does', async () => {
@@ -91,6 +98,17 @@ test('Read as number refuses what doesn’t fit the way it is told, and reads th
   await page.getByRole('button', { name: 'Add block' }).click();
   await expect(page.locator('.cl-flow')).toContainText('pay, decimal comma, points for thousands · 40 values read');
   await shoot('clean');
+  // Detailed's introduction takes a row of its own, side by side and stacked: no card runs over another.
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  for (const [width, height] of [[1512, 945], [1280, 800], [800, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    const [intro, left, right] = await Promise.all(['> .teach', '> .cl-left', '> :last-child'].map((part) => page.locator(`.cl-step ${part}`).boundingBox()));
+    if (!intro || !left || !right) throw new Error('Clean is not on screen.');
+    expect(left.y).toBeGreaterThanOrEqual(intro.y + intro.height);
+    if (width === 800) expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
+    else expect(right.y).toBe(left.y);
+  }
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
   await next('Back');
   await expect(page.getByRole('combobox', { name: 'Type of pay', exact: true })).toHaveText(/numeric/);
   await expect(page.getByText('· can’t change now, since Clean has a step')).toBeVisible();

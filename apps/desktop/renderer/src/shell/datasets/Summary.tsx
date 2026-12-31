@@ -61,7 +61,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   return (
     <>
       <StepBody className="ds-fit">
-        <Teach title="Summary. ">
+        <Teach>
           Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
           effect a regression estimates.
         </Teach>

@@ -45,6 +45,12 @@ type Dummies = Extract<Draft, { kind: 'dummies' }>;
 /** Rows per group of a dummies draft, once the engine has counted them; empty groups make no dummy. */
 type Groups = { state: 'idle' } | { state: 'loading' } | { state: 'many'; count: number } | { state: 'ready'; groups: { values: Cell[]; rows: number }[] } | { state: 'failed'; message: string };
 
+/** What the variable is built as on the Estimand page; other: the variable its other picker holds, which can't be both. */
+export type EstimandUse = { as: 'outcome' | 'focus'; other: VariableRef | null };
+export const USES = { outcome: 'outcome', focus: 'variable of interest' } as const;
+const heldByOther = (use: EstimandUse | undefined, name: string, ref: VariableRef) =>
+  use?.other && sameRef(use.other, ref) ? `${name} is already the ${USES[use.as === 'outcome' ? 'focus' : 'outcome']}.` : null;
+
 const newId = () => crypto.randomUUID();
 
 /** The names of the variables the estimands on this dataset use as their outcome, or as their variable of interest. */
@@ -69,7 +75,7 @@ export function BuildForm({
   editing,
   submitLabel,
   submitIcon = 'plus',
-  asFocus = false,
+  use,
   onSubmit,
   onExisting,
   onLevels,
@@ -84,9 +90,9 @@ export function BuildForm({
   editing?: { recipe: TermRecipe; goes: boolean };
   submitLabel: string;
   submitIcon?: 'plus' | 'check';
-  /** Built as the estimand's variable of interest: a dummy set asks which of its dummies that is. */
-  asFocus?: boolean;
-  /** Saves the checked recipe, with the dummy chosen as the variable of interest; a failure shows under the form. */
+  /** Built for the estimand: a dummy set asks which of its dummies that is. */
+  use?: EstimandUse;
+  /** Saves the checked recipe, with the dummy chosen for the estimand; a failure shows under the form. */
   onSubmit: (recipe: TermRecipe, dummy?: string) => Promise<void>;
   /** Uses the variable the recipe already is, built earlier or loaded with that recipe, instead of a copy (5.5). */
   onExisting?: (variable: VariableRef) => void;
@@ -97,7 +103,7 @@ export function BuildForm({
   const time = panelNow(dataset)?.time ?? null;
   // On a panel with a time column, Dummies opens on the period dummies (P2.2).
   const blank = blankDraft(kind);
-  const draft = drafts[kind] ?? (blank.kind === 'dummies' && time !== null && !asFocus ? { ...blank, inputs: [time] } : blank);
+  const draft = drafts[kind] ?? (blank.kind === 'dummies' && time !== null && !use ? { ...blank, inputs: [time] } : blank);
   const update = (next: Draft) => {
     setDrafts((all) => ({ ...all, [next.kind]: next }));
   };
@@ -137,7 +143,7 @@ export function BuildForm({
         unchanged={unchanged}
         submitLabel={submitLabel}
         submitIcon={submitIcon}
-        asFocus={asFocus}
+        use={use}
         onChange={update}
         onSubmit={(recipe, dummy) => void submit(recipe, dummy)}
         onExisting={onExisting}
@@ -156,6 +162,7 @@ export function BuildForm({
         unchanged={unchanged}
         submitLabel={submitLabel}
         submitIcon={submitIcon}
+        use={use}
         onChange={update}
         onName={setTyped}
         onSubmit={(recipe) => void submit(recipe)}
@@ -188,6 +195,7 @@ function SingleForm({
   unchanged,
   submitLabel,
   submitIcon,
+  use,
   onChange,
   onName,
   onSubmit,
@@ -203,6 +211,7 @@ function SingleForm({
   note: string | undefined;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
+  use: EstimandUse | undefined;
   onChange: (draft: Draft) => void;
   onName: (name: string) => void;
   onSubmit: (recipe: TermRecipe) => void;
@@ -217,7 +226,8 @@ function SingleForm({
   const recipe = singleRecipe(draft, newId(), name, note);
   const existing = onExisting && recipe && existingVariable(recipe, dataset);
   const hidden = focusTerms(project, dataset);
-  const outcomes = estimandNames(project, dataset, 'outcome');
+  const isOutcome = draft.kind === 'log' && draft.input !== null && estimandNames(project, dataset, 'outcome').has(draft.input);
+  const asOutcome = use?.as === 'outcome';
 
   const fields = (() => {
     switch (draft.kind) {
@@ -283,16 +293,16 @@ function SingleForm({
       {fields}
       {draft.kind === 'log' && refused === 'checking' && <Skeleton width="60%" />}
       {!existing && draft.kind === 'log' && logRefused && !draft.dropNonPositive && draft.input && (
-        <LogRefused input={draft.input} rows={refused} outcome={outcomes.has(draft.input)} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
+        <LogRefused input={draft.input} rows={refused} outcomeNote={asOutcome ? 'As the outcome' : isOutcome ? `${draft.input} is an outcome` : null} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
       )}
       {draft.kind === 'log' && logRefused && draft.dropNonPositive && draft.input && (
         <p className="small">
           Leaves out the {rowCount(refused)} where {draft.input} is zero or less.
-          {outcomes.has(draft.input) && <b> As the outcome, that selects the sample on y.</b>}
+          {(asOutcome || isOutcome) && <b> As the outcome, that selects the sample on y.</b>}
         </p>
       )}
       {draft.kind === 'rescale' && draft.input && recipe && <Teach title="How the coefficient changes">{rescaleNote(draft.input, Number(draft.factor))}</Teach>}
-      {builtFromFocus && (
+      {builtFromFocus && !asOutcome && (
         <p className="build-note small">
           <Icon name="lock" small />
           Built from {builtFromFocus}: its result waits for the lock
@@ -305,7 +315,7 @@ function SingleForm({
             <Icon name="check" small />
             Already exists as <b>{existing.name}</b>
           </p>
-          <Button variant="primary" icon={submitIcon} onClick={() => { onExisting(existing.ref); }}>
+          <Button variant="primary" icon={submitIcon} off={heldByOther(use, existing.name, existing.ref)} onClick={() => { onExisting(existing.ref); }}>
             {submitLabel}
           </Button>
         </div>
@@ -349,7 +359,7 @@ function useRefusedRows(dataset: Dataset, input: string | null): number | null |
 }
 
 /** A log of zero or negative values is refused with the two ways on (5.5); there is no log of x plus a constant. */
-function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: string; rows: number; outcome: boolean; onLeaveOut: () => void; onLevels: () => void }) {
+function LogRefused({ input, rows, outcomeNote, onLeaveOut, onLevels }: { input: string; rows: number; outcomeNote: string | null; onLeaveOut: () => void; onLevels: () => void }) {
   return (
     <div className="log-refused">
       <p className="build-warn" role="alert">
@@ -367,7 +377,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
           <Icon name="x" />
           <span>
             <b>Leave {rows === 1 ? 'that' : `those ${formatCount(rows)}`} row{rows === 1 ? '' : 's'} out</b>
-            <span className="small muted">{outcome ? `${input} is an outcome: leaving rows out selects the sample on y` : `Only rows where ${input} is above zero`}</span>
+            <span className="small muted">{outcomeNote ? `${outcomeNote}: leaving rows out selects the sample on y` : `Only rows where ${input} is above zero`}</span>
           </span>
           <Icon name="chev" small />
         </button>
@@ -375,7 +385,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
           <Icon name="check" />
           <span>
             <b>Keep {input} in levels</b>
-            <span className="small muted">As it is, perhaps with its square</span>
+            <span className="small muted">{outcomeNote ? 'As it is' : 'As it is, perhaps with its square'}</span>
           </span>
           <Icon name="chev" small />
         </button>
@@ -396,7 +406,7 @@ function DummiesForm({
   unchanged,
   submitLabel,
   submitIcon,
-  asFocus,
+  use,
   onChange,
   onSubmit,
   onExisting,
@@ -412,7 +422,7 @@ function DummiesForm({
   note: string | undefined;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
-  asFocus: boolean;
+  use: EstimandUse | undefined;
   onChange: (draft: Draft) => void;
   onSubmit: (recipe: TermRecipe, dummy?: string) => void;
   onExisting: ((variable: VariableRef) => void) | undefined;
@@ -447,10 +457,11 @@ function DummiesForm({
   // The set as the tray will name it (P2.2): a lone period dummy by its own name.
   const [lone] = isPeriods && dummies.length === 1 ? dummies : [];
   const setName = lone ? (held.get(groupKey(lone.values))?.name ?? nameOf(lone.values)) : set && set.dummies.length > 1 ? set.name : plainName(draft.inputs.join('_'));
-  // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
-  const focus = dummies.find((g) => groupKey(g.values) === chosen);
-  const heldFocus = focus && held.get(groupKey(focus.values));
-  const missing = dummies.length === 0 ? 'Every row is in the base group.' : asFocus && !focus ? 'Pick one in the table' : null;
+  // The dummy chosen for the estimand, while it is still one of the set's dummies.
+  const picked = dummies.find((g) => groupKey(g.values) === chosen);
+  const heldPicked = picked && held.get(groupKey(picked.values));
+  const pickedRef = heldPicked && refOf(heldPicked.name, dataset.meta.columns, dataset.clean, dataset.terms);
+  const missing = dummies.length === 0 ? 'Every row is in the base group.' : use && !picked ? 'Pick one in the table' : heldPicked && pickedRef ? heldByOther(use, heldPicked.name, pickedRef) : null;
   const off = busy ? MAKING : unchanged ? UNCHANGED : ([...problems.values()].find((problem) => problem !== null) ?? missing);
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
     dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
@@ -534,7 +545,7 @@ function DummiesForm({
                   <th>Group</th>
                   <th>Name</th>
                   <th className="num">Rows</th>
-                  {asFocus && <th className="build-focus">Variable of interest</th>}
+                  {use && <th className="build-focus">{use.as === 'outcome' ? 'Outcome' : 'Variable of interest'}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -578,7 +589,7 @@ function DummiesForm({
                         )}
                       </td>
                       <td className="num tn">{formatCount(g.rows)}</td>
-                      {asFocus && (
+                      {use && (
                         <td className="build-focus">
                           {!isBase && (
                             <label className="tick-box">
@@ -586,7 +597,7 @@ function DummiesForm({
                                 type="radio"
                                 name={tableId}
                                 checked={chosen === key}
-                                aria-label={`${own?.name ?? nameOf(g.values)} as the variable of interest`}
+                                aria-label={`${own?.name ?? nameOf(g.values)} as the ${USES[use.as]}`}
                                 onChange={() => { setChosen(key); }}
                               />
                             </label>
@@ -609,9 +620,8 @@ function DummiesForm({
               icon={submitIcon}
               off={off}
               onClick={() => {
-                const ref = heldFocus && refOf(heldFocus.name, dataset.meta.columns, dataset.clean, dataset.terms);
-                if (ref) {
-                  onExisting?.(ref);
+                if (pickedRef) {
+                  onExisting?.(pickedRef);
                   return;
                 }
                 if (isPeriods && toMake.length === 0) {
@@ -619,11 +629,11 @@ function DummiesForm({
                   return;
                 }
                 const made = recipe([{ values: base }, ...toMake], base);
-                const dummy = made.kind === 'dummies' && focus ? made.params.dummies.find((d) => groupKey(d.values) === groupKey(focus.values))?.id : undefined;
+                const dummy = made.kind === 'dummies' && picked ? made.params.dummies.find((d) => groupKey(d.values) === groupKey(picked.values))?.id : undefined;
                 onSubmit(made, dummy);
               }}
             >
-              {asFocus && !focus ? 'Choose the variable of interest' : submitLabel}
+              {use && !picked ? `Choose the ${USES[use.as]}` : submitLabel}
             </Button>
           </div>
         </>

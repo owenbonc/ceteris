@@ -429,7 +429,6 @@
   font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--ink-2);
-  max-width: 34ch;
 }
 .teach b {
   display: block;

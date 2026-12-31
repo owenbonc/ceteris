@@ -1040,9 +1040,10 @@ describe('Helpers', () => {
     ]);
   });
 
-  test('with the outcome and the term both logged each effect of a square or an interaction is per 1% more of its level, as the reading says (5.5)', () => {
+  test('with the outcome and the term both logged the elasticity names the term’s level, and each effect of a square or an interaction is per 1% more of its level, as the reading says (5.5)', () => {
     shownHelpers(
       [
+        { request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form: 'log-log', effect: { estimate: 0.012, ...told } } },
         {
           request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
           view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...told }] },
@@ -1056,6 +1057,7 @@ describe('Helpers', () => {
     );
     expect(rowsOf(document.body).map((row) => row[0])).toEqual([
       'Reading',
+      'Elasticity of the outcome to exper',
       'Effect of 1% more exper at female = 0',
       'Turning point of lexper · 10.00% of rows past it',
       'Effect of 1% more exper at lexper = 1',
