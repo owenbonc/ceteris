@@ -70,8 +70,6 @@ scan_secrets() {
   return 1
 }
 
-# Six parts run side by side here and as a job each in CI: Stata export, Python export, the rest outside
-# tests/regression, the exact-arithmetic tests of test_fit.py, the slowest other regression tests, and the rest.
 engine_checks() (
   cd engine && uv sync --frozen || exit 1
   # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the parts starve each other.
