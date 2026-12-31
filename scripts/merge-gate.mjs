@@ -1,16 +1,50 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 
 /**
- * The fields `gh pr view --json state,isDraft,body,headRefOid,statusCheckRollup` returns.
+ * The fields `gh pr view --json state,isDraft,body,headRefOid,statusCheckRollup,changedFiles` returns, plus `files` from pulls/{n}/files.
  * A check run reports conclusion and status (conclusion is "" while it runs); a commit status reports state and context.
  * @typedef {{ name?: string, workflowName?: string, startedAt?: string, context?: string, conclusion?: string | null, status?: string, state?: string }} Check
- * @typedef {{ state: string, isDraft: boolean, body: string | null, headRefOid: string, statusCheckRollup: Check[] | null }} PullRequest
+ * @typedef {{ state: string, isDraft: boolean, body: string | null, headRefOid: string, statusCheckRollup: Check[] | null, changedFiles?: number, files?: string[] | null }} PullRequest
  */
 
 const REVIEW_STEPS = ['deslop', 'no-comments', 'ponytail-review'];
 const PLACEHOLDERS = ['', 'todo', 'tbd', 'tbc', 'tba', 'wip', 'fixme', 'na'];
 const REMOVED_JOBS = '## Removed CI jobs';
+const DOCS_ONLY_JOB = 'secrets';
+
+/**
+ * Paths touched by a PR, including previous paths on renames.
+ * Returns null if GitHub truncated the file list past its REST pagination cap, so the gate fails closed.
+ * @param {{ filename: string, previous_filename?: string }[]} apiFiles
+ * @param {number | undefined} changedFiles
+ */
+export function extractPrFiles(apiFiles, changedFiles) {
+  if (!Array.isArray(apiFiles) || typeof changedFiles !== 'number' || apiFiles.length !== changedFiles) return null;
+  return apiFiles.flatMap((file) => (file.previous_filename ? [file.filename, file.previous_filename] : [file.filename]));
+}
+
+/**
+ * True when every changed path is a named Markdown file outside .github/ and not SPEC.md.
+ * Empty or missing lists return false so a failed lookup never weakens the gate.
+ * @param {string[] | null | undefined} files
+ */
+export function isDocsOnly(files) {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  return files.every((file) => {
+    if (typeof file !== 'string' || file.length === 0) return false;
+    if (file.includes('\0') || file.startsWith('/') || file.startsWith('\\')) return false;
+    const normalized = path.posix.normalize(file.replaceAll('\\', '/'));
+    if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) return false;
+    const base = path.posix.basename(normalized);
+    if (base.length <= 3) return false;
+    const lower = normalized.toLowerCase();
+    if (lower.startsWith('.github/')) return false;
+    if (lower === 'spec.md' || lower.endsWith('/spec.md')) return false;
+    return normalized.endsWith('.md');
+  });
+}
 
 /**
  * @param {string | null} body
@@ -58,8 +92,10 @@ export function problems(pr, jobs) {
   }
   const checks = pr.statusCheckRollup ?? [];
   if (checks.length === 0) found.push('no CI check ran on the head commit');
+  const fastPath = isDocsOnly(pr.files) && jobs.main.includes(DOCS_ONLY_JOB) && jobs.merged.includes(DOCS_ONLY_JOB);
   const removed = section(pr.body, REMOVED_JOBS).split(/\r?\n/);
-  for (const job of new Set([...jobs.main, ...jobs.merged])) {
+  const required = fastPath ? [DOCS_ONLY_JOB] : [...new Set([...jobs.main, ...jobs.merged])];
+  for (const job of required) {
     if (checks.some((check) => check.name === job)) continue;
     if (jobs.merged.includes(job)) found.push(`CI "${job}" did not run on the head commit`);
     else if (!removed.includes(`- ${job}`)) {
@@ -80,7 +116,14 @@ export function problems(pr, jobs) {
     // GitHub can start CI twice on one head and cancel the first run, which stays in the list.
     if (superseded(check)) continue;
     const result = check.conclusion || check.status || check.state;
-    if (result !== 'SUCCESS') found.push(`CI "${check.name ?? check.context}" is ${String(result).toLowerCase()}`);
+    const allowedSkip =
+      fastPath &&
+      result === 'SKIPPED' &&
+      typeof check.name === 'string' &&
+      check.name !== DOCS_ONLY_JOB &&
+      jobs.merged.includes(check.name) &&
+      (!check.workflowName || check.workflowName === 'CI');
+    if (result !== 'SUCCESS' && !allowedSkip) found.push(`CI "${check.name ?? check.context}" is ${String(result).toLowerCase()}`);
   }
   return found;
 }
@@ -97,7 +140,12 @@ if (import.meta.main) {
   const jobsAt = (ref) =>
     jobNames(gh(['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/.github/workflows/ci.yml?ref=${ref}`]));
   /** @type {PullRequest} */
-  const pr = JSON.parse(gh(['pr', 'view', number, '--json', 'state,isDraft,body,headRefOid,statusCheckRollup', '--repo', repo]));
+  const pr = JSON.parse(gh(['pr', 'view', number, '--json', 'state,isDraft,body,headRefOid,statusCheckRollup,changedFiles', '--repo', repo]));
+  if (pr.state === 'OPEN') {
+    /** @type {{ filename: string, previous_filename?: string }[]} */
+    const apiFiles = JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls/${number}/files`])).flat();
+    pr.files = extractPrFiles(apiFiles, pr.changedFiles);
+  }
   // CI runs the workflow of the PR merged into its base, a ref GitHub keeps only while the PR is open.
   const jobs = pr.state === 'OPEN' ? { main: jobsAt('main'), merged: jobsAt(`refs/pull/${number}/merge`) } : { main: [], merged: [] };
   const found = problems(pr, jobs);

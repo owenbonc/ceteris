@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jobNames, problems } from './merge-gate.mjs';
+import { extractPrFiles, isDocsOnly, jobNames, problems } from './merge-gate.mjs';
 
 const reviewed = `## What
 
@@ -170,6 +170,144 @@ describe('merge gate', () => {
   it('refuses drafts and closed PRs', () => {
     expect(problems(pr({ isDraft: true }), jobs)).toEqual(['the PR is a draft']);
     expect(problems(pr({ state: 'MERGED' }), jobs)).toEqual(['the PR is merged']);
+  });
+
+  describe('docs-only fast path', () => {
+    const fullJobs = { main: ['secrets', 'typecheck lint build test', 'engine'], merged: ['secrets', 'typecheck lint build test', 'engine'] };
+    const secretsGreen = [{ name: 'secrets', workflowName: 'CI', conclusion: 'SUCCESS' }];
+
+    it('lets a docs-only PR merge when secrets passed and full verify jobs were skipped or omitted', () => {
+      expect(problems(pr({ files: ['SECURITY.md', 'docs/DEVELOPING.md'], statusCheckRollup: secretsGreen }), fullJobs)).toEqual([]);
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [
+              ...secretsGreen,
+              { name: 'typecheck lint build test', workflowName: 'CI', conclusion: 'SKIPPED' },
+              { name: 'engine', workflowName: 'CI', conclusion: 'SKIPPED' },
+            ],
+          }),
+          fullJobs,
+        ),
+      ).toEqual([]);
+    });
+
+    it('refuses a docs-only PR when secrets did not run or did not succeed', () => {
+      expect(problems(pr({ files: ['README.md'], statusCheckRollup: [] }), fullJobs)).toEqual([
+        'no CI check ran on the head commit',
+        'CI "secrets" did not run on the head commit',
+      ]);
+      expect(
+        problems(pr({ files: ['README.md'], statusCheckRollup: [{ name: 'secrets', workflowName: 'CI', conclusion: 'FAILURE' }] }), fullJobs),
+      ).toEqual(['CI "secrets" is failure']);
+      expect(
+        problems(pr({ files: ['README.md'], statusCheckRollup: [{ name: 'secrets', workflowName: 'CI', conclusion: 'SKIPPED' }] }), fullJobs),
+      ).toEqual(['CI "secrets" is skipped']);
+    });
+
+    it('refuses a docs-only PR when a verify job ran and failed, or an unrelated check was skipped', () => {
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [...secretsGreen, { name: 'engine', workflowName: 'CI', conclusion: 'FAILURE' }],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "engine" is failure']);
+      expect(
+        problems(
+          pr({
+            files: ['README.md'],
+            statusCheckRollup: [...secretsGreen, { name: 'other', workflowName: 'Release', conclusion: 'SKIPPED' }],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "other" is skipped']);
+    });
+
+    it('requires every CI job when the PR touches code, SPEC.md, .github/, or has an unknown file list', () => {
+      for (const files of [['README.md', 'scripts/merge-gate.mjs'], ['SPEC.md'], ['.github/pull_request_template.md'], [], null, undefined]) {
+        expect(problems(pr({ files, statusCheckRollup: secretsGreen }), fullJobs)).toEqual([
+          'CI "typecheck lint build test" did not run on the head commit',
+          'CI "engine" did not run on the head commit',
+        ]);
+      }
+      expect(
+        problems(
+          pr({
+            files: ['SPEC.md'],
+            statusCheckRollup: [
+              ...secretsGreen,
+              { name: 'typecheck lint build test', workflowName: 'CI', conclusion: 'SKIPPED' },
+              { name: 'engine', workflowName: 'CI', conclusion: 'SKIPPED' },
+            ],
+          }),
+          fullJobs,
+        ),
+      ).toEqual(['CI "typecheck lint build test" is skipped', 'CI "engine" is skipped']);
+    });
+
+    it('falls back to full CI if main or merged workflow lacks a standalone secrets job', () => {
+      const legacy = { main: ['typecheck lint build test secrets', 'engine'], merged: ['secrets', 'typecheck lint build test', 'engine'] };
+      expect(problems(pr({ files: ['README.md'], statusCheckRollup: secretsGreen }), legacy)).toContain(
+        'CI "engine" did not run on the head commit',
+      );
+    });
+  });
+});
+
+describe('isDocsOnly', () => {
+  it.each([
+    [['SECURITY.md']],
+    [['README.md', 'docs/DEVELOPING.md', 'CONTRIBUTING.md']],
+    [['./docs/notes.md']],
+  ])('accepts pure Markdown lists outside .github/ and SPEC.md: %j', (files) => {
+    expect(isDocsOnly(files)).toBe(true);
+  });
+
+  it.each([
+    [[]],
+    [null],
+    [undefined],
+    [['']],
+    [['.md']],
+    [['docs/.md']],
+    [['SPEC.md']],
+    [['spec.md']],
+    [['docs/SPEC.md']],
+    [['docs/../SPEC.md']],
+    [['.github/pull_request_template.md']],
+    [['.GITHUB/README.md']],
+    [['docs/../.github/README.md']],
+    [['../README.md']],
+    [['/README.md']],
+    [['README.md', 'docs/readme/hero.png']],
+    [['README.md', 'scripts/merge-gate.mjs']],
+    [['README.mdx']],
+    [['README.MD']],
+  ])('refuses %j', (files) => {
+    expect(isDocsOnly(files)).toBe(false);
+  });
+});
+
+describe('extractPrFiles', () => {
+  it('keeps both paths on a rename so renaming code to Markdown cannot take the fast path', () => {
+    const files = extractPrFiles([{ filename: 'docs/moved.md', previous_filename: 'scripts/merge-gate.mjs' }], 1);
+    expect(files).toEqual(['docs/moved.md', 'scripts/merge-gate.mjs']);
+    expect(isDocsOnly(files)).toBe(false);
+  });
+
+  it('returns null when the paginated file count does not match changedFiles', () => {
+    expect(extractPrFiles([{ filename: 'README.md' }], 2)).toBeNull();
+    expect(extractPrFiles([{ filename: 'README.md' }], undefined)).toBeNull();
+  });
+
+  it('returns all filenames when counts match', () => {
+    const files = extractPrFiles([{ filename: 'SECURITY.md' }, { filename: 'docs/DEVELOPING.md' }], 2);
+    expect(files).toEqual(['SECURITY.md', 'docs/DEVELOPING.md']);
+    expect(isDocsOnly(files)).toBe(true);
   });
 });
 
