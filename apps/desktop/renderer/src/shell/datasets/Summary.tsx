@@ -187,7 +187,7 @@ function StatsTable({ columns, unit, format }: { columns: ColumnSummary[]; unit:
     ];
   };
   return (
-    <Table>
+    <Table className="su-stat-table">
       <thead>
         <tr>
           <Th>Column</Th>
