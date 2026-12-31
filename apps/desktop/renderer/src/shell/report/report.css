@@ -98,6 +98,7 @@
   gap: var(--space-1);
 }
 .rep-run h4 {
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   font-weight: 600;
 }
