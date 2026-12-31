@@ -82,7 +82,7 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
   expect(await invoke('project:save', { projectId: 'e2e', as: false, analysis: { python: 'import statsmodels\n', helper: '', stata: '' }, versions })).toEqual({ path: file, projectId: 'e2e' });
   const files = unzipSync(await readFile(file));
   expect(files[`data/${hash}/synthetic.csv`]).toEqual(csv);
-  expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
+  expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.2.0', ...versions });
   expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
   await invoke('project:close', { projectId: 'e2e', file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
@@ -116,7 +116,7 @@ test('quitting closes the open project: its file gets the session’s log and th
   await ceteris.close();
   const files = unzipSync(await readFile(file));
   expect(decode(files['log.jsonl']).trimEnd().split('\n').map((line) => JSON.parse(line) as unknown).at(-1)).toEqual(look);
-  expect(JSON.parse(decode(files['versions.json']))).toMatchObject({ app: '0.1.0', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' });
+  expect(JSON.parse(decode(files['versions.json']))).toMatchObject({ app: '0.2.0', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' });
 
   await launch();
   expect(await invoke('project:recoverable')).toEqual([]);

@@ -52,35 +52,35 @@ const about = async (on: Page) => {
 };
 
 test('a newer release shows the notice, its link asks main to open the release page, and once dismissed it stays dismissed', async () => {
-  answer = release('v0.2.0');
+  answer = release('v0.3.0');
   const first = await start('newer');
   await first.ceteris.evaluate(({ shell }) => {
     const opened: string[] = [];
     (globalThis as MainGlobal).opened = opened;
     Object.assign(shell, { openExternal: (url: string) => { opened.push(url); return Promise.resolve(); } });
   });
-  await expect(notice(first.page)).toHaveText(/Ceteris 0\.2\.0 is available/, { timeout: 30_000 });
+  await expect(notice(first.page)).toHaveText(/Ceteris 0\.3\.0 is available/, { timeout: 30_000 });
   await notice(first.page).getByRole('button', { name: 'See what’s new' }).click();
-  await expect.poll(() => first.ceteris.evaluate(() => (globalThis as MainGlobal).opened)).toEqual([page('v0.2.0')]);
+  await expect.poll(() => first.ceteris.evaluate(() => (globalThis as MainGlobal).opened)).toEqual([page('v0.3.0')]);
   await notice(first.page).getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice(first.page)).toHaveCount(0);
   // The notice goes before the dismissal is on disk, and closing the app in between would lose it.
-  await expect.poll(() => invoke(first.page, 'settings:get')).toMatchObject({ updateDismissed: '0.2.0' });
+  await expect.poll(() => invoke(first.page, 'settings:get')).toMatchObject({ updateDismissed: '0.3.0' });
   await first.ceteris.close();
 
   const again = await start('newer');
-  expect(await again.answered()).toEqual({ version: '0.2.0', url: page('v0.2.0') });
+  expect(await again.answered()).toEqual({ version: '0.3.0', url: page('v0.3.0') });
   // About shows the same answer the shell holds, so by then the shell has rendered it too.
   await about(again.page);
-  await expect(again.page.getByText('Ceteris 0.2.0 is available')).toBeVisible();
+  await expect(again.page.getByText('Ceteris 0.3.0 is available')).toBeVisible();
   await expect(notice(again.page)).toHaveCount(0);
   await again.ceteris.close();
 });
 
 for (const [name, body, url] of [
-  ['the same version', release('v0.1.0'), undefined],
-  ['a prerelease', release('v0.2.0', { prerelease: true }), undefined],
-  ['an offline feed', release('v0.2.0'), 'http://127.0.0.1:9/repos/owenbonc/ceteris/releases/latest'],
+  ['the same version', release('v0.2.0'), undefined],
+  ['a prerelease', release('v0.3.0', { prerelease: true }), undefined],
+  ['an offline feed', release('v0.3.0'), 'http://127.0.0.1:9/repos/owenbonc/ceteris/releases/latest'],
 ] as const) {
   test(`${name} shows nothing, in the shell or in About`, async () => {
     answer = body;
