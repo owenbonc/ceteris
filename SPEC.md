@@ -885,6 +885,7 @@ Every slice:
 6. For each likely missing code the health check lists, the agent says whether it more likely means "not recorded" or is a real category (for example "None" in an education column meaning no schooling), from the column's name and description and the value's share of rows, with its reason and within rule 1's summary. The user decides; only a Mark as missing block the user adds changes the data.
 7. Users without a key get "Open in Claude", which copies a ready prompt (question, variables, summary statistics) to the clipboard.
 8. No agent action changes the model or shows a number rule 5 hides. Adding a suggested variable is always the user's click.
+9. Carried from Phase 2, no agent needed (Owen, December 31): the warning that an outcome selects the sample on y follows the recipe all the way down. The Estimand page and the builder give it today only when the outcome is itself a log that leaves out the rows of zero or less (5.4, 5.5). They also give it when the outcome is built from such a log, however indirectly, as a rescaled log or an interaction with one is, naming that log and the column whose rows it leaves out. A test builds the outcome both ways, directly and through a rescale, and sees the warning in both places.
 
 ### Phase 4: dataset agent
 
