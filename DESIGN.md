@@ -265,7 +265,7 @@ Under the composer, at its left, a quiet 32px pill (folder icon, the group's nam
 `Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open. 2SLS's first stage and reduced form are panels whose whole header is that button's target, with the F in the title so it reads while closed.
 
 ### Empty states and how-to hints
-- **Empty state** (`EmptyState`): centred in the empty place, 32px by 24px padding: an optional 24px soft plum icon, a line at 600 saying what goes here, a small soft plum sentence if needed, and the one action that fills it.
+- **Empty state** (`EmptyState`): centred in the empty place, both ways and with no card of its own when it is all a step has, 32px by 24px padding: an optional 24px soft plum icon, a line at 600 saying what goes here, a small soft plum sentence if needed, and the one action that fills it.
 - **How-to hint** (`Hint`, `useHintDone`): a small soft plum line ("Drag a variable in") where something is empty, shown until the user first does its action, in either explanation setting; the step calls `done()` when the action happens, and Settings › Show tips again brings every hint back. Screen readers skip the hint, because the control's own accessible name carries the instruction.
 
 ### Dragging a project into a group
