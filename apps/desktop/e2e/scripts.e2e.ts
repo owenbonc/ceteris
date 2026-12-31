@@ -152,21 +152,42 @@ type Rerun = { result: { mde: { value: number }; coefs: (Size & { term: string }
 /** runs: the one the numbers are of, or in a block of runs that differ only in SE type (5.10) every one they can be of. */
 type Printed = { runs: string[]; cells: string[]; percents?: string[]; tests: string[] };
 
+const ESTIMATORS = { ols: 'OLS', fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
+/** Every model as the report names it: by its heading, and by its SE type among those that share one (5.10). */
+const NAMED = ESTIMANDS.map(([thread, focus, dataset, models]) => ({
+  focus,
+  models: models.map(({ spec }: Model, i) => ({
+    id: `${thread}${String(i + 1)}`,
+    heading: [
+      `${spec.outcome} on ${spec.regressors.join(', ')}`,
+      ...(spec.estimator.kind === '2sls' ? [`instruments: ${spec.estimator.instruments.join(', ')}`] : []),
+      `${spec.estimator.kind === 'ols' && dataset === 'wagepan' ? 'pooled ' : ''}${ESTIMATORS[spec.estimator.kind]}${'unit' in spec.estimator ? ` by ${spec.estimator.unit}` : ''}`,
+    ].join(' · '),
+    se: spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se,
+  })),
+}));
+
 /** What the exported report prints of each run with every digit: its cells of numbers and its tests' questions. Of the interpretation readings (5.5) the scripts give only the variable of interest's exact percentage change (5.10). */
 const printedIn = (html: string) =>
   app.page.evaluate<Printed[]>(`((html) => {
     const report = new DOMParser().parseFromString(html, 'text/html').querySelector('main.full');
     return [...report.querySelectorAll('.rep-estimand')].flatMap((estimand, i) => {
-      const [thread, focus] = ${JSON.stringify(ESTIMANDS)}[i];
-      const runIn = (text) => { const n = /Run (\\d+)/.exec(text); return n && thread + n[1]; };
+      const { focus, models } = ${JSON.stringify(NAMED)}[i];
+      const locked = models[0];
+      const headedBy = (heading) => models.filter((model) => model.heading === heading);
+      // A column or row beside a run's own SE type is that run's (rule 10).
+      const underSe = (same, text) => same.find(({ se }) => (text.split('beside ')[1] ?? text).includes(se))?.id;
       const cells = (root) => [...root.querySelectorAll('td.num, dd')].filter((cell) => !cell.closest('.readings')).map((cell) => cell.textContent);
       const own = new RegExp('\\\\b' + focus + '\\\\b.*: exact % change');
       const percents = (root) => [...root.querySelectorAll('.readings tbody tr')].filter((row) => own.test(row.textContent)).flatMap((row) => [...row.querySelectorAll('td.num')].map((cell) => cell.textContent));
       const tests = (root) => [...root.querySelectorAll('.tl-item > b')].map((b) => b.textContent);
       const sections = [...estimand.querySelectorAll('.rep-sec')];
       const headed = (start) => sections.filter((s) => s.querySelector('h3').textContent.startsWith(start));
-      // A block's first table has a column per SE type, headed by its run, beside the numbers all of them share; its other tables have a run to a row or to a table.
+      // A block's first table has a column per SE type beside the numbers all of its runs share; its other tables have an SE type to a row or to a table.
       const inBlock = (block) => {
+        const title = block.querySelector('h4').textContent;
+        const same = headedBy(title.startsWith('The reported model’s equation') ? locked.heading : title);
+        const runIn = (text) => underSe(same, text);
         const [first, ...more] = block.querySelectorAll('.rep-copied table');
         const own = [...first.querySelectorAll('thead th')].slice(2).map((th) => runIn(th.textContent));
         const every = [...new Set(own)];
@@ -177,11 +198,15 @@ const printedIn = (html: string) =>
           { runs: every, cells: [...block.querySelectorAll('.res-fit td.num, .tl td.num')].map((cell) => cell.textContent), tests: tests(block) },
         ];
       };
-      const locked = runIn(headed('Reported model')[0].querySelector('b').textContent);
+      const reported = headed('Reported model')[0].textContent;
+      if (!reported.includes(locked.heading) || !reported.includes('SE type: ' + locked.se)) throw new Error('Another model is reported: ' + reported);
+      // The locked model, then its rows as they were added.
+      const rows = [...headed('Robustness')[0].querySelectorAll('tbody tr')];
+      if (rows.length !== models.length || rows.some((row, at) => !row.querySelector('td').textContent.includes(models[at].se))) throw new Error('Robustness has other rows.');
       return [
-        ...['Result', 'First stage', 'Reduced form'].flatMap(headed).map((s) => ({ runs: [locked], cells: [...cells(s), s.querySelector('h3').textContent], percents: percents(s), tests: tests(s) })),
-        ...[...headed('Robustness')[0].querySelectorAll('tbody tr')].map((row) => ({ runs: [runIn(row.querySelector('th').textContent) ?? locked], cells: cells(row), tests: [] })),
-        ...[...estimand.querySelectorAll('.rep-run')].flatMap((s) => (s.matches('.rep-block') ? inBlock(s) : [{ runs: [runIn(s.querySelector('h4').textContent)], cells: cells(s), tests: tests(s) }])),
+        ...['Result', 'First stage', 'Reduced form'].flatMap(headed).map((s) => ({ runs: [locked.id], cells: [...cells(s), s.querySelector('h3').textContent], percents: percents(s), tests: tests(s) })),
+        ...rows.map((row, at) => ({ runs: [models[at].id], cells: cells(row), tests: [] })),
+        ...[...estimand.querySelectorAll('.rep-run')].flatMap((s) => (s.matches('.rep-block') ? inBlock(s) : [{ runs: headedBy(s.querySelector('h4').textContent).map(({ id }) => id), cells: cells(s), tests: tests(s) }])),
       ];
     });
   })(${JSON.stringify(html)})`);

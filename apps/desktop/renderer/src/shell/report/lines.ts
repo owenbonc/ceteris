@@ -1,17 +1,39 @@
 // The report's lines in words (5.10): the log-derived label and marking, tests, Clean blocks and each run's part.
-import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
-import { lastLock, type EstimandMarking, type ModelLabel } from '@ceteris/project';
-import { dateAndTime, formatPercent } from '../../ui/format';
+import type { CleanBlock, Estimand, Project, Run, TestRequest, Thread } from '@ceteris/contracts';
+import { estimatorName, lastLock, runName, unitOf, type EstimandMarking, type ModelLabel } from '@ceteris/project';
+import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { numberStyle } from '../datasets/logic';
-import { questionOf } from '../../workflows/regression/shared';
+import { equationLine, questionOf } from '../../workflows/regression/shared';
 
 const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera', hausman: 'Hausman', overid: 'Overidentification', endogeneity: 'Endogeneity' };
 
-/** A test as the report's list of models names it; run: a run's number by its id, for a nested test's other run. */
-export function testName(test: TestRequest, run: (runId: string) => number): string {
+/** A model as a reader who has never seen the app knows it: its equation, estimator, unit and how many rows it leaves out. */
+export function modelLine({ spec, panel }: Pick<Run, 'spec' | 'panel'>): string {
+  const [unit, left] = [unitOf(spec), spec.excludeRows?.length ?? 0];
+  return `${equationLine(spec)} · ${estimatorName(spec.estimator.kind, panel !== null)}${unit === null ? '' : ` by ${unit}`}${left > 0 ? `, ${formatCount(left)} ${left === 1 ? 'row' : 'rows'} left out` : ''}`;
+}
+
+/** Each model's heading, by its run's id: what it is, then what changed in it where another model reads the same. */
+export function headingsOf(project: Project, runs: Run[]): Map<string, string> {
+  const headings = new Map(runs.map((run) => [run.id, modelLine(run)]));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const line of headings.values()) {
+    if (seen.has(line)) repeated.add(line);
+    seen.add(line);
+  }
+  for (const run of runs) {
+    const line = headings.get(run.id);
+    if (run.parentId && line && repeated.has(line)) headings.set(run.id, `${line} · ${runName(project, run)}`);
+  }
+  return headings;
+}
+
+/** A test as the report's list of models names it. */
+export function testName(test: TestRequest): string {
   if (test.kind in DIAGNOSTIC_NAMES) return DIAGNOSTIC_NAMES[test.kind as keyof typeof DIAGNOSTIC_NAMES];
   if (test.kind === 'joint') return `joint: ${test.terms.join(', ')}`;
-  if (test.kind === 'nested') return `difference from Run ${String(run(test.against.runId))}`;
+  if (test.kind === 'nested') return `difference from ${equationLine(test.against.spec)}`;
   return questionOf(test);
 }
 
@@ -49,18 +71,18 @@ export function blockLine(block: CleanBlock): string {
 
 /**
  * A run's part in the estimand: the reported model, whose table prints once under the result, a model locked and then
- * changed, a robustness row of the reported model or of another locked one (5.8). number: a run's number by its id.
+ * changed, a robustness row of the reported model or of another locked one (5.8).
  */
 export function roleOf(
   runId: string,
   thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>,
-  number: (runId: string) => number,
+  model: (runId: string) => string,
 ): string {
   const lockedAt = lastLock(thread, runId)?.at;
   const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
     thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${dateAndTime(lockedAt)}, then changed`,
-    ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of Run ${String(number(lockedId))}`)),
+    ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of ${model(lockedId)}`)),
   ]
     .filter(Boolean)
     .join('. ');

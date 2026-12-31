@@ -40,7 +40,7 @@ function drawn(draw: (precision: Precision) => ReactElement, precision: Precisio
   flushSync(() => {
     root.render(<TipProvider>{draw(precision)}</TipProvider>);
   });
-  for (const control of host.querySelectorAll('button, [hidden]')) control.remove();
+  for (const control of host.querySelectorAll('button, [hidden], [role=radiogroup]')) control.remove();
   for (const table of host.querySelectorAll('table')) {
     headed(table);
     table.classList.add(manyNumbers(table) && (precision === 'exact' || tooLong(table)) ? 'stacked' : 'narrow');
