@@ -13,13 +13,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # verify.sh scans every commit
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { appendFileSync } from "node:fs";
+            import { isDocsOnly } from "./scripts/merge-gate.mjs";
+            let docsOnly = false;
+            if (process.env.EVENT_NAME === "pull_request") {
+              const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], { encoding: "utf8" });
+              docsOnly = isDocsOnly(out.split("\0").filter(Boolean));
+            }
+            appendFileSync(process.env.GITHUB_OUTPUT, `docs_only=${docsOnly}\n`);
+          '
+      - run: scripts/verify.sh secrets
+
   # Each job runs some parts of verify.sh; scripts/verify.test.mjs fails unless together they run them all.
   verify:
+    needs: secrets
+    if: needs.secrets.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
         parts:
-          - typecheck lint build test secrets
+          - typecheck lint build test
           - engine
           - engine:regression
           - engine:wald
@@ -34,8 +65,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # verify.sh scans every commit
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
