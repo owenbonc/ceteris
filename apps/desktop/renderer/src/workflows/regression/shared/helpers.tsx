@@ -149,7 +149,7 @@ export function Helpers({ helpers, seType, binary, gap, level, precision = 'disp
           view.form === 'log-level'
             ? `${lead}: % change in the outcome`
             : view.form === 'log-log'
-              ? `Elasticity of the outcome to ${request.term}`
+              ? `Elasticity of the outcome to ${level(request.term)}`
               : `1% more ${level(request.term)}: change in the outcome`,
         ),
         x: view.effect,
