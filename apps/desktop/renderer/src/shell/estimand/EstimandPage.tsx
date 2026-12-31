@@ -101,8 +101,6 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;
-  // The dataset's furthest step, which a dataset still short of Summary has too.
-  const before = dataset && project.reached[dataset.meta.hash]?.at(-1);
 
   const pickDataset = async (hash: string) => {
     const next = project.datasets.find((d) => d.meta.hash === hash);
@@ -341,45 +339,40 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
           )}
         </Margin>
       </div>
-      <DecisionBar
-        back={
-          <>
-            {before && (
-              <Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: dataset.meta.hash, step: before }); }}>
-                Back
-              </Button>
-            )}
-            {fixed && (
-              <Button variant="quiet" icon="plus" onClick={() => { attempt(actions.newEstimand(estimand.text, thread.dataset)); }}>
+      {(fixed || done) && (
+        <DecisionBar
+          back={
+            fixed && (
+              <Button icon="plus" onClick={() => { attempt(actions.newEstimand(estimand.text, thread.dataset)); }}>
                 Change in a new estimand
               </Button>
-            )}
-          </>
-        }
-      >
-        {done && (
-          <Button
-            variant="primary"
-            trailingIcon="arrowr"
-            onClick={() => {
-              attempt(
-                (async () => {
-                  await saveTyped();
-                  // Text typed while that was being saved stays in its field.
-                  if (!typed.current) {
-                    clearQuestion();
-                    clearUnit();
-                    clearWhy();
-                  }
-                  await actions.reach({ screen: 'estimand', threadId: thread.id, step: 'model' });
-                })(),
-              );
-            }}
-          >
-            Next: Model
-          </Button>
-        )}
-      </DecisionBar>
+            )
+          }
+        >
+          {done && (
+            <Button
+              variant="primary"
+              trailingIcon="arrowr"
+              onClick={() => {
+                attempt(
+                  (async () => {
+                    await saveTyped();
+                    // Text typed while that was being saved stays in its field.
+                    if (!typed.current) {
+                      clearQuestion();
+                      clearUnit();
+                      clearWhy();
+                    }
+                    await actions.reach({ screen: 'estimand', threadId: thread.id, step: 'model' });
+                  })(),
+                );
+              }}
+            >
+              Next: Model
+            </Button>
+          )}
+        </DecisionBar>
+      )}
       {building && dataset && (
         <TermBuilder
           dataset={dataset.meta.hash}

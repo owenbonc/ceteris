@@ -100,6 +100,8 @@ describe('the Estimand page', () => {
     const user = userEvent.setup();
     render(<EstimandPage threadId="t1" />);
     expect(next()).toBeNull();
+    // With nothing to decide yet there is no bar, never an empty one.
+    expect(screen.queryByRole('contentinfo')).toBeNull();
     await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
     await user.click(screen.getByRole('radio', { name: 'Positive' }));
     expect(next()).toBeNull();
@@ -149,24 +151,6 @@ describe('the Estimand page', () => {
     store.seed(project, log);
     render(<EstimandPage threadId="t1" />);
     expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(at(4), now)}`)).toBeTruthy();
-  });
-
-  test.each([
-    ['its dataset’s Summary', ['data', 'clean', 'summary'] as const, 'summary'],
-    ['Data, when that is as far as the dataset got', ['data'] as const, 'data'],
-  ])('every estimand has Back, one asked later on the same dataset too, to %s', async (_, reached, step) => {
-    const { project, log } = story((apply, current) => {
-      for (const threadId of ['t1', 't2']) apply(newEstimand(current(), { threadId, text: question, dataset: hash, now: at(2) }));
-    });
-    store.seed({ ...project, reached: { [hash]: [...reached] } }, log);
-    const user = userEvent.setup();
-    for (const threadId of ['t1', 't2']) {
-      render(<EstimandPage threadId={threadId} />);
-      await user.click(screen.getByRole('button', { name: 'Back' }));
-      expect(store.actions.navigate).toHaveBeenLastCalledWith({ screen: 'dataset', dataset: hash, step });
-      cleanup();
-    }
-    expect(store.actions.navigate).toHaveBeenCalledTimes(2);
   });
 
   test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {

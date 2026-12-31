@@ -148,7 +148,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
         />
         )}
       </StepBody>
-      <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); }}>Back</Button>}>
+      <DecisionBar>
         <Button variant="primary" trailingIcon="arrowr" onClick={() => { attempt(actions.reach({ screen: 'dataset', dataset: hash, step: 'summary' })); }}>
           Next: Summary
         </Button>

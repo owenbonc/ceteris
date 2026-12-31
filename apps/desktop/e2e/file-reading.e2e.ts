@@ -37,7 +37,6 @@ const fileMenu = (label: string) =>
   }, label);
 const row = () => page.getByLabel('First data row');
 const notes = () => page.getByRole('list', { name: 'How the file was read' });
-const next = (label: string) => page.getByRole('button', { name: label, exact: true }).click();
 
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-file-reading-'));
@@ -109,7 +108,7 @@ test('Read as number refuses what doesn’t fit the way it is told, and reads th
     else expect(right.y).toBe(left.y);
   }
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
-  await next('Back');
+  await page.locator('.steps').getByRole('button', { name: 'Data', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Type of pay', exact: true })).toHaveText(/numeric/);
   await expect(page.getByText('· can’t change now, since Clean has a step')).toBeVisible();
   await expect(notes()).toContainText('share looks like numbers but holds text');

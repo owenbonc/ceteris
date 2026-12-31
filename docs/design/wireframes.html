@@ -1271,16 +1271,16 @@ function bar(F,step){
   const precision=`<div class="ctx" data-x="Minimum detectable effect"><span class="tn">Minimum detectable effect <b>${N(2.8*E0[2])}</b> · ${N(pct(2.8*E0[2]))}% of wage per year · SE of educ <b>${N(E0[2])}</b> (HC1) ${infoB('What the minimum detectable effect is, and why it shows before the lock','mde')}</span>${xbtn('s')}</div>`;
   switch(step){
     case 'data': return ctx('')+next('clean','Next: Clean');
-    case 'clean': return ctx('')+back('data','Back')+next('describe','Next: Summary');
-    case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Estimand');
-    // Next is offered once the page is complete
-    case 'question': {const b=back('describe','Back'),go=has('qask')?'model-shown':has('qvoi')?'':has('qx')?'estimand-created':'model-first';
-      return b+(has('qask')?`<button class="btn" style="border-color:transparent">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+(go&&next(go,'Next: Model'))}
+    case 'clean': return ctx('')+next('describe','Next: Summary');
+    case 'describe': return ctx('')+next('question','Next: Estimand');
+    // Next is offered once the page is complete, and a bar with nothing in it isn't shown
+    case 'question': {const go=has('qask')?'model-shown':has('qvoi')?'':has('qx')?'estimand-created':'model-first';
+      return go&&(has('qask')?`<button class="btn">${ic('plus')}Change in a new estimand</button>`:'')+ctx('')+next(go,'Next: Model')}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
-    case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+back('model-shown','Back to Model')+next('robustness','Next: Robustness');
-    case 'robustness': return locked+back('result','Back')+next('report-prespecified','Next: Report');
-    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+back('robustness','Back')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri" data-go="report-export" aria-haspopup="dialog" title="Export this estimand's report. The file has a Full precision switch">${ic('down')}Export HTML</button>`;
+    case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+next('robustness','Next: Robustness');
+    case 'robustness': return locked+next('report-prespecified','Next: Report');
+    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri" data-go="report-export" aria-haspopup="dialog" title="Export this estimand's report. The file has a Full precision switch">${ic('down')}Export HTML</button>`;
   }
   return '';
 }

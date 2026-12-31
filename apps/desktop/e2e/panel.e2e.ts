@@ -219,7 +219,7 @@ test('the locked result reads for the same nr over time, and the fit has its gro
 });
 
 test('random effects from the results estimates at once, and its rejection reads violated', async () => {
-  await press('Back to Model');
+  await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
   await expect(page.locator('.res-table').first()).toBeVisible({ timeout: 60_000 });
   await chooseEstimator('Random effects');
   await expect(page.getByRole('button', { name: /^Estimator: random effects/ })).toBeVisible({ timeout: 60_000 });

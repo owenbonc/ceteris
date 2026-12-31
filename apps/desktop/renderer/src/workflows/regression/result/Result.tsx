@@ -372,17 +372,6 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       </div>
       <LockedBar thread={thread}>
         <Button
-          onClick={() => {
-            actions.navigate({
-              screen: 'estimand',
-              threadId: thread.id,
-              step: 'model',
-            });
-          }}
-        >
-          Back to Model
-        </Button>
-        <Button
           variant="primary"
           trailingIcon="arrowr"
           onClick={() => {
