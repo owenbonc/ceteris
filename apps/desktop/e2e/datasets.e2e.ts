@@ -150,6 +150,16 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
     return i > 0 && cell.textContent && Math.abs(end(cell) - end(head.cells[i])) > 0.5 ? [cell.textContent + ' under ' + head.cells[i].textContent] : [];
   }))`);
   expect(ragged).toEqual([]);
+  await stats.getByRole('button', { name: /^Expand/ }).click();
+  const expanded = page.getByRole('dialog', { name: 'Summary statistics' });
+  const body = expanded.locator('.xcard-body');
+  const corner = body.locator('thead th').first();
+  await expect(corner).toBeVisible();
+  await expect(body).toHaveCSS('padding-left', '18px');
+  await expect(corner).toHaveCSS('position', 'sticky');
+  await expect(body.locator('tbody td').first()).toHaveCSS('position', 'sticky');
+  await page.keyboard.press('Escape');
+  await expect(expanded).toBeHidden();
   await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
   await columns.click();
   await page.getByRole('menuitemcheckbox', { name: 'wage', exact: true }).click();

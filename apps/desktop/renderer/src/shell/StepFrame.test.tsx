@@ -59,21 +59,15 @@ test('a dataset’s step names the step first, in the heading, then its place', 
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Summary');
 });
 
-test.each(['model', 'check', 'result', 'robustness', 'report'] as const)('an estimand’s %s step names the step, then the question, with no stage word', (step) => {
+test.each(['estimand', 'model', 'check', 'result', 'robustness', 'report'] as const)('an estimand’s %s step names the step, then the question, with no stage word', (step) => {
   const bar = show({ screen: 'estimand', threadId: 't1', step });
   expect(words(bar)).toEqual([screen.getByRole('heading', { level: 1 }).textContent, 'Does education raise wages?']);
   expect(bar.textContent).not.toMatch(/Specify|Conclude|Estimands|·/);
 });
 
-test('the Estimand page’s bar shows the question alone, with no bold title', () => {
-  const bar = show({ screen: 'estimand', threadId: 't1', step: 'estimand' });
-  expect(words(bar)).toEqual(['Does education raise wages?']);
-  expect(screen.queryByRole('heading')).toBeNull();
-});
-
 test('an estimand whose question isn’t written yet shows no place', () => {
   const bar = show({ screen: 'estimand', threadId: 't1', step: 'estimand' }, '');
-  expect(words(bar)).toEqual([]);
+  expect(words(bar)).toEqual(['Estimand']);
 });
 
 test('a long question keeps its full text for screen readers and may shrink, while the step’s name never does', () => {

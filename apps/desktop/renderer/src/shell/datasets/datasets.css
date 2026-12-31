@@ -377,6 +377,24 @@
 .su-stats {
   grid-area: sum;
 }
+.xcard-body:has(> .su-stat-table) {
+  padding-inline: 18px;
+}
+.su-stat-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.su-stat-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.su-stat-table thead th:first-child {
+  z-index: 2;
+}
 .su-dist {
   grid-area: hist;
 }
@@ -707,8 +725,10 @@ th > .su-name {
   column-gap: var(--space-1);
   max-width: 100%;
 }
+.cl-editor .card-title:has(.cl-title),
 .cl-title {
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
 }
 .cl-open {
   border: 0;

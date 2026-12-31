@@ -127,12 +127,12 @@ export type EstimandEntry = {
   dataset: string | null;
   /** The compass and its words, for an estimand set after another's look or on overlapping data (5.4). */
   exploratory: string | null;
-  /** While its page is being written: a skeleton row (4.1). */
+  /** A placeholder until the question is saved (4.1). */
   writing: boolean;
   /** The steps under its row, which start at its page, Estimand. */
   steps: EstimandStep[];
   here: boolean;
-  /** Whether Remove is offered, and whether it asks first (5.4); null once anything was done under it. */
+  /** Whether Delete is offered, and whether it asks first (5.4); null once anything was done under it. */
   remove: 'asks' | 'now' | null;
 };
 export type ProjectTree = { datasets: DatasetEntry[]; estimands: EstimandEntry[]; inEstimands: boolean };
@@ -142,7 +142,6 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
     const found = hash === null ? undefined : project.datasets.find((d) => d.meta.hash === hash);
     return found ? datasetLabel(found.meta) : null;
   };
-  const first = log.find((e) => e.type === 'estimandCreated');
   const questionText = (threadId: string) => project.threads.find((t) => t.id === threadId)?.estimand.text ?? 'another estimand';
   return {
     datasets: project.datasets.map(({ meta }) => ({
@@ -153,8 +152,6 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
     })),
     estimands: project.threads.map((thread) => {
       const marking = estimandMarking(log, thread.id);
-      // The question-first track moves on from the first estimand's page by loading its data (4.1).
-      const movedOn = thread.reached.includes('model') || (project.track === 'question-first' && first?.threadId === thread.id && thread.dataset !== null);
       return {
         id: thread.id,
         question: thread.estimand.text,
@@ -165,7 +162,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
             : 'after' in marking
               ? `Exploratory: set after seeing the result of “${questionText(marking.after)}”`
               : `Exploratory: copied from “${questionText(marking.overlap.from)}” and asked on data that shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data it came from`,
-        writing: !movedOn,
+        writing: !thread.estimand.text,
         steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,
         remove: !removable(log, thread.id) ? null : written(thread) ? 'asks' : 'now',
