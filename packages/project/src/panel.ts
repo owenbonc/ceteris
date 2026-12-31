@@ -1,5 +1,6 @@
 // A dataset declared as a panel (P2.2): its columns as named now, and the model a draft on it makes.
 import { ESTIMATORS, type Dataset, type Estimator, type ModelSpec, type Panel, type Project, type Run, type SeType, type TestRequest } from '@ceteris/contracts';
+import { retypedReason, type RetypedRole } from './estimands';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, loadedColumn, specNow } from './variables';
 
@@ -20,10 +21,13 @@ export type ModelDraft = { outcome: string; regressors: string[]; excludeRows?: 
  * classical, HC1 or clustered ones. repeated-periods: this many rows repeat a unit and period, which neither panel estimator
  * can estimate with.
  */
-export type DraftRefusal = { refused: 'no-estimator' | 'no-panel' | 'other-unit' | 'se-type' | 'iv-se-type' } | { refused: 'repeated-periods'; rows: number };
+export type DraftRefusal =
+  | { refused: 'no-estimator' | 'no-panel' | 'other-unit' | 'se-type' | 'iv-se-type' }
+  | { refused: 'repeated-periods'; rows: number }
+  | { refused: 'not-number'; variables: RetypedRole[] };
 export type DraftSpec = { spec: ModelSpec } | DraftRefusal;
 
-const REFUSED: Record<Exclude<DraftRefusal['refused'], 'repeated-periods'>, string> = {
+const REFUSED: Record<Exclude<DraftRefusal['refused'], 'repeated-periods' | 'not-number'>, string> = {
   'no-estimator': 'Choose an estimator for this model first.',
   'no-panel': 'Fixed and random effects need a dataset declared as a panel, and this one isn’t.',
   'other-unit': 'A robustness row’s fixed or random effects are by the unit of the locked model’s own panel.',
@@ -38,7 +42,9 @@ export class DraftRefusedError extends Error {
     super(
       refusal.refused === 'repeated-periods'
         ? `${refusal.rows.toLocaleString('en-US')} rows repeat a unit and period, so fixed and random effects can’t be estimated. Fix them in Clean, or use pooled OLS.`
-        : REFUSED[refusal.refused],
+        : refusal.refused === 'not-number'
+          ? (retypedReason(refusal.variables) ?? 'The outcome or variable of interest is no longer a number. Change its type back on Data.')
+          : REFUSED[refusal.refused],
     );
   }
 }

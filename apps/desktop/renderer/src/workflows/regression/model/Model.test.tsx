@@ -6286,4 +6286,55 @@ describe('instruments (P2.3)', () => {
     expect(heard.map((words) => words?.trim())).toEqual(Array(2).fill('exper can’t be an instrument. It is already in the equation.'));
     expect(heard[1]).not.toBe(heard[0]);
   });
+
+  test.each<[string, string[], string, string]>([
+    ['outcome', ['wage'], 'The outcome is no longer a number. Change its type back on Data.', 'It has no Retry, since the outcome is no longer a number.'],
+    ['variable of interest', ['educ'], 'The variable of interest is no longer a number. Change its type back on Data.', 'It has no Retry, since the variable of interest is no longer a number.'],
+    ['outcome and variable of interest', ['wage', 'educ'], 'The outcome and variable of interest are no longer numbers. Change their types back on Data.', 'It has no Retry, since the outcome and variable of interest are no longer numbers.'],
+  ])('after the first estimate, making the %s categorical dims Estimate, the estimator and SE chips, and drops Retry while keeping the existing run (5.4)', async (_, retyped, off, retryWhy) => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.editEstimand(threadId, { outcome: { column: 'wage' } });
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    await store.actions.estimate(threadId, draftOf({ outcome: 'wage', regressors: ['educ'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }));
+    show(threadId);
+    await onScreen('Run 1:');
+
+    for (const column of retyped) await act(() => store.actions.setColumnType(hash, column, { kind: 'categorical' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: /^Standard error type:/ }).getAttribute('aria-description')).toBe(off); });
+    const se = screen.getByRole('button', { name: /^Standard error type:/ });
+    const est = screen.getByRole('button', { name: /^Estimator:/ });
+    await expectOff(se, off);
+    await expectOff(est, off);
+    // Existing run and Next: Check stay open.
+    expect(screen.getByRole('button', { name: 'Next: Check' }).getAttribute('aria-disabled')).not.toBe('true');
+
+    const callsBefore = asked.filter((a) => a.type === 'estimate').length;
+    await userEvent.click(se);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await userEvent.click(est);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    // Changing the equation shows Estimate dimmed with the reason; pressing it does nothing.
+    await add('exper');
+    const estimate = screen.getByRole('button', { name: 'Estimate' });
+    await expectOff(estimate, off);
+    await userEvent.click(estimate);
+    expect(asked.filter((a) => a.type === 'estimate')).toHaveLength(callsBefore);
+
+    // Changing the types back reopens Estimate and the chips.
+    for (const column of retyped) await act(() => store.actions.setColumnType(hash, column, { kind: 'numeric' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-description')).toBeNull(); });
+    expect(screen.getByRole('button', { name: /^Standard error type:/ }).getAttribute('aria-description')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Estimator:/ }).getAttribute('aria-description')).toBeNull();
+
+    // An unanswered estimate loses Retry once the column stops being a number.
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    for (const column of retyped) await act(() => store.actions.setColumnType(hash, column, { kind: 'categorical' }));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(new RegExp(`${retryWhy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
+  });
 });

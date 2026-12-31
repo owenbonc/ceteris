@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, record, run, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pageNeeds, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setColumnType, setReleased, threadOf, written } from './index';
+import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pageNeeds, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, retypedReason, retypedVariables, setCard, setColumnType, setReleased, threadOf, written } from './index';
 
 describe('estimands', () => {
   const page: Estimand = {
@@ -63,6 +63,17 @@ describe('estimands', () => {
     story.apply(record(story, run('A', ['educ'])));
     expect(needs(retype(story.project, 'lwage', 'categorical'))).toEqual([]);
     expect(steps(retype(story.project, 'lwage', 'categorical'))).toEqual(threadOf(story.project, 't1').reached);
+
+    const ds = (project: Project) => project.datasets[0] as Dataset;
+    expect(retypedVariables(ds(story.project), page)).toEqual([]);
+    expect(retypedReason([])).toBeNull();
+    expect(retypedVariables(ds(outcome), page)).toEqual(['outcome']);
+    expect(retypedReason(['outcome'])).toBe('The outcome is no longer a number. Change its type back on Data.');
+    expect(retypedVariables(ds(retype(story.project, 'educ', 'categorical')), page)).toEqual(['focus']);
+    expect(retypedReason(['focus'])).toBe('The variable of interest is no longer a number. Change its type back on Data.');
+    const both = retype(outcome, 'educ', 'categorical');
+    expect(retypedVariables(ds(both), page)).toEqual(['outcome', 'focus']);
+    expect(retypedReason(['outcome', 'focus'])).toBe('The outcome and variable of interest are no longer numbers. Change their types back on Data.');
   });
 
   it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {

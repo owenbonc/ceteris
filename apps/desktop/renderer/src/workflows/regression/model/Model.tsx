@@ -72,7 +72,7 @@ export function Model({ threadId }: { threadId: string }) {
 
 function ModelStep(props: StepProps) {
   const step = useModelDraft(props);
-  const { key, project, thread, dataset, outcome, focus, focusTerms, runs, run, runNow, locked, draft, at, line, terms, iv, next, estimator, panel, busy, nowChosen, since, stale, said } = step;
+  const { key, project, thread, dataset, outcome, focus, focusTerms, runs, run, runNow, locked, draft, at, line, terms, iv, next, estimator, panel, notNumber, busy, nowChosen, since, stale, said } = step;
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [builder, setBuilder] = useState<Ask | null>(null);
@@ -133,7 +133,7 @@ function ModelStep(props: StepProps) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} off={estimator === null ? 'Choose an estimator first' : checking} onClick={() => void estimate(next, draft.grows.changes)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} off={notNumber ?? (estimator === null ? 'Choose an estimator first' : checking)} onClick={() => void estimate(next, draft.grows.changes)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>

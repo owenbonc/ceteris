@@ -1,4 +1,4 @@
-import { termRecipe, variableRef, type CardState, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type Project, type TermRecipe, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, variableRef, type CardState, type Dataset, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type Project, type TermRecipe, type Thread, type VariableRef } from '@ceteris/contracts';
 import { freeName } from './datasets';
 import { estimandsIn } from './history';
 import { datasetOf, estimated, sameValue, threadOf, unchanged, updateDataset, updateThread, withStep, type Change } from './project';
@@ -165,6 +165,31 @@ export function confirmed(thread: Thread): boolean {
 }
 
 export type PagePart = 'dataset' | 'outcome' | 'focus' | 'reading' | 'expected' | 'others';
+export type RetypedRole = 'outcome' | 'focus';
+
+/** Whether ref names a number variable on dataset: a built term still there, or a column whose kind is a number (5.4). */
+export function usableVariable(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, ref: VariableRef | null): boolean {
+  if (ref === null) return false;
+  if ('term' in ref) return variableName(ref, dataset.clean, dataset.terms) !== null;
+  return dataset.meta.columns.some((c) => c.name === ref.column && isNumberKind(c.kind));
+}
+
+/** Which of the estimand's set variables (outcome, variable of interest) stopped being numbers on Data (5.4, 5.5). */
+export function retypedVariables(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, { outcome, focus }: Pick<Estimand, 'outcome' | 'focus'>): RetypedRole[] {
+  const gone: RetypedRole[] = [];
+  if (outcome !== null && !usableVariable(dataset, outcome)) gone.push('outcome');
+  if (focus !== null && !usableVariable(dataset, focus)) gone.push('focus');
+  return gone;
+}
+
+/** Plain-English reason why new estimates are blocked while these estimand variables are not numbers, or null. */
+export function retypedReason(roles: readonly RetypedRole[]): string | null {
+  if (roles.length === 0) return null;
+  if (roles.length === 2) return 'The outcome and variable of interest are no longer numbers. Change their types back on Data.';
+  return roles[0] === 'outcome'
+    ? 'The outcome is no longer a number. Change its type back on Data.'
+    : 'The variable of interest is no longer a number. Change its type back on Data.';
+}
 
 /**
  * What the page still needs, in its reading order; No others is asked once there is a variable of interest (5.4). Until
@@ -174,11 +199,7 @@ export function pageNeeds(project: Project, thread: Thread): PagePart[] {
   const { reading, expected } = thread.estimand;
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const fixed = estimated(project, thread.id);
-  const usable = (ref: VariableRef | null) => {
-    if (ref === null || !dataset || fixed) return ref !== null;
-    if ('term' in ref) return variableName(ref, dataset.clean, dataset.terms) !== null;
-    return dataset.meta.columns.some((c) => c.name === ref.column && isNumberKind(c.kind));
-  };
+  const usable = (ref: VariableRef | null) => (ref === null || !dataset || fixed ? ref !== null : usableVariable(dataset, ref));
   const focus = usable(thread.estimand.focus);
   const needs: [PagePart, boolean][] = [
     ['dataset', thread.dataset === null],
