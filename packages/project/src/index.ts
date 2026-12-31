@@ -82,7 +82,6 @@ export {
   retypedVariables,
   setCard,
   setReleased,
-  usableVariable,
   written,
 } from './estimands';
 export { AppMadeRunError, landing, lastLock, lock, lockInForce, lockReplaced, promote, refusedRows, refuseRow, unlock, type LockId } from './lock';

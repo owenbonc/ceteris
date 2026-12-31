@@ -71,8 +71,8 @@ function wanted(threadId: string, draft: domain.ModelDraft): ModelSpec {
   const { dataset, estimand } = domain.threadOf(current().project, threadId);
   if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
   const own = domain.datasetOf(current().project, dataset);
-  const retyped = domain.retypedVariables(own, estimand);
-  if (retyped.length > 0) throw new domain.DraftRefusedError({ refused: 'not-number', variables: retyped });
+  const [first, ...rest] = domain.retypedVariables(own, estimand);
+  if (first !== undefined) throw new domain.DraftRefusedError({ refused: 'not-number', variables: [first, ...rest] });
   const made = domain.specToEstimate(own, draft, 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;
@@ -120,8 +120,8 @@ export const runActions = {
         const ownNow = domain.datasetOf(current().project, dataset);
         if (!domain.sameValue(ownNow.panel, own.panel))
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
-        const retyped = domain.retypedVariables(ownNow, now.estimand);
-        if (retyped.length > 0) throw new Error(`${new domain.DraftRefusedError({ refused: 'not-number', variables: retyped }).message} The model wasn’t kept.`);
+        const [first, ...rest] = domain.retypedVariables(ownNow, now.estimand);
+        if (first !== undefined) throw new Error(`${new domain.DraftRefusedError({ refused: 'not-number', variables: [first, ...rest] }).message} The model wasn’t kept.`);
       };
       const spec = await specOn(opened, own, key, draft);
       stillAsked();

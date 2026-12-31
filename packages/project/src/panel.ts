@@ -19,12 +19,12 @@ export type ModelDraft = { outcome: string; regressors: string[]; excludeRows?: 
  * The model to estimate, or why the draft makes none. no-estimator: the user has yet to choose one. no-panel: fixed and
  * random effects need a declared panel. other-unit: a robustness row by a unit that isn't the locked model's. se-type: they take classical or clustered SEs, by a column only the engine can judge. iv-se-type: 2SLS takes
  * classical, HC1 or clustered ones. repeated-periods: this many rows repeat a unit and period, which neither panel estimator
- * can estimate with.
+ * can estimate with. not-number: the outcome or variable of interest stopped being a number on Data (5.4).
  */
 export type DraftRefusal =
   | { refused: 'no-estimator' | 'no-panel' | 'other-unit' | 'se-type' | 'iv-se-type' }
   | { refused: 'repeated-periods'; rows: number }
-  | { refused: 'not-number'; variables: RetypedRole[] };
+  | { refused: 'not-number'; variables: [RetypedRole, ...RetypedRole[]] };
 export type DraftSpec = { spec: ModelSpec } | DraftRefusal;
 
 const REFUSED: Record<Exclude<DraftRefusal['refused'], 'repeated-periods' | 'not-number'>, string> = {
@@ -43,7 +43,7 @@ export class DraftRefusedError extends Error {
       refusal.refused === 'repeated-periods'
         ? `${refusal.rows.toLocaleString('en-US')} rows repeat a unit and period, so fixed and random effects can’t be estimated. Fix them in Clean, or use pooled OLS.`
         : refusal.refused === 'not-number'
-          ? (retypedReason(refusal.variables) ?? 'The outcome or variable of interest is no longer a number. Change its type back on Data.')
+          ? retypedReason(refusal.variables)
           : REFUSED[refusal.refused],
     );
   }

@@ -167,8 +167,7 @@ export function confirmed(thread: Thread): boolean {
 export type PagePart = 'dataset' | 'outcome' | 'focus' | 'reading' | 'expected' | 'others';
 export type RetypedRole = 'outcome' | 'focus';
 
-/** Whether ref names a number variable on dataset: a built term still there, or a column whose kind is a number (5.4). */
-export function usableVariable(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, ref: VariableRef | null): boolean {
+function usableVariable(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, ref: VariableRef | null): boolean {
   if (ref === null) return false;
   if ('term' in ref) return variableName(ref, dataset.clean, dataset.terms) !== null;
   return dataset.meta.columns.some((c) => c.name === ref.column && isNumberKind(c.kind));
@@ -183,6 +182,8 @@ export function retypedVariables(dataset: Pick<Dataset, 'meta' | 'clean' | 'term
 }
 
 /** Plain-English reason why new estimates are blocked while these estimand variables are not numbers, or null. */
+export function retypedReason(roles: readonly [RetypedRole, ...RetypedRole[]]): string;
+export function retypedReason(roles: readonly RetypedRole[]): string | null;
 export function retypedReason(roles: readonly RetypedRole[]): string | null {
   if (roles.length === 0) return null;
   if (roles.length === 2) return 'The outcome and variable of interest are no longer numbers. Change their types back on Data.';
