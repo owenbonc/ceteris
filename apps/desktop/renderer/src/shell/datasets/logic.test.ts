@@ -162,6 +162,8 @@ describe('Summary', () => {
     const p = project([data], [thread('t0', hash('a'), 'lwage', null), thread('t1', hash('a'), 'lwage', 'educ')]);
     expect(leadingPair(p, hash('a'))).toEqual({ y: 'lwage', x: 'school' });
     expect(leadingPair(project([data]), hash('a'))).toBeNull();
+    const categorical = { ...data, meta: { ...data.meta, columns: data.meta.columns.map((c) => (c.name === 'lwage' ? { name: c.name, kind: 'categorical' as const } : c)) } };
+    expect(leadingPair(project([categorical], [thread('t1', hash('a'), 'lwage', 'educ')]), hash('a'))).toBeNull();
   });
 
   it('keeps the type set on Data under a renamed name, and an inferred kind for a built term', () => {

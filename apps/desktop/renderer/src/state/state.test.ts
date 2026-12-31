@@ -4968,9 +4968,9 @@ describe('on main’s own project handlers', () => {
     await store.actions.estimate(threadId, draftOf(spec(['educ'])));
 
     for (const column of retyped) await store.actions.setColumnType(file, column, { kind: 'categorical' });
-    const calls = engine.requests.filter((r) => r.type === 'estimate').length;
-    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow(reason);
-    expect(engine.requests.filter((r) => r.type === 'estimate')).toHaveLength(calls);
+    const calls = engine.requests.length;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toMatchObject({ name: 'DraftRefusedError', message: reason });
+    expect(engine.requests).toHaveLength(calls);
     expect(session().project.runs).toHaveLength(1);
 
     for (const column of retyped) await store.actions.setColumnType(file, column, { kind: 'numeric' });

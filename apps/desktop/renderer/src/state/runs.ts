@@ -120,8 +120,8 @@ export const runActions = {
         const ownNow = domain.datasetOf(current().project, dataset);
         if (!domain.sameValue(ownNow.panel, own.panel))
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
-        const [first, ...rest] = domain.retypedVariables(ownNow, now.estimand);
-        if (first !== undefined) throw new Error(`${new domain.DraftRefusedError({ refused: 'not-number', variables: [first, ...rest] }).message} The model wasn’t kept.`);
+        const blocked = domain.retypedReason(domain.retypedVariables(ownNow, now.estimand));
+        if (blocked !== null) throw new Error(`${blocked} The model wasn’t kept.`);
       };
       const spec = await specOn(opened, own, key, draft);
       stillAsked();

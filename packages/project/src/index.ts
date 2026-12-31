@@ -78,6 +78,7 @@ export {
   reach,
   removable,
   removeEstimand,
+  retypedClause,
   retypedReason,
   retypedVariables,
   setCard,

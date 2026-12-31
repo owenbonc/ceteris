@@ -55,10 +55,16 @@ describe('estimands', () => {
     const outcome = retype(story.project, 'lwage', 'categorical');
     expect(needs(outcome)).toEqual(['outcome']);
     expect(steps(outcome)).toEqual(['estimand']);
-    // No others is asked of a variable of interest, so not while there is none.
     expect(needs(retype(story.project, 'educ', 'categorical'))).toEqual(['focus']);
     expect(needs(retype(outcome, 'lwage', 'numeric'))).toEqual([]);
     expect(steps(retype(outcome, 'lwage', 'numeric'))).toEqual(['estimand', 'model']);
+
+    const square: TermRecipe = { id: 'r1', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const withTerm: Project = { ...story.project, datasets: story.project.datasets.map((d) => ({ ...d, terms: [square] })) };
+    const builtOutcome = editEstimand(withTerm, { threadId: 't1', estimand: { ...page, outcome: { term: 'r1' } }, now: at(0) }).project;
+    expect(needs(builtOutcome)).toEqual([]);
+    const missingTerm: Project = { ...builtOutcome, datasets: builtOutcome.datasets.map((d) => ({ ...d, terms: [] })) };
+    expect(needs(missingTerm)).toEqual(['outcome']);
 
     story.apply(record(story, run('A', ['educ'])));
     expect(needs(retype(story.project, 'lwage', 'categorical'))).toEqual([]);
@@ -74,6 +80,12 @@ describe('estimands', () => {
     const both = retype(outcome, 'educ', 'categorical');
     expect(retypedVariables(ds(both), page)).toEqual(['outcome', 'focus']);
     expect(retypedReason(['outcome', 'focus'])).toBe('The outcome and variable of interest are no longer numbers. Change their types back on Data.');
+
+    const categoricalTarget: Dataset = { ...wage1, meta: { ...wage1.meta, hash: hash('d'), columns: wage1.meta.columns.map((c) => (c.name === 'lwage' ? { name: c.name, kind: 'categorical' } : c)) } };
+    const withTarget = new Story().dataset().dataset(categoricalTarget, 2).estimand('t1', 3);
+    withTarget.project = editEstimand(withTarget.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    const copied = askOnAnotherDataset(withTarget.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' }).project;
+    expect(threadOf(copied, 't2').estimand).toMatchObject({ outcome: null, focus: { column: 'educ' } });
   });
 
   it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {

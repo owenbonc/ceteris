@@ -136,6 +136,7 @@ describe('the Estimand page', () => {
     render(<EstimandPage threadId="t1" />);
     expect(waiting()).toBe(`Still needed: ${needed}`);
     expect(screen.getByRole('button', { name: picker })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain('counts as planned if you set');
   });
 
   test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {

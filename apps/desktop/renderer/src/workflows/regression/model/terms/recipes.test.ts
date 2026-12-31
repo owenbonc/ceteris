@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dummiesRecipe,
   dummyNames,
+  existingVariable,
   groupsOf,
   inputsFor,
   interactionKind,
@@ -139,6 +140,15 @@ describe('the variables a dataset offers', () => {
     expect(inputsFor('power', variables).map((v) => v.name)).toEqual(['hourly', 'lwage', 'educ', 'educ_sq']);
     expect(inputsFor('interaction', variables).map((v) => v.name)).toEqual(['hourly', 'lwage', 'educ', 'female', 'married', 'educ_sq', 'marrmale']);
     expect(inputsFor('dummies', variables).map((v) => v.name)).toEqual(['female', 'married', 'region']);
+  });
+
+  it('skips a loaded column with a matching recipe once it is no longer a number', () => {
+    const square: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const withLoaded = {
+      ...wage1,
+      meta: { ...wage1.meta, columns: [...wage1.meta.columns, { name: 'educsq', kind: 'categorical' as const, recipe: { kind: 'power' as const, inputs: ['educ'] as [string], params: { power: 2 as const } } }] },
+    };
+    expect(existingVariable(square, withLoaded)).toBeNull();
   });
 
   it('names the kind of interaction', () => {

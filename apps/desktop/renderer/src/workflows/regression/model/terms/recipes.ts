@@ -58,7 +58,7 @@ function sameRecipe(a: TermRecipe | ColumnRecipe, b: TermRecipe | ColumnRecipe):
 export function existingVariable(recipe: TermRecipe, dataset: Dataset): { name: string; ref: VariableRef } | null {
   const built = dataset.terms.find((r) => r.kind !== 'dummies' && sameRecipe(r, recipe));
   if (built) return { name: built.name, ref: { term: built.id } };
-  for (const [name, loaded] of Object.entries(columnRecipes(dataset.meta.columns, dataset.clean))) {
+  for (const [name, loaded] of Object.entries(columnRecipes(dataset.meta.columns.filter((c) => isNumberKind(c.kind)), dataset.clean))) {
     const ref = sameRecipe(loaded, recipe) && refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
     if (ref) return { name, ref };
   }

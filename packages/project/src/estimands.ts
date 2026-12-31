@@ -90,7 +90,7 @@ export function askOnAnotherDataset(
     if (ref === null) return null;
     if ('column' in ref) {
       const column = heldFor(rename, ref.column) ?? ref.column;
-      return target.meta.columns.some((c) => c.name === column) ? { column } : null;
+      return target.meta.columns.some((c) => c.name === column && isNumberKind(c.kind)) ? { column } : null;
     }
     const recipe = recipes.find((r) => r.id === ref.term);
     if (!recipe) return null;
@@ -173,7 +173,7 @@ function usableVariable(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, ref:
   return dataset.meta.columns.some((c) => c.name === ref.column && isNumberKind(c.kind));
 }
 
-/** Which of the estimand's set variables (outcome, variable of interest) stopped being numbers on Data (5.4, 5.5). */
+/** Which of the estimand's set variables (outcome, variable of interest) stopped being numbers (5.4, 5.5). */
 export function retypedVariables(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>, { outcome, focus }: Pick<Estimand, 'outcome' | 'focus'>): RetypedRole[] {
   const gone: RetypedRole[] = [];
   if (outcome !== null && !usableVariable(dataset, outcome)) gone.push('outcome');
@@ -181,15 +181,22 @@ export function retypedVariables(dataset: Pick<Dataset, 'meta' | 'clean' | 'term
   return gone;
 }
 
+/** Clause naming which estimand variables stopped being numbers, or null when all set ones are usable. */
+export function retypedClause(roles: readonly [RetypedRole, ...RetypedRole[]]): string;
+export function retypedClause(roles: readonly RetypedRole[]): string | null;
+export function retypedClause(roles: readonly RetypedRole[]): string | null {
+  if (roles.length === 0) return null;
+  if (roles.length === 2) return 'the outcome and variable of interest are no longer numbers';
+  return roles[0] === 'outcome' ? 'the outcome is no longer a number' : 'the variable of interest is no longer a number';
+}
+
 /** Plain-English reason why new estimates are blocked while these estimand variables are not numbers, or null. */
 export function retypedReason(roles: readonly [RetypedRole, ...RetypedRole[]]): string;
 export function retypedReason(roles: readonly RetypedRole[]): string | null;
 export function retypedReason(roles: readonly RetypedRole[]): string | null {
-  if (roles.length === 0) return null;
-  if (roles.length === 2) return 'The outcome and variable of interest are no longer numbers. Change their types back on Data.';
-  return roles[0] === 'outcome'
-    ? 'The outcome is no longer a number. Change its type back on Data.'
-    : 'The variable of interest is no longer a number. Change its type back on Data.';
+  const clause = retypedClause(roles);
+  if (clause === null) return null;
+  return `${clause[0]?.toUpperCase() ?? ''}${clause.slice(1)}. Change ${roles.length === 2 ? 'their types' : 'its type'} back on Data.`;
 }
 
 /**

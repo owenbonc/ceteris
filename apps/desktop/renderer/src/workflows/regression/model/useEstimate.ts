@@ -1,7 +1,7 @@
 // Estimating from Model (5.5): what is asked for and under which lock (4.3), what lands, why nothing did, and where focus goes.
 import type { ModelSpec, Panel, Run, RunView } from '@ceteris/contracts';
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
-import { DraftRefusedError, draftOf, lockInForce, rowMade, sameRef, specNames, specToEstimate, unitOf, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
+import { DraftRefusedError, draftOf, lockInForce, retypedClause, rowMade, sameRef, specNames, specToEstimate, unitOf, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { reopenedWords } from '../../../shell/history/runs';
 import { actions, engine, type Estimating } from '../../../state';
@@ -54,8 +54,8 @@ export function useEstimate(step: Step, take: (run: Run, view: RunView) => void)
     const other = of && specNames(spec).find((name) => !sameRef(refIn(name, of.dataset), refIn(name, dataset)));
     if (other) return `It has no Retry, since ${other} is another variable’s name now.`;
     if (spec.outcome !== outcome || !spec.regressors.includes(focus)) return 'It has no Retry, since the question has changed.';
-    if (retyped.length > 0)
-      return `It has no Retry, since ${retyped.length === 2 ? 'the outcome and variable of interest are no longer numbers' : retyped[0] === 'outcome' ? 'the outcome is no longer a number' : 'the variable of interest is no longer a number'}.`;
+    const clause = retypedClause(retyped);
+    if (clause !== null) return `It has no Retry, since ${clause}.`;
     const unit = unitGone(spec, panel);
     if (unit !== null) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
     return panel && !of?.dataset.panel ? `It has no Retry, since it was asked for under no panel.${estimator === null ? ' Choose an estimator first.' : ''}` : null;

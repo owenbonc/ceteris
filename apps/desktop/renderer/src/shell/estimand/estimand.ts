@@ -1,7 +1,7 @@
 // The Estimand page's domain (5.4): the terms built from the variable of interest it asks about, and how it says
 // whether the estimand is planned or exploratory, worked out from log.jsonl alone, as the report's marking is.
 import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/contracts';
-import { columnName, copiedFrom, estimandMarking, variableName } from '@ceteris/project';
+import { columnName, copiedFrom, estimandMarking, retypedVariables, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { groupWords, recipeWords, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import type { Words } from '../../ui/name';
@@ -139,7 +139,8 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
     if (log.some((e) => e.type === 'run' && e.threadId === thread.id)) {
       return { exploratory: false, icon: 'check', text: 'This estimand counts as planned, going by the log: its first estimate and every change since.' };
     }
-    const set = thread.estimand.text && thread.estimand.outcome && thread.estimand.focus;
+    const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+    const set = Boolean(thread.estimand.text && thread.estimand.outcome && thread.estimand.focus && dataset && retypedVariables(dataset, thread.estimand).length === 0);
     return {
       exploratory: false,
       icon: 'check',

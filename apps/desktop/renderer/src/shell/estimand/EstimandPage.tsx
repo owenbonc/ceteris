@@ -50,7 +50,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const place = usePlaceKey();
   const fixed = estimated(project, thread.id);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  // Once fixed, both variables stay named, whatever their columns' types are now.
+  // Once fixed, both variables stay named, whatever their columns' types are now (5.4).
   const variables = dataset ? variablesOf(dataset).filter((v) => fixed || isNumber(v)) : [];
   const names = dataset ? variablesOf(dataset).map((v) => v.name) : [];
   const { estimand } = thread;
@@ -110,7 +110,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
     const next = project.datasets.find((d) => d.meta.hash === hash);
     await actions.pickDataset(thread.id, hash);
     // A variable the new dataset lacks is cleared, so the page asks for it again.
-    const keep = (ref: VariableRef | null) => (ref && next && variablesOf(next).some((v) => sameRef(v.ref, ref)) ? ref : null);
+    const keep = (ref: VariableRef | null) => (ref && next && variablesOf(next).some((v) => isNumber(v) && sameRef(v.ref, ref)) ? ref : null);
     await save((now) => ({ outcome: keep(now.outcome), focus: keep(now.focus) }));
   };
 

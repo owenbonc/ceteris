@@ -6286,7 +6286,9 @@ describe('instruments (P2.3)', () => {
     expect(heard.map((words) => words?.trim())).toEqual(Array(2).fill('exper can’t be an instrument. It is already in the equation.'));
     expect(heard[1]).not.toBe(heard[0]);
   });
+});
 
+describe('retyped estimand variables (5.4)', () => {
   test.each<[string, string[], string, string]>([
     ['outcome', ['wage'], 'The outcome is no longer a number. Change its type back on Data.', 'It has no Retry, since the outcome is no longer a number.'],
     ['variable of interest', ['educ'], 'The variable of interest is no longer a number. Change its type back on Data.', 'It has no Retry, since the variable of interest is no longer a number.'],
@@ -6307,29 +6309,30 @@ describe('instruments (P2.3)', () => {
     const est = screen.getByRole('button', { name: /^Estimator:/ });
     await expectOff(se, off);
     await expectOff(est, off);
-    // Existing run and Next: Check stay open.
     expect(screen.getByRole('button', { name: 'Next: Check' }).getAttribute('aria-disabled')).not.toBe('true');
 
     const callsBefore = asked.filter((a) => a.type === 'estimate').length;
-    await userEvent.click(se);
-    expect(screen.queryByRole('menu')).toBeNull();
-    await userEvent.click(est);
-    expect(screen.queryByRole('menu')).toBeNull();
+    for (const chip of [se, est]) {
+      await userEvent.click(chip);
+      expect(screen.queryByRole('menu')).toBeNull();
+      act(() => { chip.focus(); });
+      await userEvent.keyboard('{Enter}');
+      expect(screen.queryByRole('menu')).toBeNull();
+      await userEvent.keyboard('{ArrowDown}');
+      expect(screen.queryByRole('menu')).toBeNull();
+    }
 
-    // Changing the equation shows Estimate dimmed with the reason; pressing it does nothing.
     await add('exper');
     const estimate = screen.getByRole('button', { name: 'Estimate' });
     await expectOff(estimate, off);
     await userEvent.click(estimate);
     expect(asked.filter((a) => a.type === 'estimate')).toHaveLength(callsBefore);
 
-    // Changing the types back reopens Estimate and the chips.
     for (const column of retyped) await act(() => store.actions.setColumnType(hash, column, { kind: 'numeric' }));
     await waitFor(() => { expect(screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-description')).toBeNull(); });
     expect(screen.getByRole('button', { name: /^Standard error type:/ }).getAttribute('aria-description')).toBeNull();
     expect(screen.getByRole('button', { name: /^Estimator:/ }).getAttribute('aria-description')).toBeNull();
 
-    // An unanswered estimate loses Retry once the column stops being a number.
     heldRequest = { type: 'estimate', until: failing(await lost()) };
     await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
     await screen.findByRole('button', { name: 'Retry' });

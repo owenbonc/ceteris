@@ -1,7 +1,7 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, Dataset, DatasetMeta, HealthReport, LogEntry, PanelShape, PipelineResult, Project } from '@ceteris/contracts';
-import { NUMBER_KINDS, builtFrom, columnName, datasetColumns, isNumberKind, variableName } from '@ceteris/project';
+import { NUMBER_KINDS, builtFrom, columnName, datasetColumns, isNumberKind, retypedVariables, variableName } from '@ceteris/project';
 import { formatCount } from '../../ui/format';
 import type { Words } from '../../ui/name';
 import { datasetLabel } from '../tree';
@@ -129,7 +129,7 @@ export function leadingPair(project: Project, hash: string): { y: string; x: str
   if (!dataset) return null;
   for (const thread of project.threads) {
     const { outcome, focus } = thread.estimand;
-    if (thread.dataset !== hash || !outcome || !focus) continue;
+    if (thread.dataset !== hash || !outcome || !focus || retypedVariables(dataset, thread.estimand).length > 0) continue;
     const y = variableName(outcome, dataset.clean, dataset.terms);
     const x = variableName(focus, dataset.clean, dataset.terms);
     if (y && x) return { y, x };
