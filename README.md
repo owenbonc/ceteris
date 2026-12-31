@@ -12,7 +12,7 @@ The return to a year of education on the bundled WAGE1 sample, after the model w
 
 ## Get Ceteris
 
-There is no release yet. The first one will put installers for macOS and Windows on the [Releases page](https://github.com/owenbonc/ceteris/releases). Until then, the app has to be built from source, which an agent can do for you.
+Check the [Releases page](https://github.com/owenbonc/ceteris/releases) for macOS and Windows installers. If no installer is available for your computer, you can build Ceteris from source.
 
 **Ask your agent.** Paste this into Claude Code, Codex, Cursor or any other agent that can run commands on your computer:
 
@@ -35,8 +35,6 @@ may block a downloaded copy. Don't turn off or work around
 that protection: tell me what it says and where I can allow
 the app myself.
 ```
-
-The same words keep working once there is a release.
 
 **Or build it yourself:** [a few commands](docs/DEVELOPING.md#build-the-app-to-use-it), with git, Node.js and pnpm installed.
 
@@ -174,14 +172,18 @@ The return to education for the working women of the MROZ sample, with educ inst
 | Export | What it is |
 | --- | --- |
 | **Report** | Says whether the reported model was pre-specified or chosen after looking, lists every model tried, and prints each with its tests. It saves as one HTML file that opens in any browser and prints to PDF. |
-| **Python script** | A short script that reads like the analysis and reruns every model and test outside the app, using pandas and statsmodels. The app's own estimation code comes with it as a second file. |
+| **Python script** | Reruns every model and test with pandas and statsmodels. Keep the matching `ctrs_func.py` beside the script. If the helper version differs, the script stops and explains why. |
 | **Stata do-file** | Every run and test in Stata's own commands. |
 | **Replication package** | The data, both scripts, the report and the log in one zip archive, to hand to a referee or a teacher. |
 | **Project file** | One `.ctrs` file: the data exactly as loaded, every change as a recipe, the log, and the results. It is a zip archive, so anyone can open it without Ceteris. |
 
-In the report, runs that differ only in their standard errors print as one block: the estimates once, then a column of standard errors per type.
+When you export a Python script or Stata do-file on its own, the suggested filename is your project name followed by `.py` or `.do`.
 
-![Report step: one block for Runs 1 to 5 of the wage equation, with one Estimate column and a standard error column each for HC1, HC0, HC2, HC3 and classical, then educ's t, p value and interval by SE type](docs/readme/report-grouped.png)
+The report names each model by its equation and method. Use the **Run** column in the summary to find the same model in History or the script.
+
+When only the standard errors differ, the table shows each estimate once. Switch from **Standard errors** to **p values** to compare the numbers in parentheses. Copying the table, saving the HTML report or printing it to PDF keeps the view you chose.
+
+![Grouped wage equation with Standard errors selected and a p values option above the table](docs/readme/report-grouped.png)
 
 ## What it estimates and tests
 
@@ -254,7 +256,7 @@ Each ships with the app, under File, Open Sample Dataset. They are the public da
 
 **Built:** guided OLS on cross-sections, panel data (pooled OLS, fixed effects, random effects), instrumental variables (2SLS), the report, and the Python and Stata exports.
 
-**Not yet:** there is no release or installer. [Get Ceteris](#get-ceteris) says how to run it until there is.
+**Before upgrading**, keep your original data. Ceteris cannot open project files from older builds.
 
 **Not covered yet:** binary outcomes (logit and probit), time series methods, difference-in-differences and event studies, and regression discontinuity. Models with more than one instrumented regressor are not covered either.
 
