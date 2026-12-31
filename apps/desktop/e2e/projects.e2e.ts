@@ -224,7 +224,7 @@ test.describe('autosave (5.11)', () => {
     expect(entry).toMatchObject({ path: null, name: question });
     id = entry?.id ?? '';
     // A run estimated on Model, which the store logs and writes as it does every change.
-    await sidebar().locator('.qe').getByRole('button', { name: question, exact: true }).click();
+    await sidebar().locator('.qe').getByRole('button', { name: question }).click();
     await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
     await support.pickVariable(page, 'lwage');
     await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();

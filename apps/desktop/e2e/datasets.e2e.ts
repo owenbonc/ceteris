@@ -150,14 +150,28 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
     return i > 0 && cell.textContent && Math.abs(end(cell) - end(head.cells[i])) > 0.5 ? [cell.textContent + ' under ' + head.cells[i].textContent] : [];
   }))`);
   expect(ragged).toEqual([]);
+  const pinned = async (selector: string) => {
+    const offsets = await page.evaluate(`(() => {
+      const box = document.querySelector('${selector}');
+      const size = box.style.cssText;
+      box.style.cssText += ';max-width:400px;max-height:160px';
+      const first = box.querySelector('tbody td');
+      const head = box.querySelector('thead th:nth-child(2)');
+      const { left } = first.getBoundingClientRect();
+      const { top } = head.getBoundingClientRect();
+      box.scrollTo(100, 100);
+      const result = [box.scrollLeft, box.scrollTop, first.getBoundingClientRect().left - left, head.getBoundingClientRect().top - top];
+      box.scrollTo(0, 0);
+      box.style.cssText = size;
+      return result;
+    })()`);
+    expect(offsets).toEqual([100, 100, 0, 0]);
+  };
+  await pinned('.su-stats .ds-scroll');
   await stats.getByRole('button', { name: /^Expand/ }).click();
   const expanded = page.getByRole('dialog', { name: 'Summary statistics' });
-  const body = expanded.locator('.xcard-body');
-  const corner = body.locator('thead th').first();
-  await expect(corner).toBeVisible();
-  await expect(body).toHaveCSS('padding-left', '18px');
-  await expect(corner).toHaveCSS('position', 'sticky');
-  await expect(body.locator('tbody td').first()).toHaveCSS('position', 'sticky');
+  await expect(expanded.locator('.xcard-body')).toHaveCSS('padding-left', '18px');
+  await pinned('.xcard-body');
   await page.keyboard.press('Escape');
   await expect(expanded).toBeHidden();
   await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);

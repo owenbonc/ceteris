@@ -152,9 +152,10 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
     })),
     estimands: project.threads.map((thread) => {
       const marking = estimandMarking(log, thread.id);
+      const writing = !thread.estimand.text && !thread.reached.includes('model');
       return {
         id: thread.id,
-        question: thread.estimand.text,
+        question: thread.estimand.text || (writing ? '' : 'No question yet'),
         dataset: name(thread.dataset),
         exploratory:
           marking.kind !== 'exploratory'
@@ -162,7 +163,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
             : 'after' in marking
               ? `Exploratory: set after seeing the result of “${questionText(marking.after)}”`
               : `Exploratory: copied from “${questionText(marking.overlap.from)}” and asked on data that shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data it came from`,
-        writing: !thread.estimand.text,
+        writing,
         steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,
         remove: !removable(log, thread.id) ? null : written(thread) ? 'asks' : 'now',

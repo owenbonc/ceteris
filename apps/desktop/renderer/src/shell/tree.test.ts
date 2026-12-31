@@ -155,6 +155,8 @@ describe("the open project's tree", () => {
     const filled = editEstimand(created.project, { threadId: 't', estimand: page, now: at }).project;
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
+    const blank = editEstimand(moved, { threadId: 't', estimand: { ...page, text: '' }, now: at }).project;
+    expect(projectTree(blank, created.entries, route).estimands[0]).toMatchObject({ writing: false, question: 'No question yet', steps: ['estimand', 'model'] });
     const refocused = editEstimand(moved, { threadId: 't', estimand: { ...page, focus: { column: 'exper' } }, now: at }).project;
     expect(projectTree(refocused, created.entries, route).estimands[0]?.steps).toEqual(['estimand']);
   });

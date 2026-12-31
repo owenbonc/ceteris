@@ -69,7 +69,8 @@ test('a question with a sample lands on Data with the estimand started, and the 
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
   await expect(page.getByRole('heading', { name: 'Data', level: 1 })).toBeVisible();
   const side = sidebar();
-  await expect(side.getByRole('button', { name: 'What is the effect of education on wages?', exact: true })).toHaveCount(2);
+  await expect(side.getByRole('button', { name: 'What is the effect of education on wages?', exact: true })).toHaveCount(1);
+  await expect(side.locator('.qe').getByRole('button', { name: 'What is the effect of education on wages? On WAGE1.', exact: true })).toBeVisible();
   // Both sections are open, whichever one the user is in.
   await expect(side.getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
   await expect(side.getByRole('button', { name: 'Data', exact: true })).toHaveAttribute('aria-current', 'page');
