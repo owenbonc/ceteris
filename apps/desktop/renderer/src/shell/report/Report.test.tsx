@@ -1664,6 +1664,44 @@ describe('Report', () => {
 
     const show = (what: 'Standard errors' | 'p values') => userEvent.setup().click(within(block()).getByRole('radio', { name: what }));
 
+    test('the reported heading distinguishes a model fitted after filtering from its parent', async () => {
+      const id = await ready();
+      const parent = await run(id, terms);
+      await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } }]);
+      await store.actions.lock(id, await run(id, terms, parent), []);
+      await report(id);
+      const headings = screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
+      expect(new Set(headings).size).toBe(2);
+    });
+
+    test('a missing SE keeps its explanation while a withheld p cell stays empty', async () => {
+      noSe = { HC0: 'no HC0 SE here' };
+      const id = await ready();
+      const main = await run(id, terms);
+      await run(id, terms, main, 'HC0');
+      await store.actions.lock(id, main, []);
+      await report(id);
+      expect(tables()[0]?.[1]?.[3]).toBe('can’t be given');
+      await show('p values');
+      expect(tables()[0]?.[1]?.[3]).toBe('');
+    });
+
+    test('expanded labels follow the displayed statistic', async () => {
+      const id = await ready();
+      const main = await run(id, terms);
+      await store.actions.lock(id, main, []);
+      for (const se of ['HC0', 'HC2'] as const) await store.actions.promote(id, main, await run(id, terms, main, se));
+      await report(id);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Expand Report' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('radio', { name: 'p values' }));
+      await waitFor(() => {
+        const row = dialog.querySelector('.rep-block table tbody tr');
+        expect([...row?.querySelectorAll('td') ?? []].slice(1).map((cell) => cell.getAttribute('data-label'))).toEqual(['p (HC1)', 'p (HC0)', 'p (HC2)']);
+      });
+    });
+
     test('the switch starts on standard errors; on p values the cells, their headings, the note, the copy and every exported report hold p values', async () => {
       const threadId = await ready();
       const main = await run(threadId, terms);
@@ -1685,8 +1723,13 @@ describe('Report', () => {
       await exportAs('report', session(), threadId);
       await exportAs('projectReport', session(), threadId);
       await exportAs('package', session(), threadId);
+      expect(saved).toHaveLength(2);
+      expect(packaged).toHaveLength(1);
       for (const html of [...saved.map((file) => file.content), ...packaged.map((file) => file.report)]) {
         const file = new DOMParser().parseFromString(html, 'text/html');
+        const cells = (mode: string) => [...file.querySelectorAll(`main.${mode} .rep-block table tbody tr:first-child td`)].slice(1, 3).map((td) => td.textContent);
+        expect(cells('display')).toEqual(['(0.002)', '(0.022)']);
+        expect(cells('full')).toEqual(['(0.00222)', '(0.0222)']);
         expect([...file.querySelectorAll('main.display .rep-block table')][0]?.textContent).toContain('p (HC1)');
         expect(file.body.textContent).toContain('p values in parentheses');
         expect(file.body.textContent).not.toContain('Standard errors in parentheses');

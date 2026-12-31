@@ -15,13 +15,18 @@ export function modelLine({ spec, panel }: Pick<Run, 'spec' | 'panel'>): string 
 
 /** Each model's heading, by its run's id: what it is, then what changed in it where another model reads the same. */
 export function headingsOf(project: Project, runs: Run[]): Map<string, string> {
-  return new Map(
-    runs.map((run) => {
-      const line = modelLine(run);
-      const twin = run.parentId !== undefined && runs.some((other) => other !== run && modelLine(other) === line);
-      return [run.id, twin ? `${line} · ${runName(project, run)}` : line];
-    }),
-  );
+  const headings = new Map(runs.map((run) => [run.id, modelLine(run)]));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const line of headings.values()) {
+    if (seen.has(line)) repeated.add(line);
+    seen.add(line);
+  }
+  for (const run of runs) {
+    const line = headings.get(run.id);
+    if (run.parentId && line && repeated.has(line)) headings.set(run.id, `${line} · ${runName(project, run)}`);
+  }
+  return headings;
 }
 
 /** A test as the report's list of models names it. */

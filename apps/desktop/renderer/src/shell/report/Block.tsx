@@ -126,7 +126,8 @@ export function Block({ data, estimand, block, heading: title, precision }: { da
         </th>
         <Td num>{coef.state === 'hidden' ? <Waits isFocus={isFocus} /> : <Num x={coef.estimate} format={f.value} />}</Td>
         {lines.map((line, i) => {
-          const cell = cellOf(line, coefIn(line, coef.term));
+          const own = coefIn(line, coef.term);
+          const cell = shows === 'p' && own?.state !== 'shown' ? undefined : cellOf(line, own);
           return (
             <Td key={i} num aria-describedby={whyOf(seOf(cell))}>
               {inParentheses(cell)}

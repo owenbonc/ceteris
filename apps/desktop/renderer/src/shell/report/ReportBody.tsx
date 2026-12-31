@@ -98,7 +98,7 @@ function Question({ data, estimand }: { data: ReportData; estimand: EstimandData
   );
 }
 
-function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
+function Reported({ data, estimand, headings }: { headings: Map<string, string>; data: ReportData; estimand: EstimandData }) {
   const { thread, runs } = estimand;
   const label = modelLabel(data.log, thread.id);
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
@@ -114,7 +114,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
     <section className="rep-sec">
       <h3>Reported model</h3>
       <h4>
-        <Sentence text={modelLine(locked.run)} names={namesOf(data.project)} />
+        <Sentence text={headings.get(locked.run.id) ?? modelLine(locked.run)} names={namesOf(data.project)} />
       </h4>
       <p>
         <b>{labelLine(label)}</b> <InfoLink entry="label" />
@@ -462,7 +462,7 @@ function Alone({ data: { project }, estimand: { thread }, row, heading, precisio
   );
 }
 
-function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+function Models({ data, estimand, precision, headings }: { headings: Map<string, string>; data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const model = (id: string) => {
     const row = runs.find(({ run }) => run.id === id);
@@ -470,8 +470,6 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
   };
   const named = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
-  const firstOf = (item: EstimandData['blocks'][number]) => ('runs' in item ? item.runs[0] : item).run;
-  const headings = headingsOf(data.project, estimand.blocks.map(firstOf));
   return (
     <section className="rep-sec rep-models" data-copy>
       <div className="rep-head">
@@ -520,7 +518,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         </Table>
       </div>
       {estimand.blocks.map((item) => {
-        const { id } = firstOf(item);
+        const id = 'runs' in item ? item.runs[0].run.id : item.run.id;
         const heading = headings.get(id) ?? '';
         if ('runs' in item) return <Block key={id} data={data} estimand={estimand} block={item} heading={heading} precision={precision} />;
         return id !== thread.lockedRunId && <Alone key={id} data={data} estimand={estimand} row={item} heading={heading} precision={precision} />;
@@ -530,16 +528,20 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
 }
 
 export function EstimandReport({ data, estimand, precision, context }: { data: ReportData; estimand: EstimandData; precision: Precision; context?: ReactNode }) {
+  const headings = headingsOf(data.project, estimand.blocks.map((item) => {
+    if (!('runs' in item)) return item.run;
+    return (item.runs.find(({ run }) => run.id === estimand.thread.lockedRunId) ?? item.runs[0]).run;
+  }));
   return (
     <div className="rep-col">
       {context}
       <Question data={data} estimand={estimand} />
-      <Reported data={data} estimand={estimand} />
+      <Reported headings={headings} data={data} estimand={estimand} />
       <Result data={data} estimand={estimand} precision={precision} />
       <Stages data={data} estimand={estimand} precision={precision} />
       <Robustness data={data} estimand={estimand} precision={precision} />
       <Changes data={data} estimand={estimand} />
-      <Models data={data} estimand={estimand} precision={precision} />
+      <Models headings={headings} data={data} estimand={estimand} precision={precision} />
     </div>
   );
 }
