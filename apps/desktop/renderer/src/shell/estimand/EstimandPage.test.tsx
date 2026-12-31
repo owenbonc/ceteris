@@ -246,6 +246,30 @@ describe('the Estimand page', () => {
     });
     expect(screen.getByRole('button', { name: 'Variable of interest: educ_female' })).toBeTruthy();
   });
+
+  test('Build a term makes the log of a column that becomes the outcome, and leaves the variable of interest alone', async () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, outcome: null }, now: at(0) }));
+    });
+    store.seed(project, log);
+    store.answer(() => ({ meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] }));
+    const user = userEvent.setup();
+    render(<EstimandPage threadId="t1" />);
+    await user.click(screen.getByRole('button', { name: 'Outcome: choose a variable' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Build a term/ }));
+    const panel = within(await screen.findByRole('dialog', { name: 'New variable' })).getByRole('tabpanel', { name: 'Log' });
+    await user.click(within(panel).getByRole('combobox', { name: 'Variable to log' }));
+    await user.click(await screen.findByRole('option', { name: 'exper' }));
+    const use = await within(panel).findByRole('button', { name: 'Use as outcome' });
+    await waitFor(() => { expect(use.getAttribute('aria-disabled')).not.toBe('true'); });
+    await user.click(use);
+    await waitFor(() => {
+      const [recipe] = store.project().datasets[0]?.terms ?? [];
+      expect(recipe).toMatchObject({ kind: 'log', inputs: ['exper'] });
+      expect(store.project().threads[0]?.estimand).toMatchObject({ outcome: { term: recipe?.id }, focus: filled.focus });
+    });
+  });
 });
 
 describe('other terms built from the variable of interest', () => {

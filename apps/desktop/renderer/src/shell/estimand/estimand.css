@@ -16,9 +16,6 @@
   flex-direction: column;
   gap: var(--space-3);
 }
-.est-wrap > .teach {
-  max-width: 70ch;
-}
 .est-card {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));

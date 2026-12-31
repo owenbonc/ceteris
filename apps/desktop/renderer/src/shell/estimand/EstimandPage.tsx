@@ -52,7 +52,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const variables = dataset ? variablesOf(dataset).filter(isNumber) : [];
   const names = dataset ? variablesOf(dataset).map((v) => v.name) : [];
   const { estimand } = thread;
-  const [building, setBuilding] = useState(false);
+  const [building, setBuilding] = useState<'outcome' | 'focus' | null>(null);
   const details = useVariableDetails();
 
   const save = (change: Parameters<typeof actions.editEstimand>[1]) => actions.editEstimand(thread.id, change);
@@ -184,6 +184,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           variables={variables.filter((v) => !estimand.focus || !sameRef(v.ref, estimand.focus))}
                           value={estimand.outcome}
                           onChange={(outcome) => { attempt(save({ outcome })); }}
+                          onBuild={dataset ? () => { setBuilding('outcome'); } : undefined}
                         />
                       )}
                       {detailsButton(estimand.outcome, outcomeName)}
@@ -212,7 +213,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           variables={variables.filter((v) => !estimand.outcome || !sameRef(v.ref, estimand.outcome))}
                           value={estimand.focus}
                           onChange={(focus) => { attempt(save({ focus })); }}
-                          onBuild={dataset ? () => { setBuilding(true); } : undefined}
+                          onBuild={dataset ? () => { setBuilding('focus'); } : undefined}
                         />
                       )}
                       {detailsButton(estimand.focus, focusName)}
@@ -382,11 +383,11 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
       {building && dataset && (
         <TermBuilder
           dataset={dataset.meta.hash}
-          asFocus
-          onClose={() => { setBuilding(false); }}
-          onDone={(focus) => {
-            setBuilding(false);
-            attempt(save({ focus }));
+          use={{ as: building, other: building === 'outcome' ? estimand.focus : estimand.outcome }}
+          onClose={() => { setBuilding(null); }}
+          onDone={(ref) => {
+            setBuilding(null);
+            attempt(save({ [building]: ref }));
           }}
         />
       )}
@@ -429,7 +430,7 @@ const Chosen = ({ variable, names }: { variable: Variable; names: string[] }) =>
   </span>
 );
 
-/** A column or built term as a VariableRef, from a menu that lists columns, then built terms, and, for the variable of interest, Build a term. */
+/** A column or built term as a VariableRef, from a menu that lists columns, then built terms, then Build a term. */
 function VariablePicker({ label, names, variables, value, onChange, onBuild }: { label: string; names: string[]; variables: Variable[]; value: VariableRef | null; onChange: (ref: VariableRef) => void; onBuild?: () => void }) {
   const chosen = value && variables.find((v) => sameRef(v.ref, value));
   const columns = variables.filter((v) => v.kind !== 'built');

@@ -74,6 +74,13 @@ test('Data flags names that landed in the data, and reads the file again from th
   await expect(notes()).toContainText('pay and share look like numbers but hold text');
   await expect(page.getByRole('region', { name: /as loaded$/ })).toContainText('1234567890123456711');
   await shoot('data');
+  // The variables end inside their own card, never over the Preview under it.
+  for (const [width, height] of [[1512, 945], [1280, 800], [1024, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    const [card, table] = await Promise.all([page.locator('.ds-vars').boundingBox(), page.locator('.ds-vars > .ds-scroll').boundingBox()]);
+    if (!card || !table) throw new Error('The variables are not on screen.');
+    expect(table.y + table.height).toBeLessThanOrEqual(card.y + card.height);
+  }
 });
 
 test('Read as number refuses what doesn’t fit the way it is told, and reads the column once it does', async () => {

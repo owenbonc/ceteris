@@ -72,6 +72,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
 
 test('the outcome and the variable of interest are picked from menus that end with Build a term', async () => {
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
+  await expect(page.getByRole('menuitem', { name: /Build a term/ })).toBeVisible();
   await pickVariable(page, 'lwage');
   await expect(page.getByRole('button', { name: 'Outcome: lwage' })).toBeVisible();
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();

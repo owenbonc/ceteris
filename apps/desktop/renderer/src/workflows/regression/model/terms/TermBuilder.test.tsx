@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { expectOff } from '../../../../ui/tips.testing';
 import * as store from './fake-state.test-util';
-import { BuildForm } from './BuildForm';
+import { BuildForm, type EstimandUse } from './BuildForm';
 import { TermBuilder } from './index';
 
 vi.mock('../../../../state', () => import('./fake-state.test-util'));
@@ -86,10 +86,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function open(asFocus = false) {
+async function open(use?: EstimandUse) {
   const onDone = vi.fn();
   const onClose = vi.fn();
-  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} asFocus={asFocus} />);
+  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} use={use} />);
   const dialog = await screen.findByRole('dialog', { name: 'New variable' });
   return { dialog, onDone, onClose };
 }
@@ -277,7 +277,7 @@ describe('the term builder', () => {
 
   test('built as the variable of interest, a dummy set asks which dummy that is, and the button fills it', async () => {
     const user = userEvent.setup();
-    const { onDone } = await open(true);
+    const { onDone } = await open({ as: 'focus', other: null });
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
     await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
@@ -382,11 +382,28 @@ describe('the term builder offers what exists (5.5)', () => {
 
   test('a loaded log column is the log asked for', async () => {
     const user = userEvent.setup();
-    const { onDone } = await open(true);
+    const { onDone } = await open({ as: 'focus', other: null });
     await pick(user, panel('Log'), 'Variable to log', 'wage');
     expect(within(panel('Log')).queryByRole('status')?.textContent).toBe('Already exists as lwage');
     await user.click(within(panel('Log')).getByRole('button', { name: 'Use as variable of interest' }));
     expect(onDone).toHaveBeenCalledWith({ column: 'lwage' });
+  });
+
+  test('a variable the estimand’s other picker already holds can’t be used for both', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open({ as: 'outcome', other: { column: 'lwage' } });
+    await pick(user, panel('Log'), 'Variable to log', 'wage');
+    await expectOff(within(panel('Log')).getByRole('button', { name: 'Use as outcome' }), 'lwage is already the variable of interest.');
+    await user.click(within(panel('Log')).getByRole('button', { name: 'Use as outcome' }));
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  test('a log built as the outcome says that leaving rows out selects the sample on y', async () => {
+    const user = userEvent.setup();
+    await open({ as: 'outcome', other: null });
+    await pick(user, panel('Log'), 'Variable to log', 'tenure');
+    await user.click(await within(panel('Log')).findByRole('button', { name: /As the outcome: leaving rows out selects the sample on y/ }));
+    expect(within(panel('Log')).getByText('As the outcome, that selects the sample on y.')).toBeTruthy();
   });
 });
 
@@ -412,7 +429,7 @@ describe('the period dummies of a panel (P2.2)', () => {
         : frame,
     );
     const user = userEvent.setup();
-    const { onDone } = await open(asFocus);
+    const { onDone } = await open(asFocus ? { as: 'focus', other: null } : undefined);
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
     if (asFocus) {
