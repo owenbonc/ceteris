@@ -313,7 +313,8 @@ test('Robustness has the classical SEs and OLS beside 2SLS, and the report names
   const why = (await refused.innerText()).replace(/\s*Retry$/, '');
   await shoot('5-robustness');
   await press('Next: Report');
-  await expect(page.locator('.rep-col')).toContainText('lwage on educ, exper, expersq · instruments: motheduc, fatheduc · 2SLS · HC1', { timeout: 60_000 });
+  await expect(page.locator('.rep-col')).toContainText('lwage on educ, exper, expersq · instruments: motheduc, fatheduc · 2SLS', { timeout: 60_000 });
+  await expect(page.locator('.rep-col')).toContainText('SE type: HC1');
   await expect(page.locator('.rep-models-table')).toContainText('OLS');
   await shoot('5-report');
   // The first stage and the reduced form read as they do on Result, cell for cell (P2-30).

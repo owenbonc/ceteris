@@ -280,7 +280,8 @@ test('Robustness fills in the other estimators under a locked random effects mod
 test('the report names the panel, each model’s estimator and both Hausman tests (P2-11)', async () => {
   await press('Next: Report');
   await expect(page.locator('.rep-col')).toContainText('Panel: nr over year · 545 units · 8 periods · balanced', { timeout: 60_000 });
-  await expect(page.locator('.rep-col')).toContainText(/lwage on .* · Random effects · clustered by nr/);
+  await expect(page.locator('.rep-col')).toContainText(/lwage on .* · random effects by nr/);
+  await expect(page.locator('.rep-col')).toContainText('SE type: clustered by nr');
   const hausman = page.locator('.rep-col .tl-item').filter({ hasText: '(Hausman)' }).first();
   await expect(hausman).toContainText('F(3, 544) = 9.96');
   await expect(hausman).toContainText('χ²(3) = 28.12');
