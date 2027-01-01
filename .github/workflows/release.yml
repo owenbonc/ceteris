@@ -81,19 +81,19 @@ jobs:
             codesign --verify --deep --strict "$app"
             codesign -dv "$app" 2>&1 | grep -q 'Signature=adhoc'
           done
-      # electron-builder leaves the chip out of the Intel Mac app's name, which reads as the one for every Mac.
+      # Name each chip explicitly and omit the version so /releases/latest/download/ URLs stay stable across releases.
       - name: Name each installer for the computer it is for
         shell: bash
         working-directory: apps/desktop/release
         run: |
           version="$(node -p "require('../package.json').version")"
           if [ "$RUNNER_OS" = Windows ]; then
-            mv "Ceteris Setup $version.exe" "Ceteris-$version-Windows.exe"
+            mv "Ceteris Setup $version.exe" "Ceteris-Windows.exe"
           else
-            mv "Ceteris-$version-arm64.dmg" "Ceteris-$version-Mac-Apple-Silicon.dmg"
-            mv "Ceteris-$version-arm64-mac.zip" "Ceteris-$version-Mac-Apple-Silicon.zip"
-            mv "Ceteris-$version.dmg" "Ceteris-$version-Mac-Intel.dmg"
-            mv "Ceteris-$version-mac.zip" "Ceteris-$version-Mac-Intel.zip"
+            mv "Ceteris-$version-arm64.dmg" "Ceteris-Mac-Apple-Silicon.dmg"
+            mv "Ceteris-$version-arm64-mac.zip" "Ceteris-Mac-Apple-Silicon.zip"
+            mv "Ceteris-$version.dmg" "Ceteris-Mac-Intel.dmg"
+            mv "Ceteris-$version-mac.zip" "Ceteris-Mac-Intel.zip"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -144,7 +144,7 @@ jobs:
       - if: runner.os == 'macOS'
         name: Install from the .dmg
         run: |
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" installers/*-"$INSTALLER"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "installers/Ceteris-$INSTALLER"
           mkdir -p "apps/desktop/release/$APP"
           cp -R "$RUNNER_TEMP/dmg/Ceteris.app" "apps/desktop/release/$APP/"
         env:
@@ -153,7 +153,7 @@ jobs:
       - if: runner.os == 'Windows'
         name: Install with the .exe
         run: |
-          $installer = Get-Item "installers\*-$env:INSTALLER"
+          $installer = Get-Item "installers\Ceteris-$env:INSTALLER"
           # NSIS takes /D last, and as an absolute path.
           $setup = Start-Process $installer.FullName -ArgumentList '/S', "/D=$env:GITHUB_WORKSPACE\apps\desktop\release\$env:APP" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "The installer ended with exit code $($setup.ExitCode)." }

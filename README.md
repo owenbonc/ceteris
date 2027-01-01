@@ -12,9 +12,26 @@ https://github.com/user-attachments/assets/cdb87e4d-00b0-4c54-9a46-ed2451b4cb23
 
 ## Download Ceteris
 
-Check the [Releases page](https://github.com/owenbonc/ceteris/releases) for macOS and Windows installers. If no installer is available for your computer, you can build Ceteris from source.
+**[Download for Mac](https://github.com/owenbonc/ceteris/releases/latest/download/Ceteris-Mac-Apple-Silicon.dmg)** (Apple Silicon) · **[Download for Windows](https://github.com/owenbonc/ceteris/releases/latest/download/Ceteris-Windows.exe)**
 
-**Ask your agent.** Paste this into Claude Code, Codex, Cursor or any other agent that can run commands on your computer:
+<details>
+<summary>First time opening Ceteris (install steps and security warning)</summary>
+
+Ceteris does not carry an Apple or Microsoft publisher certificate yet, so your system may warn you on first launch.
+
+- **macOS:** Open the `.dmg` and drag Ceteris to Applications, then open it from Applications. If macOS says it cannot verify Ceteris, choose **Done**, open **System Settings > Privacy & Security**, find the message about Ceteris, and choose **Open Anyway**.
+- **Windows:** Run the `.exe`. If Microsoft Defender SmartScreen shows "Windows protected your PC," choose **More info** and then **Run anyway**.
+
+</details>
+
+<details>
+<summary>More download options (Intel Mac, ask your AI agent, build from source, all releases)</summary>
+
+- **Older Intel Mac:** [Download Ceteris-Mac-Intel.dmg](https://github.com/owenbonc/ceteris/releases/latest/download/Ceteris-Mac-Intel.dmg)
+- **All releases and release notes:** [Releases page](https://github.com/owenbonc/ceteris/releases)
+- **Build from source:** [a few commands](docs/DEVELOPING.md#build-the-app-to-use-it), with git, Node.js, and pnpm installed.
+
+**Ask your agent.** Paste this into Claude Code, Codex, Cursor, or any other agent that can run commands on your computer:
 
 ```text
 Install the desktop app Ceteris on this computer from
@@ -36,7 +53,7 @@ that protection: tell me what it says and where I can allow
 the app myself.
 ```
 
-**Or build it yourself:** [a few commands](docs/DEVELOPING.md#build-the-app-to-use-it), with git, Node.js and pnpm installed.
+</details>
 
 ## Contents
 
