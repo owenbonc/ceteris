@@ -7,7 +7,7 @@ Ceteris is a free desktop app for applied econometrics. It takes you from a data
 It is for economics students, and for economists and analysts who reason well about identification but would rather not write code for every model. Ceteris explains, tests and suggests. It never picks the model for you.
 
 
-https://github.com/user-attachments/assets/cdb87e4d-00b0-4c54-9a46-ed2451b4cb23
+https://github.com/user-attachments/assets/42de237d-bb1a-4029-ac55-f1bbfb17aa2d
 
 
 ## Download Ceteris
