@@ -52,6 +52,8 @@ jobs:
         parts:
           - typecheck lint build test
           - engine
+          - engine:stata
+          - engine:export
           - engine:regression
           - engine:wald
           - engine:fit
