@@ -1,6 +1,6 @@
 # Ceteris
 
-Ceteris is a free desktop app for applied econometrics. It takes you from a dataset and a research question to a regression estimate you can defend, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check its assumptions, and only then look at the result.
+Ceteris is a free desktop app for applied econometrics. It takes you from a dataset and a research question to a regression estimate you can defend, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check its assumptions, and only then results are unlocked for you to view. The lock is to discourage specification search and selective inference.
 
 It is for economics students, and for economists and analysts who reason well about identification but would rather not write code for every model. Ceteris explains, tests and suggests, but it never picks the model for you.
 
